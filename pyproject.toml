@@ -29,6 +29,7 @@ dev = [
 
 [project.scripts]
 jigcraft = "jigcraft.cli:main"
+jigcraft-mcp = "jigcraft.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -9,12 +9,15 @@ from pathlib import Path
 import click
 
 from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
-from jigcraft.cad.interference import check_interference
+from jigcraft.cad.interference import InterferenceReport, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
-from jigcraft.eda.carrier_pcb import generate_carrier_pcb
+from jigcraft.eda.carrier_pcb import CarrierPcbResult, generate_carrier_pcb
+from jigcraft.eda.dxf_sync import DxfSyncResult, sync_dxf_to_lceda
 from jigcraft.eda.extractor import extract_from_cli, extract_from_eprj3
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError, detect_eda_cli
 from jigcraft.ir.models import DutIR, ProbePlan
+from jigcraft.report.html_report import generate_html_report
+from jigcraft.report.test_script_gen import export_pinout_json, generate_test_script
 from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
@@ -253,6 +256,271 @@ def gen_3d(
         click.echo(f"  [CLASH] {cl.part} <-> {cl.target_designator}: {cl.volume_mm3:.2f} mm3 | {cl.suggestion}")
     if not report.ok:
         sys.exit(2)
+
+
+@main.command("sync-dxf")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.argument("dxf_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("-o", "--output-dir", default="sync_out", show_default=True, help="DXF 同步结果与更新后 3D 输出目录")
+@click.option("--live", is_flag=True, default=False, help="在线同步到嘉立创EDA并执行真实 PCB_Drc")
+@click.option("--clone-name", default=None, help="在线同步时新建测试 PCB 名称（不修改原 DUT PCB）")
+@click.option("--target-pcb-uuid", default=None, help="直接更新指定 PCB UUID（慎用）")
+@click.option("--no-regen-3d", is_flag=True, default=False, help="跳过 3D 治具重生成")
+@click.option("--eda-cli", default=None, help="手动指定 lceda-pro 路径")
+def sync_dxf(
+    dut_ir_path: str,
+    dxf_path: str,
+    output_dir: str,
+    live: bool,
+    clone_name: str | None,
+    target_pcb_uuid: str | None,
+    no_regen_3d: bool,
+    eda_cli: str | None,
+) -> None:
+    """ECAD <-> MCAD DXF 反向同步：解析改版 DXF、检查净距、可选同步 EDA 并重生成 3D 治具。"""
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    if live:
+        client = LcedaClient.auto_detect(eda_cli)
+        sessions = [s for s in client.session_list() if s.get("status") != "closed"]
+        opened_new = False
+        if sessions:
+            session_id = str(sessions[0]["sessionId"])
+        else:
+            session_id = client.open_session(headless=False)
+            opened_new = True
+        try:
+            res = sync_dxf_to_lceda(
+                client,
+                session_id,
+                dut_ir,
+                dxf_path,
+                output_dir,
+                clone_name=clone_name,
+                target_pcb_uuid=target_pcb_uuid,
+                regenerate_3d=not no_regen_3d,
+            )
+        finally:
+            if opened_new:
+                client.close_session(session_id, destroy=True)
+    else:
+        res = sync_dxf_to_lceda(
+            None,
+            None,
+            dut_ir,
+            dxf_path,
+            output_dir,
+            clone_name=clone_name,
+            target_pcb_uuid=target_pcb_uuid,
+            regenerate_3d=not no_regen_3d,
+        )
+
+    click.echo(
+        f"DXF 反向同步完成: outline_changed={res.diff.outline_changed}, "
+        f"ΔW={res.diff.delta_width_mm:+.2f}mm, ΔH={res.diff.delta_height_mm:+.2f}mm, "
+        f"孔变更={len(res.diff.hole_changes)}, 净距违规={len(res.diff.clearance_violations)}, ok={res.ok}"
+    )
+    for cv in res.diff.clearance_violations:
+        click.echo(f"  [CLEARANCE] {cv.message}")
+    if res.live_pcb_uuid:
+        click.echo(
+            f"  [EDA_LIVE] PCB={res.live_pcb_name} ({res.live_pcb_uuid}), "
+            f"DRC通过={res.drc_passed}, 违规={res.drc_violations}"
+        )
+
+
+@main.command()
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.argument("probe_plan_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("-o", "--output-dir", default="report_out", show_default=True, help="报告与产线测试脚本输出目录")
+@click.option("--carrier-report", default=None, help="carrier_report.json 路径")
+@click.option("--cad-dir", default=None, help="3D CAD 输出目录（含 cad_build.json / interference_report.json / preview_views.png）")
+@click.option("--overlay-svg", default=None, help="2D 镜像叠加 overlay.svg 路径")
+@click.option("--dxf-sync", default=None, help="dxf_sync_result.json 路径")
+def report(
+    dut_ir_path: str,
+    probe_plan_path: str,
+    output_dir: str,
+    carrier_report: str | None,
+    cad_dir: str | None,
+    overlay_svg: str | None,
+    dxf_sync: str | None,
+) -> None:
+    """生成独立单文件交互式 HTML 工程报告、pinout.json 与产线测试模板 test_runner.py。"""
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    probe_plan = ProbePlan.model_validate_json(Path(probe_plan_path).read_text(encoding="utf-8"))
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    carrier_res = (
+        CarrierPcbResult.model_validate_json(Path(carrier_report).read_text(encoding="utf-8"))
+        if carrier_report and Path(carrier_report).exists()
+        else None
+    )
+    dxf_res = (
+        DxfSyncResult.model_validate_json(Path(dxf_sync).read_text(encoding="utf-8"))
+        if dxf_sync and Path(dxf_sync).exists()
+        else None
+    )
+    cad_res = None
+    intf_res = None
+    preview_png = None
+    if cad_dir:
+        cd = Path(cad_dir)
+        if (cd / "cad_build.json").exists():
+            cad_res = (cd / "cad_build.json").read_text(encoding="utf-8")
+            from jigcraft.cad.builder_b123d import CadBuildResult
+
+            cad_res = CadBuildResult.model_validate_json(cad_res)
+        if (cd / "interference_report.json").exists():
+            intf_res = InterferenceReport.model_validate_json(
+                (cd / "interference_report.json").read_text(encoding="utf-8")
+            )
+        if (cd / "preview_views.png").exists():
+            preview_png = cd / "preview_views.png"
+
+    pinout = export_pinout_json(probe_plan, out_dir / "pinout.json")
+    runner_path = generate_test_script(dut_ir, probe_plan, out_dir / "test_runner.py")
+    html_path = generate_html_report(
+        dut_ir,
+        probe_plan,
+        out_dir / "report.html",
+        carrier_result=carrier_res,
+        cad_result=cad_res,
+        interference_report=intf_res,
+        dxf_sync_result=dxf_res,
+        overlay_svg_path=overlay_svg,
+        preview_png_path=preview_png,
+        pinout_data=pinout,
+    )
+    click.echo(f"验收报告已生成: {html_path} | pinout: {out_dir / 'pinout.json'} | 测试脚本: {runner_path}")
+
+
+@main.command("run-all")
+@click.argument("source")
+@click.option("-o", "--output-dir", default="jigcraft_out", show_default=True, help="全流程输出目录")
+@click.option("--probe-type", default="P75", show_default=True, type=click.Choice(["P100", "P75", "P50"], case_sensitive=False))
+@click.option("--nets", default="", help="逗号分隔目标网络列表（留空自动规划所有底面裸露网络）")
+@click.option("--allow-downgrade", is_flag=True, default=True, help="自动降级探针规格以消除间距冲突")
+@click.option("--enclosure-mode", is_flag=True, default=False, help="启用板壳协同外壳模式")
+@click.option("--live-pcb", is_flag=True, default=False, help="调用 lceda-pro 生成真实 1:1 镜像底板 PCB")
+@click.option("--carrier-name", default=None, help="新建镜像底板 PCB 名称")
+@click.option("--eda-cli", default=None, help="手动指定 lceda-pro 路径")
+def run_all(
+    source: str,
+    output_dir: str,
+    probe_type: str,
+    nets: str,
+    allow_downgrade: bool,
+    enclosure_mode: bool,
+    live_pcb: bool,
+    carrier_name: str | None,
+    eda_cli: str | None,
+) -> None:
+    """一键端到端执行：提取/加载 IR -> DFT 规划 -> SVG -> (可选)镜像底板 PCB -> 3D/SW -> HTML 报告。"""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. IR 获取
+    if source.lower() == "live":
+        client = LcedaClient.auto_detect(eda_cli)
+        sessions = [s for s in client.session_list() if s.get("status") != "closed"]
+        opened = False
+        if sessions:
+            sid = str(sessions[0]["sessionId"])
+        else:
+            sid = client.open_session(headless=False)
+            opened = True
+        try:
+            dut_ir = extract_from_cli(client, sid)
+        finally:
+            if opened:
+                client.close_session(sid, destroy=True)
+    elif source.lower().endswith(".json"):
+        dut_ir = DutIR.model_validate_json(Path(source).read_text(encoding="utf-8"))
+    else:
+        dut_ir = extract_from_eprj3(source, eda_cli_path=eda_cli)
+
+    ir_path = out_dir / "dut_ir.json"
+    ir_path.write_text(dut_ir.model_dump_json(indent=2), encoding="utf-8")
+
+    # 2. DFT 规划 + 2D SVG
+    target_nets = [n.strip() for n in nets.split(",") if n.strip()] if nets else None
+    probe_plan = plan_probes(
+        dut_ir,
+        target_nets=target_nets,
+        probe_type=probe_type.upper(),
+        allow_downgrade=allow_downgrade,
+    )
+    plan_path = out_dir / "probe_plan.json"
+    plan_path.write_text(probe_plan.model_dump_json(indent=2), encoding="utf-8")
+    svg_path = out_dir / "overlay.svg"
+    render_overlay_svg(dut_ir, probe_plan, svg_path)
+
+    # 3. 可选生成 1:1 镜像底板 PCB
+    carrier_res = None
+    if live_pcb:
+        client = LcedaClient.auto_detect(eda_cli)
+        sessions = [s for s in client.session_list() if s.get("status") != "closed"]
+        opened = False
+        if sessions:
+            sid = str(sessions[0]["sessionId"])
+        else:
+            sid = client.open_session(headless=False)
+            opened = True
+        try:
+            carrier_res = generate_carrier_pcb(client, sid, dut_ir, probe_plan, carrier_name=carrier_name)
+        finally:
+            if opened:
+                client.close_session(sid, destroy=True)
+        (out_dir / "carrier_report.json").write_text(carrier_res.model_dump_json(indent=2), encoding="utf-8")
+
+    # 4. 3D CAD + 布尔干涉 + SolidWorks 包
+    cad_dir = out_dir / "cad_out"
+    params = JigParams(enclosure_mode=enclosure_mode)
+    cad_res = export_cad_outputs(dut_ir, probe_plan, cad_dir, params)
+    intf_res = check_interference(
+        dut_ir,
+        probe_plan,
+        cad_res,
+        params=params,
+        render_png_path=cad_dir / "preview_views.png",
+    )
+    export_solidworks_bundle(dut_ir, probe_plan, cad_res, cad_dir, params)
+    (cad_dir / "cad_build.json").write_text(cad_res.model_dump_json(indent=2), encoding="utf-8")
+    (cad_dir / "interference_report.json").write_text(intf_res.model_dump_json(indent=2), encoding="utf-8")
+
+    # 5. HTML 报告 + pinout.json + test_runner.py
+    report_dir = out_dir / "report_out"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    pinout = export_pinout_json(probe_plan, report_dir / "pinout.json")
+    generate_test_script(dut_ir, probe_plan, report_dir / "test_runner.py")
+    html_path = generate_html_report(
+        dut_ir,
+        probe_plan,
+        report_dir / "report.html",
+        carrier_result=carrier_res,
+        cad_result=cad_res,
+        interference_report=intf_res,
+        overlay_svg_path=svg_path,
+        preview_png_path=cad_dir / "preview_views.png",
+        pinout_data=pinout,
+    )
+
+    click.echo(
+        f"[run-all] {dut_ir.project_name} 完成: 探针={len(probe_plan.probes)}/{len(probe_plan.target_nets)}, "
+        f"定位={probe_plan.alignment_strategy}, 3D干涉={intf_res.total_interference_volume_mm3:.3f}mm3, "
+        f"报告={html_path}"
+    )
+    if not probe_plan.ok or not intf_res.ok:
+        sys.exit(2)
+
+
+@main.command("mcp")
+def mcp_cmd() -> None:
+    """以标准 stdio 模式启动 eprj3-jigcraft MCP Server。"""
+    from jigcraft.mcp_server import main as mcp_main
+
+    mcp_main()
 
 
 if __name__ == "__main__":
