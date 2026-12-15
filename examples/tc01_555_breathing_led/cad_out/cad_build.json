@@ -1,0 +1,29 @@
+{
+  "tray_step": "examples\\tc01_555_breathing_led\\cad_out\\tray.step",
+  "lid_step": "examples\\tc01_555_breathing_led\\cad_out\\lid.step",
+  "assembly_step": "examples\\tc01_555_breathing_led\\cad_out\\assembly.step",
+  "tray_stl": "examples\\tc01_555_breathing_led\\cad_out\\tray.stl",
+  "lid_stl": "examples\\tc01_555_breathing_led\\cad_out\\lid.stl",
+  "tray_3mf": "examples\\tc01_555_breathing_led\\cad_out\\tray.3mf",
+  "lid_3mf": "examples\\tc01_555_breathing_led\\cad_out\\lid.3mf",
+  "inner_height_mm": 7.5,
+  "cavity_ceiling_z_mm": 9.1,
+  "corner_holes_mm": [
+    [
+      -4.762,
+      -4.0
+    ],
+    [
+      49.0088,
+      -4.0
+    ],
+    [
+      49.0088,
+      36.004
+    ],
+    [
+      -4.762,
+      36.004
+    ]
+  ]
+}

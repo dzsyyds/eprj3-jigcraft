@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "parts": [
+    {
+      "name": "tray",
+      "is_watertight": true,
+      "volume_mm3": 13739.263,
+      "triangle_count": 6076
+    },
+    {
+      "name": "lid",
+      "is_watertight": true,
+      "volume_mm3": 17453.128,
+      "triangle_count": 3132
+    }
+  ],
+  "total_interference_volume_mm3": 0.0,
+  "clashes": [],
+  "warnings": [],
+  "preview_png": "examples\\tc01_555_breathing_led\\cad_out\\preview_views.png"
+}

@@ -1,0 +1,5 @@
+{
+  "step": "examples\\tc05_height_clash\\cad_out\\solidworks\\jig_assembly_ap214.step",
+  "dxf": "examples\\tc05_height_clash\\cad_out\\solidworks\\jig_layout_1to1.dxf",
+  "vba_macro": "examples\\tc05_height_clash\\cad_out\\solidworks\\rebuild_sw.bas"
+}
