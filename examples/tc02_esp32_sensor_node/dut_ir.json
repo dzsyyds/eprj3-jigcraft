@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0.0",
+  "project_name": "esp32-sensor-node",
+  "project_uuid": null,
+  "pcb_uuid": null,
+  "source_mode": "synthetic",
+  "lceda_version": "4.1.128.eafc08c8",
+  "units": "mm",
+  "outline": {
+    "points_mm": [
+      [0.0, 0.0],
+      [50.0, 0.0],
+      [50.0, 40.0],
+      [0.0, 40.0]
+    ],
+    "bbox_mm": [0.0, 0.0, 50.0, 40.0],
+    "width_mm": 50.0,
+    "height_mm": 40.0,
+    "thickness_mm": 1.6
+  },
+  "mounting_holes": [
+    {"id": "MH1", "x_mm": 3.5, "y_mm": 3.5, "diameter_mm": 2.2, "plated": false, "source": "pad"},
+    {"id": "MH2", "x_mm": 46.5, "y_mm": 3.5, "diameter_mm": 2.2, "plated": false, "source": "pad"},
+    {"id": "MH3", "x_mm": 46.5, "y_mm": 36.5, "diameter_mm": 2.2, "plated": false, "source": "pad"},
+    {"id": "MH4", "x_mm": 3.5, "y_mm": 36.5, "diameter_mm": 2.2, "plated": false, "source": "pad"}
+  ],
+  "pads": [
+    {"primitive_id": "tp1", "designator": "TP1", "pad_number": "1", "net": "GND", "layer_id": 2, "side": "bottom", "x_mm": 10.0, "y_mm": 8.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp2", "designator": "TP2", "pad_number": "1", "net": "3V3", "layer_id": 2, "side": "bottom", "x_mm": 14.0, "y_mm": 8.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp3", "designator": "TP3", "pad_number": "1", "net": "VBUS", "layer_id": 2, "side": "bottom", "x_mm": 18.0, "y_mm": 8.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp4", "designator": "TP4", "pad_number": "1", "net": "VBAT", "layer_id": 2, "side": "bottom", "x_mm": 22.0, "y_mm": 8.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp5", "designator": "TP5", "pad_number": "1", "net": "EN", "layer_id": 2, "side": "bottom", "x_mm": 26.0, "y_mm": 8.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp6", "designator": "TP6", "pad_number": "1", "net": "IO9_BOOT", "layer_id": 2, "side": "bottom", "x_mm": 10.0, "y_mm": 14.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp7", "designator": "TP7", "pad_number": "1", "net": "TXD", "layer_id": 2, "side": "bottom", "x_mm": 14.0, "y_mm": 14.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp8", "designator": "TP8", "pad_number": "1", "net": "RXD", "layer_id": 2, "side": "bottom", "x_mm": 18.0, "y_mm": 14.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp9", "designator": "TP9", "pad_number": "1", "net": "SDA", "layer_id": 2, "side": "bottom", "x_mm": 22.0, "y_mm": 14.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true},
+    {"primitive_id": "tp10", "designator": "TP10", "pad_number": "1", "net": "SCL", "layer_id": 2, "side": "bottom", "x_mm": 45.8, "y_mm": 20.0, "width_mm": 1.2, "height_mm": 1.2, "shape": "ELLIPSE", "hole_diameter_mm": 0.0, "plated": false, "pad_type": 1, "is_exposed_bottom": true}
+  ],
+  "vias": [],
+  "components": [
+    {"primitive_id": "c_u1", "designator": "U1", "name": "ESP32-C3-WROOM-02", "footprint": "ESP32-C3-WROOM", "side": "top", "x_mm": 25.0, "y_mm": 28.0, "bbox_mm": [16.0, 21.0, 34.0, 37.0], "height_mm": 3.5, "height_source": "package_table", "has_3d_model": false},
+    {"primitive_id": "c_j1", "designator": "J1", "name": "TYPE-C-16P", "footprint": "USB-C-16P", "side": "top", "x_mm": 25.0, "y_mm": 2.5, "bbox_mm": [20.5, 0.0, 29.5, 6.5], "height_mm": 3.2, "height_source": "package_table", "has_3d_model": false},
+    {"primitive_id": "c_j2", "designator": "J2", "name": "HDR-1x4-2.54", "footprint": "HDR-1x4", "side": "top", "x_mm": 8.0, "y_mm": 24.0, "bbox_mm": [6.5, 19.0, 9.5, 29.0], "height_mm": 8.5, "height_source": "package_table", "has_3d_model": false},
+    {"primitive_id": "c_u2", "designator": "U2", "name": "SHT40-AD1B", "footprint": "DFN-4", "side": "bottom", "x_mm": 36.0, "y_mm": 24.0, "bbox_mm": [34.5, 22.5, 37.5, 25.5], "height_mm": 1.0, "height_source": "package_table", "has_3d_model": false}
+  ],
+  "nets": {
+    "GND": ["tp1"],
+    "3V3": ["tp2"],
+    "VBUS": ["tp3"],
+    "VBAT": ["tp4"],
+    "EN": ["tp5"],
+    "IO9_BOOT": ["tp6"],
+    "TXD": ["tp7"],
+    "RXD": ["tp8"],
+    "SDA": ["tp9"],
+    "SCL": ["tp10"]
+  },
+  "warnings": []
+}

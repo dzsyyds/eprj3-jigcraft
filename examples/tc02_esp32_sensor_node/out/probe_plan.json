@@ -1,0 +1,206 @@
+{
+  "schema_version": "1.0.0",
+  "project_name": "esp32-sensor-node",
+  "default_probe_type": "P75",
+  "mirror_axis": "x_center",
+  "mirror_axis_x_mm": 25.0,
+  "alignment_strategy": "mounting_holes",
+  "target_nets": [
+    "GND",
+    "3V3",
+    "VBUS",
+    "VBAT",
+    "TXD",
+    "RXD",
+    "SDA",
+    "SCL",
+    "EN",
+    "IO9_BOOT"
+  ],
+  "probes": [
+    {
+      "probe_index": 1,
+      "net": "GND",
+      "probe_type": "P75",
+      "source_primitive_id": "tp1",
+      "source_kind": "pad",
+      "designator": "TP1",
+      "pad_number": "1",
+      "dut_x_mm": 10.0,
+      "dut_y_mm": 8.0,
+      "carrier_x_mm": 40.0,
+      "carrier_y_mm": 8.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 2,
+      "net": "3V3",
+      "probe_type": "P75",
+      "source_primitive_id": "tp2",
+      "source_kind": "pad",
+      "designator": "TP2",
+      "pad_number": "1",
+      "dut_x_mm": 14.0,
+      "dut_y_mm": 8.0,
+      "carrier_x_mm": 36.0,
+      "carrier_y_mm": 8.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 3,
+      "net": "VBUS",
+      "probe_type": "P75",
+      "source_primitive_id": "tp3",
+      "source_kind": "pad",
+      "designator": "TP3",
+      "pad_number": "1",
+      "dut_x_mm": 18.0,
+      "dut_y_mm": 8.0,
+      "carrier_x_mm": 32.0,
+      "carrier_y_mm": 8.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 4,
+      "net": "VBAT",
+      "probe_type": "P75",
+      "source_primitive_id": "tp4",
+      "source_kind": "pad",
+      "designator": "TP4",
+      "pad_number": "1",
+      "dut_x_mm": 22.0,
+      "dut_y_mm": 8.0,
+      "carrier_x_mm": 28.0,
+      "carrier_y_mm": 8.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 5,
+      "net": "TXD",
+      "probe_type": "P75",
+      "source_primitive_id": "tp7",
+      "source_kind": "pad",
+      "designator": "TP7",
+      "pad_number": "1",
+      "dut_x_mm": 14.0,
+      "dut_y_mm": 14.0,
+      "carrier_x_mm": 36.0,
+      "carrier_y_mm": 14.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 6,
+      "net": "RXD",
+      "probe_type": "P75",
+      "source_primitive_id": "tp8",
+      "source_kind": "pad",
+      "designator": "TP8",
+      "pad_number": "1",
+      "dut_x_mm": 18.0,
+      "dut_y_mm": 14.0,
+      "carrier_x_mm": 32.0,
+      "carrier_y_mm": 14.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 7,
+      "net": "SDA",
+      "probe_type": "P75",
+      "source_primitive_id": "tp9",
+      "source_kind": "pad",
+      "designator": "TP9",
+      "pad_number": "1",
+      "dut_x_mm": 22.0,
+      "dut_y_mm": 14.0,
+      "carrier_x_mm": 28.0,
+      "carrier_y_mm": 14.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 8,
+      "net": "SCL",
+      "probe_type": "P75",
+      "source_primitive_id": "tp10",
+      "source_kind": "pad",
+      "designator": "TP10",
+      "pad_number": "1",
+      "dut_x_mm": 45.8,
+      "dut_y_mm": 20.0,
+      "carrier_x_mm": 4.2,
+      "carrier_y_mm": 20.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 9,
+      "net": "EN",
+      "probe_type": "P75",
+      "source_primitive_id": "tp5",
+      "source_kind": "pad",
+      "designator": "TP5",
+      "pad_number": "1",
+      "dut_x_mm": 26.0,
+      "dut_y_mm": 8.0,
+      "carrier_x_mm": 24.0,
+      "carrier_y_mm": 8.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    },
+    {
+      "probe_index": 10,
+      "net": "IO9_BOOT",
+      "probe_type": "P75",
+      "source_primitive_id": "tp6",
+      "source_kind": "pad",
+      "designator": "TP6",
+      "pad_number": "1",
+      "dut_x_mm": 10.0,
+      "dut_y_mm": 14.0,
+      "carrier_x_mm": 40.0,
+      "carrier_y_mm": 14.0,
+      "score": 175.0,
+      "notes": [
+        "专用测试焊盘(+100)",
+        "底面贴片焊盘(+25)"
+      ]
+    }
+  ],
+  "issues": [],
+  "coverage_ratio": 1.0,
+  "min_inter_probe_distance_mm": 4.0,
+  "ok": true
+}

@@ -1,0 +1,29 @@
+{
+  "tray_step": "examples\\tc02_esp32_sensor_node\\out\\cad_out\\tray.step",
+  "lid_step": "examples\\tc02_esp32_sensor_node\\out\\cad_out\\lid.step",
+  "assembly_step": "examples\\tc02_esp32_sensor_node\\out\\cad_out\\assembly.step",
+  "tray_stl": "examples\\tc02_esp32_sensor_node\\out\\cad_out\\tray.stl",
+  "lid_stl": "examples\\tc02_esp32_sensor_node\\out\\cad_out\\lid.stl",
+  "tray_3mf": "examples\\tc02_esp32_sensor_node\\out\\cad_out\\tray.3mf",
+  "lid_3mf": "examples\\tc02_esp32_sensor_node\\out\\cad_out\\lid.3mf",
+  "inner_height_mm": 10.0,
+  "cavity_ceiling_z_mm": 11.6,
+  "corner_holes_mm": [
+    [
+      -4.0,
+      -4.0
+    ],
+    [
+      54.0,
+      -4.0
+    ],
+    [
+      54.0,
+      44.0
+    ],
+    [
+      -4.0,
+      44.0
+    ]
+  ]
+}

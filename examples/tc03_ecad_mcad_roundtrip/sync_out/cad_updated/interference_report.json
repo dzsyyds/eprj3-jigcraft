@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "parts": [
+    {
+      "name": "tray",
+      "is_watertight": true,
+      "volume_mm3": 15931.991,
+      "triangle_count": 10036
+    },
+    {
+      "name": "lid",
+      "is_watertight": true,
+      "volume_mm3": 23844.353,
+      "triangle_count": 3100
+    }
+  ],
+  "total_interference_volume_mm3": 0.0,
+  "clashes": [],
+  "warnings": [
+    "ESTIMATED_HEIGHT: U1 (ESP32-C3-WROOM) 使用估算高度 3.5mm (package_table)",
+    "ESTIMATED_HEIGHT: J1 (USB-C-16P) 使用估算高度 3.2mm (package_table)",
+    "ESTIMATED_HEIGHT: J2 (HDR-1x4) 使用估算高度 8.5mm (package_table)",
+    "ESTIMATED_HEIGHT: U2 (DFN-4) 使用估算高度 1.0mm (package_table)"
+  ],
+  "preview_png": "examples\\tc03_ecad_mcad_roundtrip\\sync_out\\cad_updated\\preview_views.png"
+}

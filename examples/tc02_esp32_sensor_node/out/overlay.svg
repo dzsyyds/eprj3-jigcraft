@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="838" height="472" viewBox="0 0 838 472">
+<rect width="100%" height="100%" fill="#0f172a"/>
+<text x="24" y="28" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="16" font-weight="600">eprj3-jigcraft 2D 镜像核验图 — esp32-sensor-node</text>
+<text x="24" y="48" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="12">针型: P75 (最小间距 1.9 mm) | 定位: mounting_holes | 命中: 10/10 | 最大镜像误差: 0.000000 mm</text>
+<text x="42.0" y="82.0" fill="#38bdf8" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">DUT 原板坐标 (目标测试焊盘)</text>
+<text x="496.0" y="82.0" fill="#34d399" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">针床底板顶面 (X 轴镜像 Pogo-Pin)</text>
+<polygon points="42.0,346.0 342.0,346.0 342.0,106.0 42.0,106.0" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+<polygon points="796.0,346.0 496.0,346.0 496.0,106.0 796.0,106.0" fill="#1e293b" stroke="#34d399" stroke-width="2"/>
+<line x1="192.0" y1="98.0" x2="192.0" y2="354.0" stroke="#475569" stroke-dasharray="4 4"/>
+<line x1="646.0" y1="98.0" x2="646.0" y2="354.0" stroke="#475569" stroke-dasharray="4 4"/>
+<circle cx="102.0" cy="298.0" r="2.2" fill="#475569"/>
+<circle cx="126.0" cy="298.0" r="2.2" fill="#475569"/>
+<circle cx="150.0" cy="298.0" r="2.2" fill="#475569"/>
+<circle cx="174.0" cy="298.0" r="2.2" fill="#475569"/>
+<circle cx="198.0" cy="298.0" r="2.2" fill="#475569"/>
+<circle cx="102.0" cy="262.0" r="2.2" fill="#475569"/>
+<circle cx="126.0" cy="262.0" r="2.2" fill="#475569"/>
+<circle cx="150.0" cy="262.0" r="2.2" fill="#475569"/>
+<circle cx="174.0" cy="262.0" r="2.2" fill="#475569"/>
+<circle cx="316.8" cy="226.0" r="2.2" fill="#475569"/>
+<circle cx="63.0" cy="325.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="775.0" cy="325.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="321.0" cy="325.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="517.0" cy="325.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="321.0" cy="127.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="517.0" cy="127.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="63.0" cy="127.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="775.0" cy="127.0" r="6.6" fill="none" stroke="#eab308" stroke-width="1.5"/>
+<circle cx="102.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="109.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P1:GND</text>
+<circle cx="736.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="743.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P1</text>
+<circle cx="126.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="133.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P2:3V3</text>
+<circle cx="712.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="719.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P2</text>
+<circle cx="150.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="157.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P3:VBUS</text>
+<circle cx="688.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="695.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P3</text>
+<circle cx="174.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="181.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P4:VBAT</text>
+<circle cx="664.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="671.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P4</text>
+<circle cx="126.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="133.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P5:TXD</text>
+<circle cx="712.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="719.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P5</text>
+<circle cx="150.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="157.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P6:RXD</text>
+<circle cx="688.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="695.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P6</text>
+<circle cx="174.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="181.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P7:SDA</text>
+<circle cx="664.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="671.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P7</text>
+<circle cx="316.8" cy="226.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="324.5" y="229.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P8:SCL</text>
+<circle cx="521.2" cy="226.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="528.9" y="229.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P8</text>
+<circle cx="198.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="205.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P9:EN</text>
+<circle cx="640.0" cy="298.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="647.7" y="301.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P9</text>
+<circle cx="102.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="109.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P10:IO9_BOOT</text>
+<circle cx="736.0" cy="262.0" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="743.7" y="265.0" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P10</text>
+<text x="24" y="426" fill="#4ade80" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">状态: PASS (全部约束满足) | 实测最小探针中心距: 4.00 mm</text>
+<text x="24" y="448" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="11">板框尺寸: 50.00 × 40.00 mm | 镜像对称轴 X = 25.000 mm</text>
+</svg>

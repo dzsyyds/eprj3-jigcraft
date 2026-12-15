@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0.0",
+  "project_name": "555-breathing-led",
+  "default_probe_type": "P75",
+  "alignment_strategy": "corner_l_recess",
+  "mirror_axis_x_mm": 22.1234,
+  "probe_count": 4,
+  "pins": [
+    {
+      "header_pin": "J_PROBE.1",
+      "probe_index": 1,
+      "net": "GND",
+      "net_class": "ground",
+      "probe_type": "P75",
+      "designator": "J1",
+      "pad_number": "A1B12",
+      "dut_x_mm": 1.8796,
+      "dut_y_mm": 26.858,
+      "carrier_x_mm": 42.3672,
+      "carrier_y_mm": 26.858
+    },
+    {
+      "header_pin": "J_PROBE.2",
+      "probe_index": 2,
+      "net": "VBUS",
+      "net_class": "power",
+      "probe_type": "P75",
+      "designator": "J1",
+      "pad_number": "B4A9",
+      "dut_x_mm": 7.4803,
+      "dut_y_mm": 26.858,
+      "carrier_x_mm": 36.7665,
+      "carrier_y_mm": 26.858
+    },
+    {
+      "header_pin": "J_PROBE.3",
+      "probe_index": 3,
+      "net": "VBAT",
+      "net_class": "power",
+      "probe_type": "P75",
+      "designator": "J2",
+      "pad_number": "1",
+      "dut_x_mm": 6.5888,
+      "dut_y_mm": 8.636,
+      "carrier_x_mm": 37.658,
+      "carrier_y_mm": 8.636
+    },
+    {
+      "header_pin": "J_PROBE.4",
+      "probe_index": 4,
+      "net": "BAT_N",
+      "net_class": "ground",
+      "probe_type": "P75",
+      "designator": "J2",
+      "pad_number": "2",
+      "dut_x_mm": 4.5872,
+      "dut_y_mm": 8.636,
+      "carrier_x_mm": 39.6596,
+      "carrier_y_mm": 8.636
+    }
+  ]
+}

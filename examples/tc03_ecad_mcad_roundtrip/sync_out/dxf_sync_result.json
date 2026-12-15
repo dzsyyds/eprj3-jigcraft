@@ -1,0 +1,96 @@
+{
+  "ok": false,
+  "diff": {
+    "outline_changed": true,
+    "old_bbox_mm": [
+      0.0,
+      0.0,
+      50.0,
+      40.0
+    ],
+    "new_bbox_mm": [
+      0.0,
+      0.0,
+      46.0,
+      40.0
+    ],
+    "delta_width_mm": -4.0,
+    "delta_height_mm": 0.0,
+    "new_outline_points_mm": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        46.0,
+        0.0
+      ],
+      [
+        46.0,
+        40.0
+      ],
+      [
+        0.0,
+        40.0
+      ]
+    ],
+    "hole_changes": [
+      {
+        "kind": "moved",
+        "hole_id": "MH4",
+        "old_xy_mm": [
+          3.5,
+          36.5
+        ],
+        "new_xy_mm": [
+          5.0,
+          36.5
+        ],
+        "diameter_mm": 2.2,
+        "delta_mm": [
+          1.5,
+          0.0
+        ]
+      },
+      {
+        "kind": "removed",
+        "hole_id": "MH2",
+        "old_xy_mm": [
+          46.5,
+          3.5
+        ],
+        "new_xy_mm": null,
+        "diameter_mm": 2.2,
+        "delta_mm": null
+      },
+      {
+        "kind": "removed",
+        "hole_id": "MH3",
+        "old_xy_mm": [
+          46.5,
+          36.5
+        ],
+        "new_xy_mm": null,
+        "diameter_mm": 2.2,
+        "delta_mm": null
+      }
+    ],
+    "clearance_violations": [
+      {
+        "kind": "pad_edge_clearance",
+        "primitive_id": "tp10",
+        "designator": "TP10",
+        "net": "SCL",
+        "distance_mm": -0.4,
+        "message": "焊盘 TP10.1 (SCL) 距新板边仅 -0.40 mm (< 0.30 mm)"
+      }
+    ]
+  },
+  "updated_ir_path": "examples\\tc03_ecad_mcad_roundtrip\\sync_out\\updated_dut_ir.json",
+  "live_pcb_uuid": null,
+  "live_pcb_name": null,
+  "drc_passed": null,
+  "drc_violations": null,
+  "drc_details": [],
+  "regenerated_cad_dir": "examples\\tc03_ecad_mcad_roundtrip\\sync_out\\cad_updated"
+}

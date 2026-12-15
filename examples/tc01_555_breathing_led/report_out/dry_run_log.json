@@ -1,0 +1,42 @@
+{
+  "project_name": "555-breathing-led",
+  "timestamp": "2026-12-15T13:06:41",
+  "dry_run": true,
+  "total_checks": 4,
+  "passed_checks": 4,
+  "overall_passed": true,
+  "checks": [
+    {
+      "stage": "short_check",
+      "target": "VBUS (J_PROBE.2)",
+      "measured": 12500.0,
+      "unit": "ohm",
+      "limit": ">= 50.0",
+      "passed": true
+    },
+    {
+      "stage": "short_check",
+      "target": "VBAT (J_PROBE.3)",
+      "measured": 12500.0,
+      "unit": "ohm",
+      "limit": ">= 50.0",
+      "passed": true
+    },
+    {
+      "stage": "voltage_rail",
+      "target": "VBUS (J_PROBE.2)",
+      "measured": 5.0,
+      "unit": "V",
+      "limit": "4.75 ~ 5.25",
+      "passed": true
+    },
+    {
+      "stage": "voltage_rail",
+      "target": "VBAT (J_PROBE.3)",
+      "measured": 3.625,
+      "unit": "V",
+      "limit": "3.00 ~ 4.25",
+      "passed": true
+    }
+  ]
+}

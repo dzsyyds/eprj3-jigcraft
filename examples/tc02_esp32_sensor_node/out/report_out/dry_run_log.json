@@ -1,0 +1,106 @@
+{
+  "project_name": "esp32-sensor-node",
+  "timestamp": "2026-12-15T13:06:53",
+  "dry_run": true,
+  "total_checks": 12,
+  "passed_checks": 12,
+  "overall_passed": true,
+  "checks": [
+    {
+      "stage": "short_check",
+      "target": "3V3 (J_PROBE.2)",
+      "measured": 12500.0,
+      "unit": "ohm",
+      "limit": ">= 50.0",
+      "passed": true
+    },
+    {
+      "stage": "short_check",
+      "target": "VBUS (J_PROBE.3)",
+      "measured": 12500.0,
+      "unit": "ohm",
+      "limit": ">= 50.0",
+      "passed": true
+    },
+    {
+      "stage": "short_check",
+      "target": "VBAT (J_PROBE.4)",
+      "measured": 12500.0,
+      "unit": "ohm",
+      "limit": ">= 50.0",
+      "passed": true
+    },
+    {
+      "stage": "voltage_rail",
+      "target": "3V3 (J_PROBE.2)",
+      "measured": 3.3,
+      "unit": "V",
+      "limit": "3.15 ~ 3.45",
+      "passed": true
+    },
+    {
+      "stage": "voltage_rail",
+      "target": "VBUS (J_PROBE.3)",
+      "measured": 5.0,
+      "unit": "V",
+      "limit": "4.75 ~ 5.25",
+      "passed": true
+    },
+    {
+      "stage": "voltage_rail",
+      "target": "VBAT (J_PROBE.4)",
+      "measured": 3.625,
+      "unit": "V",
+      "limit": "3.00 ~ 4.25",
+      "passed": true
+    },
+    {
+      "stage": "signal_ready",
+      "target": "TXD (J_PROBE.5)",
+      "measured": 1,
+      "unit": "ok",
+      "limit": "== 1",
+      "passed": true
+    },
+    {
+      "stage": "signal_ready",
+      "target": "RXD (J_PROBE.6)",
+      "measured": 1,
+      "unit": "ok",
+      "limit": "== 1",
+      "passed": true
+    },
+    {
+      "stage": "signal_ready",
+      "target": "SDA (J_PROBE.7)",
+      "measured": 1,
+      "unit": "ok",
+      "limit": "== 1",
+      "passed": true
+    },
+    {
+      "stage": "signal_ready",
+      "target": "SCL (J_PROBE.8)",
+      "measured": 1,
+      "unit": "ok",
+      "limit": "== 1",
+      "passed": true
+    },
+    {
+      "stage": "signal_ready",
+      "target": "EN (J_PROBE.9)",
+      "measured": 1,
+      "unit": "ok",
+      "limit": "== 1",
+      "passed": true
+    },
+    {
+      "stage": "signal_ready",
+      "target": "IO9_BOOT (J_PROBE.10)",
+      "measured": 1,
+      "unit": "ok",
+      "limit": "== 1",
+      "passed": true
+    }
+  ]
+}
