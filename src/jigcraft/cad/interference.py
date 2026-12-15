@@ -49,12 +49,18 @@ class InterferenceReport(BaseModel):
 
 
 def _build_dut_pcb_mesh(dut_ir: DutIR) -> trimesh.Trimesh:
+    from shapely.geometry import Point
+
     poly = ShapelyPolygon(dut_ir.outline.points_mm)
     if not poly.is_valid:
         poly = poly.buffer(0)
     # 收缩 0.01mm 避免共面贴合浮点伪干涉，任何 >0.01mm 实体穿透均可检出
+    body = poly.buffer(-0.01)
+    for mh in dut_ir.mounting_holes:
+        hole_r = max(0.2, mh.diameter_mm * 0.5 - 0.01)
+        body = body.difference(Point(mh.x_mm, mh.y_mm).buffer(hole_r))
     h = max(0.1, dut_ir.outline.thickness_mm - 0.02)
-    mesh = trimesh.creation.extrude_polygon(poly.buffer(-0.01), height=h)
+    mesh = trimesh.creation.extrude_polygon(body, height=h)
     mesh.apply_translation([0.0, 0.0, 0.01])
     return mesh
 
