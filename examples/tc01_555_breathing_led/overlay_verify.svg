@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="787" height="424" viewBox="0 0 787 424">
+<rect width="100%" height="100%" fill="#0f172a"/>
+<text x="24" y="28" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="16" font-weight="600">eprj3-jigcraft 2D 镜像核验图 — 555-breathing-led</text>
+<text x="24" y="48" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="12">针型: P75 (最小间距 1.9 mm) | 定位: corner_l_recess | 命中: 4/4 | 最大镜像误差: 0.000000 mm</text>
+<text x="42.0" y="82.0" fill="#38bdf8" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">DUT 原板坐标 (目标测试焊盘)</text>
+<text x="470.6" y="82.0" fill="#34d399" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">针床底板顶面 (X 轴镜像 Pogo-Pin)</text>
+<polygon points="42.0,285.98 42.23,288.33 42.92,290.59 44.03,292.67 45.53,294.5 47.35,295.99 49.43,297.11 51.69,297.79 54.04,298.02 304.59,298.02 306.93,297.79 309.19,297.11 311.27,295.99 313.1,294.5 314.6,292.67 315.71,290.59 316.39,288.33 316.62,285.98 316.62,118.04 316.39,115.69 315.71,113.43 314.6,111.35 313.1,109.53 311.27,108.03 309.19,106.92 306.93,106.23 304.59,106.0 54.04,106.0 51.69,106.23 49.43,106.92 47.35,108.03 45.53,109.53 44.03,111.35 42.92,113.43 42.23,115.69 42.0,118.04" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+<polygon points="745.25,285.98 745.02,288.33 744.33,290.59 743.22,292.67 741.72,294.5 739.9,295.99 737.82,297.11 735.56,297.79 733.21,298.02 482.66,298.02 480.32,297.79 478.06,297.11 475.98,295.99 474.15,294.5 472.65,292.67 471.54,290.59 470.86,288.33 470.62,285.98 470.62,118.04 470.86,115.69 471.54,113.43 472.65,111.35 474.15,109.53 475.98,108.03 478.06,106.92 480.32,106.23 482.66,106.0 733.21,106.0 735.56,106.23 737.82,106.92 739.9,108.03 741.72,109.53 743.22,111.35 744.33,113.43 745.02,115.69 745.25,118.04" fill="#1e293b" stroke="#34d399" stroke-width="2"/>
+<line x1="179.31" y1="98.0" x2="179.31" y2="306.024" stroke="#475569" stroke-dasharray="4 4"/>
+<line x1="607.94" y1="98.0" x2="607.94" y2="306.024" stroke="#475569" stroke-dasharray="4 4"/>
+<circle cx="57.85" cy="136.88" r="2.2" fill="#475569"/>
+<circle cx="96.25" cy="136.88" r="2.2" fill="#475569"/>
+<circle cx="91.45" cy="136.88" r="2.2" fill="#475569"/>
+<circle cx="62.65" cy="136.88" r="2.2" fill="#475569"/>
+<circle cx="103.01" cy="166.56" r="2.2" fill="#475569"/>
+<circle cx="103.01" cy="141.48" r="2.2" fill="#475569"/>
+<circle cx="51.1" cy="141.48" r="2.2" fill="#475569"/>
+<circle cx="51.1" cy="166.56" r="2.2" fill="#475569"/>
+<circle cx="74.1" cy="246.21" r="2.2" fill="#475569"/>
+<circle cx="86.1" cy="246.21" r="2.2" fill="#475569"/>
+<circle cx="57.85" cy="136.88" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="65.5" y="139.9" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P1:GND</text>
+<circle cx="729.4" cy="136.88" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="737.1" y="139.9" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P1</text>
+<circle cx="91.45" cy="136.88" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="99.2" y="139.9" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P2:VBUS</text>
+<circle cx="695.8" cy="136.88" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="703.5" y="139.9" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P2</text>
+<circle cx="86.1" cy="246.21" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="93.8" y="249.2" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P3:VBAT</text>
+<circle cx="701.14" cy="246.21" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="708.8" y="249.2" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P3</text>
+<circle cx="74.1" cy="246.21" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="81.8" y="249.2" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P4:BAT_N</text>
+<circle cx="713.15" cy="246.21" r="5.7" fill="#22c55e" fill-opacity="0.35" stroke="#22c55e" stroke-width="1.8"/>
+<text x="720.9" y="249.2" fill="#e2e8f0" font-family="Consolas, monospace" font-size="10">P4</text>
+<text x="24" y="378" fill="#4ade80" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">状态: PASS (全部约束满足) | 实测最小探针中心距: 2.00 mm</text>
+<text x="24" y="400" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="11">板框尺寸: 45.77 × 32.00 mm | 镜像对称轴 X = 22.123 mm</text>
+</svg>

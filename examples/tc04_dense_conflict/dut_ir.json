@@ -1,0 +1,86 @@
+{
+  "schema_version": "1.0.0",
+  "project_name": "dense-conflict-board",
+  "project_uuid": null,
+  "pcb_uuid": null,
+  "source_mode": "synthetic",
+  "lceda_version": null,
+  "units": "mm",
+  "outline": {
+    "points_mm": [[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]],
+    "bbox_mm": [0.0, 0.0, 40.0, 30.0],
+    "width_mm": 40.0,
+    "height_mm": 30.0,
+    "thickness_mm": 1.6,
+    "raw_source": null
+  },
+  "mounting_holes": [
+    {"id": "MH1", "x_mm": 3.0, "y_mm": 3.0, "diameter_mm": 2.2, "plated": false, "source": "pad"},
+    {"id": "MH2", "x_mm": 37.0, "y_mm": 3.0, "diameter_mm": 2.2, "plated": false, "source": "pad"},
+    {"id": "MH3", "x_mm": 3.0, "y_mm": 27.0, "diameter_mm": 2.2, "plated": false, "source": "pad"},
+    {"id": "MH4", "x_mm": 37.0, "y_mm": 27.0, "diameter_mm": 2.2, "plated": false, "source": "pad"}
+  ],
+  "pads": [
+    {
+      "primitive_id": "p_gnd", "designator": "J1", "pad_number": "1", "net": "GND",
+      "layer_id": 12, "side": "through", "x_mm": 10.0, "y_mm": 15.0,
+      "rotation_deg": 0.0, "width_mm": 1.7, "height_mm": 1.7,
+      "shape": "ELLIPSE", "hole_diameter_mm": 1.0, "plated": true, "pad_type": 0, "is_exposed_bottom": true
+    },
+    {
+      "primitive_id": "p_vcc", "designator": "J1", "pad_number": "2", "net": "VCC_3V3",
+      "layer_id": 12, "side": "through", "x_mm": 20.0, "y_mm": 15.0,
+      "rotation_deg": 0.0, "width_mm": 1.7, "height_mm": 1.7,
+      "shape": "ELLIPSE", "hole_diameter_mm": 1.0, "plated": true, "pad_type": 0, "is_exposed_bottom": true
+    },
+    {
+      "primitive_id": "p_siga", "designator": "U2", "pad_number": "1", "net": "SIG_A",
+      "layer_id": 2, "side": "bottom", "x_mm": 15.0, "y_mm": 8.0,
+      "rotation_deg": 0.0, "width_mm": 0.8, "height_mm": 0.8,
+      "shape": "RECT", "hole_diameter_mm": 0.0, "plated": true, "pad_type": 0, "is_exposed_bottom": true
+    },
+    {
+      "primitive_id": "p_sigb", "designator": "U2", "pad_number": "2", "net": "SIG_B",
+      "layer_id": 2, "side": "bottom", "x_mm": 16.1, "y_mm": 8.0,
+      "rotation_deg": 0.0, "width_mm": 0.8, "height_mm": 0.8,
+      "shape": "RECT", "hole_diameter_mm": 0.0, "plated": true, "pad_type": 0, "is_exposed_bottom": true
+    },
+    {
+      "primitive_id": "p_sigc", "designator": "U3", "pad_number": "1", "net": "SIG_C",
+      "layer_id": 2, "side": "bottom", "x_mm": 25.0, "y_mm": 8.0,
+      "rotation_deg": 0.0, "width_mm": 0.9, "height_mm": 0.9,
+      "shape": "RECT", "hole_diameter_mm": 0.0, "plated": true, "pad_type": 0, "is_exposed_bottom": true
+    },
+    {
+      "primitive_id": "p_sigd", "designator": "U3", "pad_number": "2", "net": "SIG_D",
+      "layer_id": 2, "side": "bottom", "x_mm": 26.5, "y_mm": 8.0,
+      "rotation_deg": 0.0, "width_mm": 0.9, "height_mm": 0.9,
+      "shape": "RECT", "hole_diameter_mm": 0.0, "plated": true, "pad_type": 0, "is_exposed_bottom": true
+    },
+    {
+      "primitive_id": "p_top_only", "designator": "U1", "pad_number": "3", "net": "TOP_ONLY_NET",
+      "layer_id": 1, "side": "top", "x_mm": 30.0, "y_mm": 20.0,
+      "rotation_deg": 0.0, "width_mm": 0.6, "height_mm": 1.2,
+      "shape": "RECT", "hole_diameter_mm": 0.0, "plated": true, "pad_type": 0, "is_exposed_bottom": false
+    }
+  ],
+  "vias": [],
+  "components": [
+    {
+      "primitive_id": "c_u1", "designator": "U1", "name": "MCU", "footprint": "QFN-32",
+      "side": "top", "x_mm": 30.0, "y_mm": 20.0, "rotation_deg": 0.0,
+      "bbox_mm": [27.0, 17.0, 33.0, 23.0], "height_mm": 0.9,
+      "height_source": "package_table", "has_3d_model": true, "supplier_id": ""
+    }
+  ],
+  "nets": {
+    "GND": ["p_gnd"],
+    "VCC_3V3": ["p_vcc"],
+    "SIG_A": ["p_siga"],
+    "SIG_B": ["p_sigb"],
+    "SIG_C": ["p_sigc"],
+    "SIG_D": ["p_sigd"],
+    "TOP_ONLY_NET": ["p_top_only"]
+  },
+  "warnings": []
+}
