@@ -130,13 +130,25 @@ def render_multiview_png(
     z_top = z_ceil + params.lid_thickness_mm
     pcb_t = dut_ir.outline.thickness_mm
 
-    # --- Panel 1: 等轴测投影 ---
+    # --- Panel 1: 等轴测投影 (自适应缩放以适配大型板卡) ---
+    iso_corners = [
+        (x, y, z)
+        for x in (c_min_x, c_max_x)
+        for y in (c_min_y, c_max_y)
+        for z in (-params.tray_base_thickness_mm, z_top)
+    ]
+    uvs = [(((x - cx) - (y - cy)) * 0.866, ((x - cx) + (y - cy)) * 0.5 - z * 1.15) for x, y, z in iso_corners]
+    u_span = max(1.0, max(p[0] for p in uvs) - min(p[0] for p in uvs))
+    v_span = max(1.0, max(p[1] for p in uvs) - min(p[1] for p in uvs))
+    v_mid = (max(p[1] for p in uvs) + min(p[1] for p in uvs)) * 0.5
+    iso_scale = min(5.4, (w * 0.44) / u_span, (h * 0.38) / v_span)
+
     def iso(x: float, y: float, z: float) -> tuple[float, float]:
         rx = x - cx
         ry = y - cy
         u = (rx - ry) * 0.866
-        v = (rx + ry) * 0.5 - z * 1.15
-        return 300.0 + u * 5.2, 250.0 + v * 5.2
+        v = (rx + ry) * 0.5 - z * 1.15 - v_mid
+        return (w * 0.25) + u * iso_scale, (h * 0.27) + v * iso_scale
 
     def draw_box_iso(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, color: tuple[int, int, int], width: int = 1) -> None:
         pts = [

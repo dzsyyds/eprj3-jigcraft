@@ -5,8 +5,13 @@ from __future__ import annotations
 import json
 import math
 import re
+import zipfile
 from pathlib import Path
 from typing import Any
+
+from shapely.geometry import LineString, Polygon as ShapelyPolygon
+from shapely.geometry.polygon import orient
+from shapely.ops import polygonize, unary_union
 
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError
 from jigcraft.ir.models import (
@@ -55,6 +60,15 @@ def estimate_package_height_mm(footprint: str, name: str = "") -> tuple[float, s
     return DEFAULT_COMPONENT_HEIGHT_MM, "default_fallback"
 
 
+def _rotate_pt(x: float, y: float, cx: float, cy: float, angle_deg: float) -> tuple[float, float]:
+    if abs(angle_deg) < 1e-6:
+        return (x, y)
+    rad = math.radians(angle_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    dx, dy = x - cx, y - cy
+    return (round(cx + dx * ca - dy * sa, 4), round(cy + dx * sa + dy * ca, 4))
+
+
 def _sample_rounded_rect_mm(
     x_mil: float,
     y_mil: float,
@@ -62,6 +76,7 @@ def _sample_rounded_rect_mm(
     h_mil: float,
     radius_mil: float = 0.0,
     arc_steps: int = 8,
+    rotation_deg: float = 0.0,
 ) -> list[tuple[float, float]]:
     """将 EasyEDA ['R', x, y, w, h, rot, radius] (Y 轴向上，(x,y) 为左上角) 转为 CCW mm 顶点环。"""
     x0 = x_mil * MIL_TO_MM
@@ -73,21 +88,148 @@ def _sample_rounded_rect_mm(
     r = min(max(0.0, radius_mil * MIL_TO_MM), w / 2.0, h / 2.0)
 
     if r < 1e-4:
-        return [(x0, y_bot), (x1, y_bot), (x1, y_top), (x0, y_top)]
+        pts = [(x0, y_bot), (x1, y_bot), (x1, y_top), (x0, y_top)]
+    else:
+        pts = []
+        # 逆时针四角圆弧：左下 -> 右下 -> 右上 -> 左上
+        corners = [
+            (x0 + r, y_bot + r, math.pi, 1.5 * math.pi),
+            (x1 - r, y_bot + r, 1.5 * math.pi, 2.0 * math.pi),
+            (x1 - r, y_top - r, 0.0, 0.5 * math.pi),
+            (x0 + r, y_top - r, 0.5 * math.pi, math.pi),
+        ]
+        for cx, cy, a0, a1 in corners:
+            for i in range(arc_steps + 1):
+                ang = a0 + (a1 - a0) * (i / arc_steps)
+                pts.append((round(cx + r * math.cos(ang), 4), round(cy + r * math.sin(ang), 4)))
 
-    pts: list[tuple[float, float]] = []
-    # 逆时针四角圆弧：左下 -> 右下 -> 右上 -> 左上
-    corners = [
-        (x0 + r, y_bot + r, math.pi, 1.5 * math.pi),
-        (x1 - r, y_bot + r, 1.5 * math.pi, 2.0 * math.pi),
-        (x1 - r, y_top - r, 0.0, 0.5 * math.pi),
-        (x0 + r, y_top - r, 0.5 * math.pi, math.pi),
-    ]
-    for cx, cy, a0, a1 in corners:
-        for i in range(arc_steps + 1):
-            ang = a0 + (a1 - a0) * (i / arc_steps)
-            pts.append((round(cx + r * math.cos(ang), 4), round(cy + r * math.sin(ang), 4)))
+    if abs(rotation_deg) >= 1e-6:
+        pts = [_rotate_pt(px, py, x0, y_top, rotation_deg) for px, py in pts]
+        poly = orient(ShapelyPolygon(pts), sign=1.0)
+        pts = [(round(float(px), 4), round(float(py), 4)) for px, py in list(poly.exterior.coords)[:-1]]
     return pts
+
+
+def _arc_points_mm(
+    x0_mm: float,
+    y0_mm: float,
+    x1_mm: float,
+    y1_mm: float,
+    angle_deg: float,
+    steps: int = 8,
+) -> list[tuple[float, float]]:
+    """根据起终点与圆心角离散圆弧为 mm 点列。"""
+    dx = x1_mm - x0_mm
+    dy = y1_mm - y0_mm
+    chord = math.hypot(dx, dy)
+    if chord < 1e-5 or abs(angle_deg) < 1e-3 or abs(angle_deg) >= 359.9:
+        return [(x0_mm, y0_mm), (x1_mm, y1_mm)]
+    rad = math.radians(angle_deg)
+    half_sin = math.sin(abs(rad) * 0.5)
+    if abs(half_sin) < 1e-6:
+        return [(x0_mm, y0_mm), (x1_mm, y1_mm)]
+    radius = chord / (2.0 * half_sin)
+    dist_mid = math.sqrt(max(0.0, radius * radius - (chord * 0.5) ** 2))
+    mx, my = (x0_mm + x1_mm) * 0.5, (y0_mm + y1_mm) * 0.5
+    nx, ny = -dy / chord, dx / chord
+    sign = 1.0 if rad > 0 else -1.0
+    if abs(rad) > math.pi:
+        sign = -sign
+    cx = mx + sign * dist_mid * nx
+    cy = my + sign * dist_mid * ny
+    a0 = math.atan2(y0_mm - cy, x0_mm - cx)
+    pts: list[tuple[float, float]] = []
+    for i in range(steps + 1):
+        a = a0 + rad * (i / steps)
+        pts.append((round(cx + radius * math.cos(a), 4), round(cy + radius * math.sin(a), 4)))
+    return pts
+
+
+def _stitch_outline_segments_mm(segments: list[list[tuple[float, float]]]) -> list[tuple[float, float]]:
+    """将多条离散板框线段/圆弧缝合为最大闭合多边形（CCW mm）。"""
+    lines = [LineString(seg) for seg in segments if len(seg) >= 2]
+    if not lines:
+        return []
+    merged = unary_union(lines)
+    polys = list(polygonize(merged))
+    if polys:
+        best = orient(max(polys, key=lambda p: p.area), sign=1.0)
+        return [(round(float(x), 4), round(float(y), 4)) for x, y in list(best.exterior.coords)[:-1]]
+
+    # 人工绘制的板框常有 0.02~0.1mm 微小端点缝隙：按最近邻端点贪心串联缝合
+    remaining = [list(seg) for seg in segments if len(seg) >= 2]
+    best_ring: list[tuple[float, float]] = []
+    best_area = 0.0
+    while remaining:
+        chain = remaining.pop(0)
+        while True:
+            tail = chain[-1]
+            best_idx = -1
+            best_rev = False
+            best_d = 0.25  # 0.25mm 捕捉容差
+            for idx, seg in enumerate(remaining):
+                d_start = math.hypot(seg[0][0] - tail[0], seg[0][1] - tail[1])
+                d_end = math.hypot(seg[-1][0] - tail[0], seg[-1][1] - tail[1])
+                if d_start < best_d:
+                    best_d, best_idx, best_rev = d_start, idx, False
+                if d_end < best_d:
+                    best_d, best_idx, best_rev = d_end, idx, True
+            if best_idx < 0:
+                break
+            nxt = remaining.pop(best_idx)
+            if best_rev:
+                nxt.reverse()
+            chain.extend(nxt[1:])
+            if math.hypot(chain[-1][0] - chain[0][0], chain[-1][1] - chain[0][1]) < 0.25 and len(chain) >= 4:
+                poly = ShapelyPolygon(chain[:-1])
+                if not poly.is_valid:
+                    poly = poly.buffer(0)
+                if poly.area > best_area:
+                    best_area = float(poly.area)
+                    ccw = orient(poly, sign=1.0)
+                    best_ring = [(round(float(x), 4), round(float(y), 4)) for x, y in list(ccw.exterior.coords)[:-1]]
+                break
+    return best_ring
+
+
+def _parse_poly_segments_mm(poly_raw: Any) -> list[list[tuple[float, float]]]:
+    """将 POLY 路径数组解析为线段点列（支持 L / ARC / CARC）。"""
+    if not isinstance(poly_raw, list) or len(poly_raw) < 4:
+        return []
+    if isinstance(poly_raw[0], str) and poly_raw[0] in ("R", "CIRCLE"):
+        return []
+    segs: list[list[tuple[float, float]]] = []
+    i = 0
+    cur_pt: tuple[float, float] | None = None
+    while i < len(poly_raw):
+        item = poly_raw[i]
+        if isinstance(item, (int, float)) and i + 1 < len(poly_raw) and isinstance(poly_raw[i + 1], (int, float)):
+            pt = (round(float(item) * MIL_TO_MM, 4), round(float(poly_raw[i + 1]) * MIL_TO_MM, 4))
+            if cur_pt is not None:
+                segs.append([cur_pt, pt])
+            cur_pt = pt
+            i += 2
+        elif isinstance(item, str) and item.upper() == "L":
+            i += 1
+        elif isinstance(item, str) and item.upper() in ("ARC", "CARC"):
+            # 格式: [x0, y0, "ARC"/"CARC", angle, x1, y1]
+            if (
+                cur_pt is not None
+                and i + 3 < len(poly_raw)
+                and isinstance(poly_raw[i + 1], (int, float))
+                and isinstance(poly_raw[i + 2], (int, float))
+                and isinstance(poly_raw[i + 3], (int, float))
+            ):
+                ang = float(poly_raw[i + 1])
+                nxt = (round(float(poly_raw[i + 2]) * MIL_TO_MM, 4), round(float(poly_raw[i + 3]) * MIL_TO_MM, 4))
+                segs.append(_arc_points_mm(cur_pt[0], cur_pt[1], nxt[0], nxt[1], ang))
+                cur_pt = nxt
+                i += 4
+            else:
+                i += 1
+        else:
+            i += 1
+    return segs
 
 
 def _parse_polygon_to_points_mm(poly_raw: Any) -> list[tuple[float, float]]:
@@ -99,8 +241,9 @@ def _parse_polygon_to_points_mm(poly_raw: Any) -> list[tuple[float, float]]:
         y = float(poly_raw[2])
         w = float(poly_raw[3])
         h = float(poly_raw[4])
+        rot = float(poly_raw[5]) if len(poly_raw) > 5 and poly_raw[5] is not None else 0.0
         r = float(poly_raw[6]) if len(poly_raw) > 6 and poly_raw[6] is not None else 0.0
-        return _sample_rounded_rect_mm(x, y, w, h, r)
+        return _sample_rounded_rect_mm(x, y, w, h, r, rotation_deg=rot)
 
     if isinstance(poly_raw, list) and len(poly_raw) >= 4 and poly_raw[0] == "CIRCLE":
         cx = float(poly_raw[1]) * MIL_TO_MM
@@ -539,37 +682,70 @@ def extract_from_cli(
     return _build_dut_ir_from_raw(raw, source_mode="lceda_cli")
 
 
-def extract_from_eprj3(path: str | Path) -> DutIR:
-    """离线解析 .eprj3 文件夹或 .epcb2 行流文件为 DutIR。"""
-    p = Path(path)
-    if not p.exists():
-        raise LcedaCliError("PATH_NOT_FOUND", f"输入路径不存在: {path}")
+def _transform_footprint_pad(
+    fp_pad: dict[str, Any],
+    comp_id: str,
+    comp_designator: str,
+    comp_layer: int,
+    comp_x_mil: float,
+    comp_y_mil: float,
+    comp_rot_deg: float,
+    pad_nets: dict[tuple[str, str], str],
+    idx: int,
+) -> dict[str, Any]:
+    """将封装局部坐标焊盘变换为 PCB 全局坐标焊盘。"""
+    px = float(fp_pad.get("x", 0.0))
+    py = float(fp_pad.get("y", 0.0))
+    local_layer = int(fp_pad.get("layer", 1))
+    local_rot = float(fp_pad.get("rotation", 0.0))
 
-    epcb2_file: Path | None = None
-    project_name = p.stem
-    if p.is_file() and p.suffix.lower() == ".epcb2":
-        epcb2_file = p
-    elif p.is_dir():
-        proj_json = p / "project.json"
-        if proj_json.is_file():
-            try:
-                meta = json.loads(proj_json.read_text(encoding="utf-8"))
-                project_name = str(meta.get("friendlyName") or meta.get("name") or project_name)
-            except Exception:
-                pass
-        candidates = list(p.rglob("*.epcb2"))
-        if candidates:
-            epcb2_file = candidates[0]
+    if comp_layer == 2:
+        px = -px
+        pad_layer = 2 if local_layer == 1 else (1 if local_layer == 2 else 12)
+        pad_rot = -local_rot + comp_rot_deg
+    else:
+        pad_layer = local_layer
+        pad_rot = local_rot + comp_rot_deg
 
-    if epcb2_file is None or not epcb2_file.is_file():
-        raise LcedaCliError("EPCB2_NOT_FOUND", f"未在 {path} 中找到 .epcb2 设计文件。")
+    rad = math.radians(comp_rot_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    gx = comp_x_mil + px * ca - py * sa
+    gy = comp_y_mil + px * sa + py * ca
 
+    pnum = str(fp_pad.get("padNumber") or "")
+    net = pad_nets.get((comp_id, pnum), str(fp_pad.get("net") or ""))
+    return {
+        "primitiveId": f"{comp_id}_p{pnum}_{idx}",
+        "designator": comp_designator,
+        "padNumber": pnum,
+        "net": net,
+        "layer": pad_layer,
+        "x": gx,
+        "y": gy,
+        "rotation": pad_rot,
+        "hole": fp_pad.get("hole"),
+        "pad": fp_pad.get("pad"),
+        "metallization": fp_pad.get("metallization", True),
+        "padType": int(fp_pad.get("padType", 0)),
+    }
+
+
+def _parse_epcb_stream(
+    text: str,
+    footprints: dict[str, list[dict[str, Any]]],
+    fp_titles: dict[str, str],
+) -> tuple[list[Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """解析 .epcb / .epcb2 行流，支持多 DOCTYPE 隔离、多段 Layer 11 缝合与封装焊盘展开。"""
     outlines: list[Any] = []
-    pads: list[dict[str, Any]] = []
+    l11_segments: list[list[tuple[float, float]]] = []
+    standalone_pads: list[dict[str, Any]] = []
     vias: list[dict[str, Any]] = []
-    components: list[dict[str, Any]] = []
+    raw_comps: dict[str, dict[str, Any]] = {}
+    comp_attrs: dict[str, dict[str, str]] = {}
+    pad_nets: dict[tuple[str, str], str] = {}
 
-    for line in epcb2_file.read_text(encoding="utf-8", errors="replace").splitlines():
+    cur_doc_type = "PCB"
+    for line in text.splitlines():
         line = line.strip()
         if not line or not line.startswith("["):
             continue
@@ -580,10 +756,40 @@ def extract_from_eprj3(path: str | Path) -> DutIR:
         if not isinstance(rec, list) or not rec:
             continue
         rtype = rec[0]
-        if rtype == "POLY" and len(rec) >= 5 and rec[4] == 11:
-            outlines.append(rec[5] if len(rec) > 5 else [])
-        elif rtype == "PAD" and len(rec) >= 12:
-            pads.append(
+        if rtype == "DOCTYPE" and len(rec) >= 2:
+            cur_doc_type = str(rec[1]).upper()
+            continue
+        if cur_doc_type != "PCB":
+            continue
+
+        if rtype == "POLY" and len(rec) >= 6 and rec[4] == 11:
+            path_obj = rec[6] if (len(rec) >= 7 and isinstance(rec[5], (int, float))) else rec[5]
+            if isinstance(path_obj, list) and path_obj:
+                if isinstance(path_obj[0], str) and path_obj[0] in ("R", "CIRCLE"):
+                    outlines.append(path_obj)
+                else:
+                    segs = _parse_poly_segments_mm(path_obj)
+                    l11_segments.extend(segs)
+                    outlines.append(path_obj)
+        elif rtype == "LINE" and len(rec) >= 9 and rec[4] == 11:
+            l11_segments.append(
+                [
+                    (round(float(rec[5]) * MIL_TO_MM, 4), round(float(rec[6]) * MIL_TO_MM, 4)),
+                    (round(float(rec[7]) * MIL_TO_MM, 4), round(float(rec[8]) * MIL_TO_MM, 4)),
+                ]
+            )
+        elif rtype == "ARC" and len(rec) >= 10 and rec[4] == 11:
+            l11_segments.append(
+                _arc_points_mm(
+                    float(rec[5]) * MIL_TO_MM,
+                    float(rec[6]) * MIL_TO_MM,
+                    float(rec[7]) * MIL_TO_MM,
+                    float(rec[8]) * MIL_TO_MM,
+                    float(rec[9]),
+                )
+            )
+        elif rtype == "PAD" and len(rec) >= 11:
+            standalone_pads.append(
                 {
                     "primitiveId": str(rec[1]),
                     "net": str(rec[3] or ""),
@@ -599,32 +805,396 @@ def extract_from_eprj3(path: str | Path) -> DutIR:
                 }
             )
         elif rtype == "VIA" and len(rec) >= 8:
+            # .epcb 格式在 rec[4] 多一个 ruleName 字符串: ["VIA", id, 0, net, ruleName, x, y, holeDia, dia, ...]
+            if len(rec) >= 9 and isinstance(rec[4], str):
+                vx, vy, vhole, vdia = float(rec[5]), float(rec[6]), float(rec[7]), float(rec[8])
+            else:
+                vx, vy, vhole, vdia = float(rec[4]), float(rec[5]), float(rec[6]), float(rec[7])
             vias.append(
                 {
                     "primitiveId": str(rec[1]),
                     "net": str(rec[3] or ""),
-                    "x": float(rec[4]),
-                    "y": float(rec[5]),
-                    "holeDiameter": float(rec[6]),
-                    "diameter": float(rec[7]),
+                    "x": vx,
+                    "y": vy,
+                    "holeDiameter": vhole,
+                    "diameter": vdia,
                     "tentedBottom": True,
                 }
             )
-        elif rtype == "COMPONENT" and len(rec) >= 8:
-            components.append(
-                {
-                    "primitiveId": str(rec[1]),
-                    "layer": int(rec[3]),
-                    "x": float(rec[4]),
-                    "y": float(rec[5]),
-                    "rotation": float(rec[6]),
-                    "designator": str(rec[7] or ""),
-                    "footprint": str(rec[8]) if len(rec) > 8 else "",
-                    "name": "",
-                    "model3D": False,
-                }
+        elif rtype == "COMPONENT" and len(rec) >= 7:
+            cid = str(rec[1])
+            meta = rec[7] if (len(rec) > 7 and isinstance(rec[7], dict)) else {}
+            raw_comps[cid] = {
+                "primitiveId": cid,
+                "layer": int(rec[3]),
+                "x": float(rec[4]),
+                "y": float(rec[5]),
+                "rotation": float(rec[6]),
+                "designator": str(rec[7]) if (len(rec) > 7 and isinstance(rec[7], str)) else "",
+                "footprint": str(rec[8]) if len(rec) > 8 else "",
+                "name": str(meta.get("Name") or ""),
+                "model3D": bool(meta.get("3D Model")),
+            }
+        elif rtype == "ATTR" and len(rec) >= 9 and rec[3]:
+            cid = str(rec[3])
+            comp_attrs.setdefault(cid, {})[str(rec[7])] = str(rec[8] or "")
+        elif rtype == "PAD_NET" and len(rec) >= 4:
+            pad_nets[(str(rec[1]), str(rec[2]))] = str(rec[3] or "")
+
+    if l11_segments:
+        stitched = _stitch_outline_segments_mm(l11_segments)
+        if len(stitched) >= 3:
+            outlines.insert(0, [{"x": x / MIL_TO_MM, "y": y / MIL_TO_MM} for x, y in stitched])
+
+    components: list[dict[str, Any]] = []
+    pads: list[dict[str, Any]] = list(standalone_pads)
+    for cid, comp in raw_comps.items():
+        attrs = comp_attrs.get(cid, {})
+        des = attrs.get("Designator") or comp["designator"]
+        fp_ref = attrs.get("Footprint") or comp["footprint"]
+        fp_name = fp_titles.get(fp_ref, fp_ref)
+        comp["designator"] = des
+        comp["footprint"] = fp_name
+        comp["name"] = attrs.get("Name") or comp["name"]
+        components.append(comp)
+        for idx, fp_pad in enumerate(footprints.get(fp_ref, [])):
+            pads.append(
+                _transform_footprint_pad(
+                    fp_pad,
+                    cid,
+                    des,
+                    comp["layer"],
+                    comp["x"],
+                    comp["y"],
+                    comp["rotation"],
+                    pad_nets,
+                    idx,
+                )
             )
 
+    return outlines, pads, vias, components
+
+
+def _parse_efoo_pads(text: str) -> tuple[str, list[dict[str, Any]]]:
+    title = ""
+    pads: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("["):
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, list) or not rec:
+            continue
+        if rec[0] == "HEAD" and len(rec) >= 2 and isinstance(rec[1], dict):
+            title = str(rec[1].get("title") or "")
+        elif rec[0] == "PAD" and len(rec) >= 11:
+            pads.append(
+                {
+                    "layer": int(rec[4]),
+                    "padNumber": str(rec[5] or ""),
+                    "x": float(rec[6]),
+                    "y": float(rec[7]),
+                    "rotation": float(rec[8]),
+                    "hole": rec[9],
+                    "pad": rec[10],
+                    "metallization": True,
+                    "padType": 0,
+                }
+            )
+    return title, pads
+
+
+def _parse_epru_stream(text: str) -> tuple[str, list[Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """解析 EasyEDA Pro v2.2+ .epru 管道分隔 JSON 流。"""
+    footprints: dict[str, list[dict[str, Any]]] = {}
+    fp_titles: dict[str, str] = {}
+    pcb_title = ""
+    outlines: list[Any] = []
+    l11_segments: list[list[tuple[float, float]]] = []
+    standalone_pads: list[dict[str, Any]] = []
+    vias: list[dict[str, Any]] = []
+    raw_comps: dict[str, dict[str, Any]] = {}
+    comp_attrs: dict[str, dict[str, str]] = {}
+    pad_nets: dict[tuple[str, str], str] = {}
+
+    cur_doc = ""
+    cur_fp_uuid = ""
+
+    for line in text.splitlines():
+        segs = line.split("|")
+        try:
+            hdr = json.loads(segs[0])
+        except Exception:
+            continue
+        rtype = str(hdr.get("type") or "")
+        if rtype == "DOCHEAD":
+            meta: dict[str, Any] = {}
+            for s in segs[1:]:
+                if s.strip().startswith("{"):
+                    try:
+                        meta = json.loads(s)
+                        break
+                    except Exception:
+                        pass
+            cur_doc = str(meta.get("docType") or "").upper()
+            if cur_doc == "FOOTPRINT":
+                cur_fp_uuid = str(meta.get("uuid") or "")
+                footprints.setdefault(cur_fp_uuid, [])
+            elif cur_doc == "PCB":
+                for s in segs[1:]:
+                    if '"title"' in s:
+                        try:
+                            tmeta = json.loads(s)
+                            if tmeta.get("title"):
+                                pcb_title = str(tmeta["title"])
+                        except Exception:
+                            pass
+            continue
+
+        body: dict[str, Any] = {}
+        for s in segs[1:]:
+            if s.strip().startswith("{"):
+                try:
+                    body = json.loads(s)
+                    break
+                except Exception:
+                    pass
+
+        if cur_doc == "FOOTPRINT" and cur_fp_uuid:
+            if rtype == "PAD" and body:
+                hole_obj = body.get("hole")
+                hole_arg = None
+                if isinstance(hole_obj, dict) and hole_obj.get("holeWidth"):
+                    hole_arg = ["ROUND", float(hole_obj["holeWidth"])]
+                pad_shape = body.get("padShape") or body.get("pad") or ["ELLIPSE", 30, 30]
+                footprints[cur_fp_uuid].append(
+                    {
+                        "layer": int(body.get("layerId", 1)),
+                        "padNumber": str(body.get("num") or ""),
+                        "x": float(body.get("centerX", 0.0)),
+                        "y": float(body.get("centerY", 0.0)),
+                        "rotation": float(body.get("padAngle", 0.0)),
+                        "hole": hole_arg,
+                        "pad": pad_shape,
+                        "metallization": bool(body.get("metallization", True)),
+                        "padType": 0,
+                    }
+                )
+        elif cur_doc == "PCB":
+            if rtype == "POLY" and int(body.get("layerId", 0)) == 11:
+                path_obj = body.get("path")
+                if isinstance(path_obj, list) and path_obj:
+                    if isinstance(path_obj[0], str) and path_obj[0] in ("R", "CIRCLE"):
+                        outlines.append(path_obj)
+                    else:
+                        l11_segments.extend(_parse_poly_segments_mm(path_obj))
+                        outlines.append(path_obj)
+            elif rtype == "LINE" and int(body.get("layerId", 0)) == 11:
+                l11_segments.append(
+                    [
+                        (round(float(body.get("startX", 0.0)) * MIL_TO_MM, 4), round(float(body.get("startY", 0.0)) * MIL_TO_MM, 4)),
+                        (round(float(body.get("endX", 0.0)) * MIL_TO_MM, 4), round(float(body.get("endY", 0.0)) * MIL_TO_MM, 4)),
+                    ]
+                )
+            elif rtype == "ARC" and int(body.get("layerId", 0)) == 11:
+                l11_segments.append(
+                    _arc_points_mm(
+                        float(body.get("startX", 0.0)) * MIL_TO_MM,
+                        float(body.get("startY", 0.0)) * MIL_TO_MM,
+                        float(body.get("endX", 0.0)) * MIL_TO_MM,
+                        float(body.get("endY", 0.0)) * MIL_TO_MM,
+                        float(body.get("angle", 0.0)),
+                    )
+                )
+            elif rtype == "PAD" and body:
+                hole_obj = body.get("hole")
+                hole_arg = None
+                if isinstance(hole_obj, dict) and hole_obj.get("holeWidth"):
+                    hole_arg = ["ROUND", float(hole_obj["holeWidth"])]
+                standalone_pads.append(
+                    {
+                        "primitiveId": str(hdr.get("id") or ""),
+                        "net": str(body.get("netName") or ""),
+                        "layer": int(body.get("layerId", 1)),
+                        "padNumber": str(body.get("num") or ""),
+                        "x": float(body.get("centerX", 0.0)),
+                        "y": float(body.get("centerY", 0.0)),
+                        "rotation": float(body.get("padAngle", 0.0)),
+                        "hole": hole_arg,
+                        "pad": body.get("padShape") or ["ELLIPSE", 30, 30],
+                        "metallization": bool(body.get("metallization", True)),
+                        "padType": 0,
+                    }
+                )
+            elif rtype == "VIA" and body:
+                vias.append(
+                    {
+                        "primitiveId": str(hdr.get("id") or ""),
+                        "net": str(body.get("netName") or ""),
+                        "x": float(body.get("centerX", 0.0)),
+                        "y": float(body.get("centerY", 0.0)),
+                        "holeDiameter": float(body.get("holeDiameter", 12.0)),
+                        "diameter": float(body.get("viaDiameter", 24.0)),
+                        "tentedBottom": True,
+                    }
+                )
+            elif rtype == "COMPONENT" and body:
+                cid = str(hdr.get("id") or "")
+                attrs = body.get("attrs") if isinstance(body.get("attrs"), dict) else {}
+                raw_comps[cid] = {
+                    "primitiveId": cid,
+                    "layer": int(body.get("layerId", 1)),
+                    "x": float(body.get("x", 0.0)),
+                    "y": float(body.get("y", 0.0)),
+                    "rotation": float(body.get("angle", 0.0)),
+                    "designator": "",
+                    "footprint": str(body.get("footprint") or ""),
+                    "name": str(attrs.get("Name") or ""),
+                    "model3D": bool(attrs.get("3D Model")),
+                }
+            elif rtype == "ATTR" and body.get("parentId"):
+                cid = str(body["parentId"])
+                comp_attrs.setdefault(cid, {})[str(body.get("key") or "")] = str(body.get("value") or "")
+            elif rtype == "PAD_NET" and hdr.get("id"):
+                try:
+                    pn_id = json.loads(str(hdr["id"]))
+                    if isinstance(pn_id, list) and len(pn_id) >= 3:
+                        pad_nets[(str(pn_id[1]), str(pn_id[2]))] = str(body.get("padNet") or "")
+                except Exception:
+                    pass
+
+    if l11_segments:
+        stitched = _stitch_outline_segments_mm(l11_segments)
+        if len(stitched) >= 3:
+            outlines.insert(0, [{"x": x / MIL_TO_MM, "y": y / MIL_TO_MM} for x, y in stitched])
+
+    components: list[dict[str, Any]] = []
+    pads: list[dict[str, Any]] = list(standalone_pads)
+    for cid, comp in raw_comps.items():
+        attrs = comp_attrs.get(cid, {})
+        des = attrs.get("Designator") or comp["designator"]
+        fp_ref = attrs.get("Footprint") or comp["footprint"]
+        comp["designator"] = des
+        comp["footprint"] = fp_titles.get(fp_ref, fp_ref)
+        comp["name"] = attrs.get("Name") or comp["name"]
+        components.append(comp)
+        for idx, fp_pad in enumerate(footprints.get(fp_ref, [])):
+            pads.append(
+                _transform_footprint_pad(
+                    fp_pad,
+                    cid,
+                    des,
+                    comp["layer"],
+                    comp["x"],
+                    comp["y"],
+                    comp["rotation"],
+                    pad_nets,
+                    idx,
+                )
+            )
+
+    return pcb_title, outlines, pads, vias, components
+
+
+def extract_from_eprj3(path: str | Path, eda_cli_path: str | None = None) -> DutIR:
+    """离线解析 .eprj3 文件夹、.epro/.epro2 压缩包或 .epcb2 行流文件为 DutIR。"""
+    del eda_cli_path
+    p = Path(path)
+    if not p.exists():
+        raise LcedaCliError("PATH_NOT_FOUND", f"输入路径不存在: {path}")
+
+    project_name = p.stem
+
+    # 1. 处理 .epro / .epro2 ZIP 压缩包
+    if p.is_file() and zipfile.is_zipfile(p):
+        with zipfile.ZipFile(p, "r") as zf:
+            names = zf.namelist()
+            epru_files = [n for n in names if n.lower().endswith(".epru")]
+            if epru_files:
+                pcb_title, outlines, pads, vias, components = _parse_epru_stream(
+                    zf.read(epru_files[0]).decode("utf-8", errors="replace")
+                )
+                return _build_dut_ir_from_raw(
+                    {
+                        "projectName": pcb_title or project_name,
+                        "outlines": outlines,
+                        "pads": pads,
+                        "vias": vias,
+                        "components": components,
+                        "warnings": [],
+                    },
+                    source_mode="eprj3_offline",
+                )
+
+            pcb_files = [n for n in names if n.lower().endswith((".epcb", ".epcb2"))]
+            if not pcb_files:
+                raise LcedaCliError("EPCB2_NOT_FOUND", f"未在 {path} 中找到 .epcb/.epcb2/.epru 设计文件。")
+
+            # 优先选取最大的 .epcb 文件（通常为主板而非空白子板）
+            pcb_files.sort(key=lambda n: zf.getinfo(n).file_size, reverse=True)
+            footprints: dict[str, list[dict[str, Any]]] = {}
+            fp_titles: dict[str, str] = {}
+            for fn in names:
+                if fn.lower().endswith(".efoo"):
+                    stem = Path(fn).stem
+                    title, fp_pads = _parse_efoo_pads(zf.read(fn).decode("utf-8", errors="replace"))
+                    footprints[stem] = fp_pads
+                    if title:
+                        fp_titles[stem] = title
+
+            outlines, pads, vias, components = _parse_epcb_stream(
+                zf.read(pcb_files[0]).decode("utf-8", errors="replace"),
+                footprints,
+                fp_titles,
+            )
+            return _build_dut_ir_from_raw(
+                {
+                    "projectName": project_name,
+                    "outlines": outlines,
+                    "pads": pads,
+                    "vias": vias,
+                    "components": components,
+                    "warnings": [],
+                },
+                source_mode="eprj3_offline",
+            )
+
+    # 2. 处理 .epcb2 / .epcb 单文件或 .eprj3 目录
+    epcb_file: Path | None = None
+    footprints: dict[str, list[dict[str, Any]]] = {}
+    fp_titles: dict[str, str] = {}
+    if p.is_file() and p.suffix.lower() in (".epcb2", ".epcb"):
+        epcb_file = p
+    elif p.is_dir():
+        proj_json = p / "project.json"
+        if proj_json.is_file():
+            try:
+                meta = json.loads(proj_json.read_text(encoding="utf-8"))
+                project_name = str(meta.get("friendlyName") or meta.get("name") or project_name)
+            except Exception:
+                pass
+        for fn in p.rglob("*.efoo"):
+            stem = fn.stem
+            title, fp_pads = _parse_efoo_pads(fn.read_text(encoding="utf-8", errors="replace"))
+            footprints[stem] = fp_pads
+            if title:
+                fp_titles[stem] = title
+        candidates = list(p.rglob("*.epcb2")) + list(p.rglob("*.epcb"))
+        if candidates:
+            candidates.sort(key=lambda f: f.stat().st_size, reverse=True)
+            epcb_file = candidates[0]
+
+    if epcb_file is None or not epcb_file.is_file():
+        raise LcedaCliError("EPCB2_NOT_FOUND", f"未在 {path} 中找到 .epcb/.epcb2 设计文件。")
+
+    outlines, pads, vias, components = _parse_epcb_stream(
+        epcb_file.read_text(encoding="utf-8", errors="replace"),
+        footprints,
+        fp_titles,
+    )
     return _build_dut_ir_from_raw(
         {
             "projectName": project_name,

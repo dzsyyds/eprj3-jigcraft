@@ -9,3 +9,6 @@ dist/
 build/
 _out/
 .DS_Store
+benchmarks/oshw_corpus/
+benchmarks/out/
+live_demo_test/
