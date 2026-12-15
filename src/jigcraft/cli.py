@@ -8,9 +8,13 @@ from pathlib import Path
 
 import click
 
+from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
+from jigcraft.cad.interference import check_interference
+from jigcraft.cad.sw_export import export_solidworks_bundle
+from jigcraft.eda.carrier_pcb import generate_carrier_pcb
 from jigcraft.eda.extractor import extract_from_cli, extract_from_eprj3
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError, detect_eda_cli
-from jigcraft.ir.models import DutIR
+from jigcraft.ir.models import DutIR, ProbePlan
 from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
@@ -140,6 +144,114 @@ def plan(
         for iss in probe_plan.issues:
             click.echo(f"  [{iss.severity.upper()}] {iss.code} ({iss.net}): {iss.message} | {iss.suggested_action}")
     if not probe_plan.ok:
+        sys.exit(2)
+
+
+@main.command("gen-pcb")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.argument("probe_plan_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--carrier-name", default=None, help="生成的针床底板 PCB 名称")
+@click.option("--margin-mm", type=float, default=8.0, show_default=True, help="底板外扩边距 (mm)")
+@click.option("--no-autoroute", is_flag=True, default=False, help="跳过自动布线（仅放置焊盘）")
+@click.option("--eda-cli", default=None, help="手动指定 lceda-pro 可执行文件路径")
+@click.option("-o", "--output", default="carrier_report.json", show_default=True, help="输出 carrier_report.json 路径")
+def gen_pcb(
+    dut_ir_path: str,
+    probe_plan_path: str,
+    carrier_name: str | None,
+    margin_mm: float,
+    no_autoroute: bool,
+    eda_cli: str | None,
+    output: str,
+) -> None:
+    """在嘉立创EDA中自动生成 1:1 镜像针床测试底板 PCB 并校验 0 DRC。"""
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    probe_plan = ProbePlan.model_validate_json(Path(probe_plan_path).read_text(encoding="utf-8"))
+
+    client = LcedaClient.auto_detect(eda_cli)
+    sessions = [s for s in client.session_list() if s.get("status") != "closed"]
+    opened_new = False
+    if sessions:
+        session_id = str(sessions[0]["sessionId"])
+    else:
+        session_id = client.open_session(headless=False)
+        opened_new = True
+    try:
+        res = generate_carrier_pcb(
+            client,
+            session_id,
+            dut_ir,
+            probe_plan,
+            carrier_name=carrier_name,
+            margin_mm=margin_mm,
+            run_autoroute=not no_autoroute,
+        )
+    finally:
+        if opened_new:
+            client.close_session(session_id, destroy=True)
+
+    out_path = Path(output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(res.model_dump_json(indent=2), encoding="utf-8")
+    click.echo(
+        f"针床底板 PCB 已生成: {res.carrier_name} (UUID={res.pcb_uuid}), "
+        f"布通率={res.routed_nets}/{res.total_nets} ({res.routing_rate:.0%}), "
+        f"DRC通过={res.drc_passed} (违规={res.drc_violations}), "
+        f"最大镜像误差={res.max_mirror_error_mm:.4f} mm -> {out_path}"
+    )
+    if not res.drc_passed or res.routing_rate < 1.0:
+        sys.exit(2)
+
+
+@main.command("gen-3d")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.argument("probe_plan_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("-o", "--output-dir", default="cad_out", show_default=True, help="3D CAD 与干涉报告输出目录")
+@click.option("--margin-mm", type=float, default=8.0, show_default=True, help="托盘外扩边距 (mm)")
+@click.option("--enclosure-mode", is_flag=True, default=False, help="启用板壳协同外壳模式")
+@click.option("--enclosure-inner-height", type=float, default=None, help="强制指定上盖内腔高度 (mm)")
+def gen_3d(
+    dut_ir_path: str,
+    probe_plan_path: str,
+    output_dir: str,
+    margin_mm: float,
+    enclosure_mode: bool,
+    enclosure_inner_height: float | None,
+) -> None:
+    """生成参数化 3D 治具/外壳 (STEP/STL/3MF + SolidWorks 包) 并执行布尔干涉门禁。"""
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    probe_plan = ProbePlan.model_validate_json(Path(probe_plan_path).read_text(encoding="utf-8"))
+    params = JigParams(
+        margin_mm=margin_mm,
+        enclosure_mode=enclosure_mode,
+        enclosure_inner_height_mm=enclosure_inner_height,
+    )
+
+    out_dir = Path(output_dir)
+    cad_res = export_cad_outputs(dut_ir, probe_plan, out_dir, params)
+    report = check_interference(
+        dut_ir,
+        probe_plan,
+        cad_res,
+        params=params,
+        render_png_path=out_dir / "preview_views.png",
+    )
+    sw_files = export_solidworks_bundle(dut_ir, probe_plan, cad_res, out_dir, params)
+
+    (out_dir / "cad_build.json").write_text(cad_res.model_dump_json(indent=2), encoding="utf-8")
+    (out_dir / "interference_report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    (out_dir / "solidworks_bundle.json").write_text(json.dumps(sw_files, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    wt_str = ", ".join(f"{pq.name}:{'水密' if pq.is_watertight else '破损'}" for pq in report.parts)
+    click.echo(
+        f"3D 夹具/外壳生成完成 ({wt_str}), 总干涉体积={report.total_interference_volume_mm3:.3f} mm3, "
+        f"ok={report.ok} -> {out_dir}"
+    )
+    for w in report.warnings:
+        click.echo(f"  [WARN] {w}")
+    for cl in report.clashes:
+        click.echo(f"  [CLASH] {cl.part} <-> {cl.target_designator}: {cl.volume_mm3:.2f} mm3 | {cl.suggestion}")
+    if not report.ok:
         sys.exit(2)
 
 
