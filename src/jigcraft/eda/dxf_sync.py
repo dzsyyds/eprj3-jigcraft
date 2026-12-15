@@ -353,20 +353,28 @@ if (tabId) {
 }
 
 // 写入新板框 (Layer 11)
-const outlinePoly = eda.pcb_MathPolygon.createPolygon(ARGS.outlinePolyFlat);
+let outlinePoly = eda.pcb_MathPolygon.createPolygon(ARGS.outlinePolyFlat);
+if (!outlinePoly && ARGS.outlineRectMil) {
+  const ob = ARGS.outlineRectMil;
+  outlinePoly = eda.pcb_MathPolygon.createPolygon(['R', ob.xLeft, ob.yTop, ob.w, ob.h, 0, 0]);
+}
+if (!outlinePoly) {
+  throw new Error('CREATE_OUTLINE_POLYGON_FAILED');
+}
 await eda.pcb_PrimitivePolyline.create('', 11, outlinePoly, 10, false);
 
 // 写入代表性焊盘与新安装孔以供真实 PCB_Drc 校验
 for (const pad of ARGS.padsMil || []) {
+  const layer = pad.holeMil > 0 ? 12 : (pad.layerId === 1 ? 1 : 2);
   await eda.pcb_PrimitivePad.create(
-    pad.layerId,
+    layer,
     pad.padNumber,
     pad.xMil,
     pad.yMil,
     0,
     ['ELLIPSE', pad.wMil, pad.hMil],
     pad.net,
-    pad.holeMil > 0 ? ['ROUND', pad.holeMil, pad.holeMil] : undefined,
+    pad.holeMil > 0 ? ['ROUND', pad.holeMil] : undefined,
     0,
     0,
     0,
@@ -384,7 +392,7 @@ for (const mh of ARGS.holesMil || []) {
     0,
     ['ELLIPSE', mh.diaMil, mh.diaMil],
     '',
-    ['ROUND', mh.diaMil, mh.diaMil],
+    ['ROUND', mh.diaMil],
     0,
     0,
     0,
@@ -393,7 +401,7 @@ for (const mh of ARGS.holesMil || []) {
   );
 }
 
-await eda.dmt_Pcb.savePcb();
+try { await eda.dmt_Project.saveProject(); } catch (_) {}
 await eda.dmt_Project.waitForReady(projectUuid, 60000);
 
 const drcOk = await eda.pcb_Drc.check(true, false, false);
@@ -449,7 +457,7 @@ for (const mh of ARGS.addedHolesMil || []) {
   );
 }
 
-await eda.dmt_Pcb.savePcb();
+try { await eda.dmt_Project.saveProject(); } catch (_) {}
 const drcOk = await eda.pcb_Drc.check(true, false, false);
 const drcRaw = await eda.pcb_Drc.check(true, false, true);
 const drcDetails = Array.isArray(drcRaw) ? drcRaw : [];
@@ -546,6 +554,13 @@ def sync_dxf_to_lceda(
                 }
                 for mh in updated_ir.mounting_holes
             ]
+            b0, b1, b2, b3 = updated_ir.outline.bbox_mm
+            outline_rect_mil = {
+                "xLeft": round(b0 * MM_TO_MIL, 3),
+                "yTop": round(b3 * MM_TO_MIL, 3),
+                "w": round((b2 - b0) * MM_TO_MIL, 3),
+                "h": round((b3 - b1) * MM_TO_MIL, 3),
+            }
             res = client.invoke(
                 session_id,
                 _LIVE_SYNC_CLONE_JS,
@@ -553,6 +568,7 @@ def sync_dxf_to_lceda(
                     "projectUuid": dut_ir.project_uuid,
                     "pcbName": pcb_name,
                     "outlinePolyFlat": poly_flat,
+                    "outlineRectMil": outline_rect_mil,
                     "padsMil": pads_mil,
                     "holesMil": holes_mil,
                 },
