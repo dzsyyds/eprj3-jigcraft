@@ -44,13 +44,22 @@ def _dist(x1: float, y1: float, x2: float, y2: float) -> float:
     return math.hypot(x1 - x2, y1 - y2)
 
 
-def _select_target_nets(dut_ir: DutIR, requested_nets: Iterable[str] | None) -> list[str]:
+def _select_target_nets(
+    dut_ir: DutIR,
+    requested_nets: Iterable[str] | None,
+    allow_vias: bool = False,
+) -> list[str]:
     if requested_nets:
         return [n.strip() for n in requested_nets if n.strip()]
 
+    exposed_nets = {p.net for p in dut_ir.pads if p.net and p.is_exposed_bottom}
+    if allow_vias:
+        exposed_nets |= {v.net for v in dut_ir.vias if v.net and not v.tented_bottom}
+
     named = [n for n in dut_ir.nets.keys() if n and not n.startswith("$")]
-    priority = [n for n in named if _PRIORITY_NET_RE.match(n)]
-    others = [n for n in named if n not in priority]
+    pool = [n for n in named if n in exposed_nets] if exposed_nets else named
+    priority = [n for n in pool if _PRIORITY_NET_RE.match(n)]
+    others = [n for n in pool if n not in priority]
     selected = priority + others
     if not selected:
         selected = list(dut_ir.nets.keys())
@@ -176,7 +185,7 @@ def plan_probes(
         raise ValueError(f"不支持的探针规格: {probe_type}，可选: {list(PROBE_SPECS.keys())}")
 
     default_spec = PROBE_SPECS[probe_type]
-    nets = _select_target_nets(dut_ir, target_nets)
+    nets = _select_target_nets(dut_ir, target_nets, allow_vias=allow_vias)
     outline_poly = Polygon(dut_ir.outline.points_mm)
     if not outline_poly.is_valid:
         outline_poly = outline_poly.buffer(0)

@@ -76,7 +76,7 @@ def extract(
         dut_ir = extract_from_eprj3(eprj3_path)
     else:
         client = LcedaClient.auto_detect(eda_cli)
-        sessions = client.session_list()
+        sessions = [s for s in client.session_list() if s.get("status") != "closed"]
         opened_new = False
         if sessions:
             session_id = str(sessions[0]["sessionId"])

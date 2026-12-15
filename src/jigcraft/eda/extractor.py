@@ -23,7 +23,7 @@ MIL_TO_MM = 0.0254
 # 常见封装高度查询表 (mm)，用于无 3D 模型时的确定性回退估算
 PACKAGE_HEIGHT_TABLE_MM: list[tuple[re.Pattern[str], float]] = [
     (re.compile(r"TYPE[-_]?C|USB[-_]?C", re.I), 3.26),
-    (re.compile(r"PH2\.0|JST[-_]?PH|XH2\.54", re.I), 6.00),
+    (re.compile(r"PH2\.0|JST[-_]?PH|XH2\.54|B\d+B[-_]?PH|PH[-_]?K[-_]?S", re.I), 6.00),
     (re.compile(r"MSK12C02|SW[-_]?SLIDE|SLIDE[-_]?SW", re.I), 1.60),
     (re.compile(r"TACT|SW[-_]?PUSH|TS-1187", re.I), 2.50),
     (re.compile(r"HDR|HEADER|PIN[-_]?2\.54|2\.54[-_]?1X", re.I), 8.50),
@@ -165,11 +165,25 @@ def _normalize_pad_side(layer_id: int, hole_dia_mm: float) -> str:
 
 
 def _extract_pad_dims_mm(pad_shape_raw: Any) -> tuple[str, float, float]:
-    if isinstance(pad_shape_raw, list) and len(pad_shape_raw) >= 3:
-        shape = str(pad_shape_raw[0])
-        w = abs(float(pad_shape_raw[1])) * MIL_TO_MM
-        h = abs(float(pad_shape_raw[2])) * MIL_TO_MM
-        return shape, round(w, 4), round(h, 4)
+    if not isinstance(pad_shape_raw, list) or not pad_shape_raw:
+        return "ELLIPSE", 1.0, 1.0
+    shape = str(pad_shape_raw[0])
+    if shape == "NGON" and len(pad_shape_raw) >= 2:
+        d = round(abs(float(pad_shape_raw[1])) * MIL_TO_MM, 4)
+        return shape, d, d
+    if shape == "POLYGON" and len(pad_shape_raw) >= 2:
+        pts = _parse_polygon_to_points_mm(pad_shape_raw[1])
+        if len(pts) >= 3:
+            bx0, by0, bx1, by1 = _compute_bbox(pts)
+            return shape, round(bx1 - bx0, 4), round(by1 - by0, 4)
+        return shape, 1.0, 1.0
+    if len(pad_shape_raw) >= 3:
+        w = round(abs(float(pad_shape_raw[1])) * MIL_TO_MM, 4)
+        h = round(abs(float(pad_shape_raw[2])) * MIL_TO_MM, 4)
+        if shape == "ELLIPSE" and min(w, h) < 0.1 and max(w, h) >= 0.5:
+            d = max(w, h)
+            return shape, d, d
+        return shape, w, h
     return "ELLIPSE", 1.0, 1.0
 
 
@@ -392,7 +406,9 @@ if (tabId) {
 }
 
 // 1. 提取板框层 (Layer 11 = BOARD_OUTLINE)
-const outlineLines = await eda.pcb_PrimitivePolyline.getAll(11);
+// 注意: getAll(net, layer) 第一参数为 net，需传 '' 或无参后按 getState_Layer() 过滤
+const allPolylines = await eda.pcb_PrimitivePolyline.getAll();
+const outlineLines = (allPolylines || []).filter(l => (l.getState_Layer ? l.getState_Layer() : 0) === 11);
 const outlines = [];
 for (const line of outlineLines || []) {
   const poly = line.getState_Polygon ? line.getState_Polygon() : null;
