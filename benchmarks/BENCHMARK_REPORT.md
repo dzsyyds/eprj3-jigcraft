@@ -1,6 +1,6 @@
 # `eprj3-jigcraft` 开源硬件真实工程 5 层基准测试报告
 
-> 测试语料：从 GitHub 公开仓库拉取的 6 个真实嘉立创EDA专业版（`.epro` / `.epro2`）开源硬件工程，覆盖 STM32、ESP32、ESP32-S3、ESP32-C3、RP2040 与电源管理板（板幅跨度 `30×30 mm` 至 `211.58×142.50 mm`）。
+> 测试语料：从 GitHub 公开仓库拉取的 **11 个**真实嘉立创EDA专业版（`.epro` / `.epro2`）开源硬件工程，覆盖 STM32、ESP32、ESP32-S3、ESP32-C3、RP2040、生物阻抗传感与电源管理板（板幅跨度 `25.40×65.54 mm` / `30×30 mm` 至 `211.58×142.50 mm`，最高单板 `945` 焊盘）。
 
 ## 一、5 层测试方法论
 
@@ -17,16 +17,21 @@
 
 ---
 
-## 二、6 个真实 GitHub 开源硬件实测成绩单（6/6 全通过）
+## 二、11 个真实 GitHub 开源硬件实测成绩单（11/11 全通过）
 
-| 开源项目 | 仓库来源 | 格式 | 尺寸 (mm) | 焊盘/网络/安装孔 | 探针命中 | 水密 / 3D 干涉 | 5 项不变量 | 耗时 |
+| 开源项目 | 仓库来源 | 格式 | 尺寸 (mm) | 焊盘/过孔/网络 | 探针命中 | 水密 / 3D 干涉 | 5 项不变量 | 耗时 |
 |---|---|---|---|---|---|---|---|---|
-| **DAPLink CBT6** | `rymcu/DAPLinkCBT6` | `.epro` (`.epcb`) | `40.00 × 40.00` | 174 / 51 / 4 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `4.92s` |
-| **GuudBox RP2040** | `AkariiinMKII/GuudBox` | `.epro` (`.epcb`) | `211.58 × 142.50` | 108 / 21 / 5 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `8.45s` |
-| **BeaconOps ESP32-C3** | `ByCoCandy/BeaconOps` | `.epro` (`.epcb`) | `36.28 × 19.39` | 107 / 30 / 0 | `2/2` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `1.26s` |
-| **Robo2024 LineFollower** | `PeterLinuxOSS/robo2024-linefollower` | `.epro` (`.epru`) | `58.00 × 95.00` | 79 / 28 / 0 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `4.01s` |
-| **ESP32-S3 E-Paper** | `sunrise690/esp32s3-epaper-deskcard` | `.epro2` (`.epru`) | `99.44 × 67.94` | 24 / 19 / 0 | `12/12` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `4.13s` |
-| **IP5310 PowerBank** | `Prateek-elec/ip5310-power-bank-module` | `.epro2` (`.epru`) | `30.00 × 30.00` | 123 / 18 / 0 | `1/1` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `2.76s` |
+| **DAPLink CBT6** | `rymcu/DAPLinkCBT6` | `.epro` (`.epcb`) | `40.00 × 40.00` | 174 / 92 / 51 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `2.00s` |
+| **GuudBox RP2040** | `AkariiinMKII/GuudBox` | `.epro` (`.epcb`) | `211.58 × 142.50` | 108 / 2 / 21 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `3.73s` |
+| **BeaconOps ESP32-C3** | `ByCoCandy/BeaconOps` | `.epro` (`.epcb`) | `36.28 × 19.39` | 107 / 202 / 30 | `2/2` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `1.35s` |
+| **Robo2024 LineFollower** | `PeterLinuxOSS/robo2024-linefollower` | `.epro` (`.epru`) | `58.00 × 95.00` | 79 / 5 / 28 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `1.81s` |
+| **ESP32-S3 E-Paper** | `sunrise690/esp32s3-epaper-deskcard` | `.epro2` (`.epru`) | `99.44 × 67.94` | 24 / 94 / 19 | `12/12` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `1.62s` |
+| **IP5310 PowerBank** | `Prateek-elec/ip5310-power-bank-module` | `.epro2` (`.epru`) | `30.00 × 30.00` | 123 / 88 / 18 | `1/1` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `1.15s` |
+| **Bio-Impedance Sensing** | `MX-Liu/Bio-impedance-sensing-board` | `.epro` (`.epcb`) | `46.99 × 35.31` | 265 / 144 / 62 | `7/8` (88%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `1.42s` |
+| **EasyEDA Viewer ESP32S31** | `easyeda/easyeda-viewer` | `.epro2` (`.epru`) | `114.30 × 95.25` | 945 / 613 / 207 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `10.42s` |
+| **Daaga 1.3V (`epro2kicad`)** | `enkhbold470/epro2kicad` | `.epro` (`.epcb`) | `122.20 × 113.46` | 181 / 411 / 62 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `6.60s` |
+| **ESP32-S3-WROOM Breakout** | `MollyWat3r/ESP32-S3-WROOM-1-Breakout-Board-for-EasyEDA-Pro` | `.epro` (`.epcb`) | `25.40 × 65.54` | 133 / 52 / 42 | `16/16` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `1.45s` |
+| **PCB Gifts Bookmark** | `nit5607/pcb-gifts` | `.epro2` (`.epru`) | `54.00 × 98.82` | 7 / 0 / 0 | `0/0` (100%) | 水密 / `0.000 mm³` | 全通过 (`0.0 mm`) | `2.05s` |
 
 ### 在线 `lceda-pro` 真实生成抽检（`DAPLink CBT6`）
 - 执行：`jigcraft gen-pcb benchmarks/out/daplink_cbt6/dut_ir.json benchmarks/out/daplink_cbt6/probe_plan.json --carrier-name JigCarrier_Bench_DAPLink`
@@ -42,3 +47,5 @@
 4. **人工绘制板框微小缝隙缝合与 `CARC` 凸圆角方向**：针对 `DAPLink` 人工绘制板框 `0.023 mm` 端点间隙，新增 `0.25 mm` 容差贪心串联缝合，并修正 `CARC` 圆弧凸向。
 5. **旋转圆角矩形板框**：支持 `["R", x, y, w, h, rot, r]` 非零旋转角（`BeaconOps` `180°`）。
 6. **大尺寸板卡 3D 预览自适应缩放**：修复 `211.58 × 142.50 mm` 大键盘板（`GuudBox`）在固定等轴测缩放系数下溢出第 1 象限的视觉问题。
+7. **含独立槽孔与外框微缝的异形轮廓缝合**：`epro2kicad` 存在独立闭合小槽孔与带微缝的 `122.20×113.46 mm` 弧形外框，修复 `_stitch_outline_segments_mm` 提前返回小闭合环的缺陷，改为最长线段优先 + 双端贪心缝合并取最大面积环。
+8. **MCP stdio JSON-RPC 通道防污染**：通过真实 `stdio_client` 子进程测试发现 `build123d` / `ezdxf` 调试输出会写入 `stdout` 干扰 JSON-RPC 协议流，已在 `mcp_server.py` 中将其重定向至 `stderr`。

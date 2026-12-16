@@ -1,0 +1,42 @@
+{
+  "ok": false,
+  "parts": [
+    {
+      "name": "tray",
+      "is_watertight": true,
+      "volume_mm3": 13739.263,
+      "triangle_count": 6076
+    },
+    {
+      "name": "lid",
+      "is_watertight": true,
+      "volume_mm3": 11216.929,
+      "triangle_count": 3132
+    }
+  ],
+  "total_interference_volume_mm3": 39.183,
+  "clashes": [
+    {
+      "part": "lid",
+      "target_designator": "J1",
+      "volume_mm3": 16.39,
+      "target_top_z_mm": 4.86,
+      "cavity_ceiling_z_mm": 4.6,
+      "min_raise_mm": 0.76,
+      "suggestion": "器件 J1 顶部 Z=4.86mm 超出内腔顶面 Z=4.60mm，建议将 --enclosure-inner-height 至少提高 +0.76mm（总内腔 >= 3.76mm）。"
+    },
+    {
+      "part": "lid",
+      "target_designator": "J2",
+      "volume_mm3": 22.793,
+      "target_top_z_mm": 7.6,
+      "cavity_ceiling_z_mm": 4.6,
+      "min_raise_mm": 3.5,
+      "suggestion": "器件 J2 顶部 Z=7.60mm 超出内腔顶面 Z=4.60mm，建议将 --enclosure-inner-height 至少提高 +3.50mm（总内腔 >= 6.50mm）。"
+    }
+  ],
+  "warnings": [
+    "ESTIMATED_HEIGHT: U1 (ESOP-8_L4.9-W3.9-P1.27-LS6.0-BL-EP) 使用估算高度 2.0mm (default_fallback)"
+  ],
+  "preview_png": "D:\\12345\\eprj3-jigcraft\\examples\\tc05_height_clash\\out\\cad_low\\preview_views.png"
+}

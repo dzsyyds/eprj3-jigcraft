@@ -11,7 +11,7 @@
 | **G3** | 1:1 针床测试底板 PCB 自动生成 | 25% | 镜像误差 `< 0.01 mm`，布通率 `100%`，`PCB_Drc` = `0` | ✅ 通过 | `TC-01` 自动生成 `JigCarrier_555-breathing-led`（UUID `bbb3d3788fdf152e`）：布通率 `4/4 (100%)`、`PCB_Drc` 违规 **`0`**、最大镜像误差 `0.0000 mm` |
 | **G4** | 参数化 3D 夹具与外壳 B-Rep 生成 | 20% | STEP/STL 水密，3D 布尔干涉体积 `0.00 mm³` | ✅ 通过 | `build123d` 导出 `STEP/STL/3MF` + SolidWorks 包（`tray` / `lid` 全部 `watertight=True`）；`TC-01` 与 `TC-02` 干涉均为 `0.000 mm³`；`TC-05` 精准拦截 `J1`/`J2` 干涉 `39.183 mm³` |
 | **G5** | ECAD↔MCAD 反向同步与产测验收包 | 10% | DXF 改版同步 + 净距校验 + HTML 报告 + SolidWorks 宏 + 产测脚本 | ✅ 通过 | `dxf_sync.py` 在 `TC-03` 精准检出板框缩减与 `TP10` 净距违规并重生成 3D；`report.html`（内联 SVG + 3D PNG）、`pinout.json`、`test_runner.py --dry-run` 均实测通过 |
-| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例可复现 + MCP Server | ✅ 通过 | `jigcraft` CLI（9 个子命令含 `run-all`/`sync-dxf`/`report`/`mcp`）+ `MCPServer` 6 工具注册可执行；`TC-01~TC-05` 全通，`pytest` **17/17 通过** |
+| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例可复现 + MCP Server | ✅ 通过 | `jigcraft` CLI（9 个子命令含 `run-all`/`sync-dxf`/`report`/`mcp`）+ `MCPServer` 6 工具注册且 stdio JSON-RPC 实测通过；`TC-01~TC-05` 全通，`pytest` **49/49 通过**；11 块真实 GitHub OSHW 5 层压测全通 |
 
 ## 二、5 个测试案例实测状态
 

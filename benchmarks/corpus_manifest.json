@@ -1,0 +1,117 @@
+[
+  {
+    "slug": "daplink_cbt6",
+    "filename": "daplink_cbt6.epro",
+    "repo": "rymcu/DAPLinkCBT6",
+    "url": "https://github.com/rymcu/DAPLinkCBT6",
+    "category": "Debugger / STM32",
+    "valid": true,
+    "info": "40.0x40.0mm pads=174",
+    "size_bytes": 5185352
+  },
+  {
+    "slug": "guudbox_rp2040",
+    "filename": "guudbox_rp2040.epro",
+    "repo": "AkariiinMKII/GuudBox",
+    "url": "https://github.com/AkariiinMKII/GuudBox",
+    "category": "Controller / RP2040 Large",
+    "valid": true,
+    "info": "211.6x142.5mm pads=108",
+    "size_bytes": 139397
+  },
+  {
+    "slug": "beaconops_esp32c3",
+    "filename": "beaconops_esp32c3.epro",
+    "repo": "ByCoCandy/BeaconOps",
+    "url": "https://github.com/ByCoCandy/BeaconOps",
+    "category": "Wireless / ESP32-C3",
+    "valid": true,
+    "info": "36.3x19.4mm pads=107",
+    "size_bytes": 575879
+  },
+  {
+    "slug": "robo2024_linefollower",
+    "filename": "robo2024_linefollower.epro",
+    "repo": "PeterLinuxOSS/robo2024-linefollower",
+    "url": "https://github.com/PeterLinuxOSS/robo2024-linefollower",
+    "category": "Robotics / Sensor Array",
+    "valid": true,
+    "info": "58.0x95.0mm pads=79",
+    "size_bytes": 768160
+  },
+  {
+    "slug": "esp32s3_epaper",
+    "filename": "esp32s3_epaper.epro2",
+    "repo": "sunrise690/esp32s3-epaper-deskcard",
+    "url": "https://github.com/sunrise690/esp32s3-epaper-deskcard",
+    "category": "Display / ESP32-S3",
+    "valid": true,
+    "info": "99.4x67.9mm pads=24",
+    "size_bytes": 358396
+  },
+  {
+    "slug": "ip5310_powerbank",
+    "filename": "ip5310_powerbank.epro2",
+    "repo": "Prateek-elec/ip5310-power-bank-module",
+    "url": "https://github.com/Prateek-elec/ip5310-power-bank-module",
+    "category": "Power / BMS",
+    "valid": true,
+    "info": "30.0x30.0mm pads=123",
+    "size_bytes": 379399
+  },
+  {
+    "slug": "epro2kicad",
+    "filename": "epro2kicad.epro",
+    "repo": "enkhbold470/epro2kicad",
+    "url": "https://github.com/enkhbold470/epro2kicad",
+    "source_path": "examples/Daaga1.3V.epro",
+    "category": "Convert your EasyEDA Pro projects to a KiCad-ready zip — headless, using KiCad's native importer",
+    "valid": true,
+    "info": "51.4x64.6mm pads=181",
+    "size_bytes": 500787
+  },
+  {
+    "slug": "bio_impedance_sensing_boar",
+    "filename": "bio_impedance_sensing_boar.epro",
+    "repo": "MX-Liu/Bio-impedance-sensing-board",
+    "url": "https://github.com/MX-Liu/Bio-impedance-sensing-board",
+    "source_path": "Bio-impedance-PCB-project.epro",
+    "category": "Sensingboard is a second‑generation (v2) bio‑impedance sensing PCB used in the HAR project and relat",
+    "valid": true,
+    "info": "47.0x35.3mm pads=265",
+    "size_bytes": 395072
+  },
+  {
+    "slug": "easyeda_viewer",
+    "filename": "easyeda_viewer.epro2",
+    "repo": "easyeda/easyeda-viewer",
+    "url": "https://github.com/easyeda/easyeda-viewer",
+    "source_path": "samples/ESP32S31-epro2/ESP32S31.epro2",
+    "category": "嘉立创EDA专业版epro2和eprj3格式查看器，可内嵌在网页中或浏览器打开使用；EasyEDA Pro epro2 and eprj3 format viewers can be embedded",
+    "valid": true,
+    "info": "114.3x95.2mm pads=945",
+    "size_bytes": 2140556
+  },
+  {
+    "slug": "pcb_gifts",
+    "filename": "pcb_gifts.epro2",
+    "repo": "nit5607/pcb-gifts",
+    "url": "https://github.com/nit5607/pcb-gifts",
+    "source_path": "designs/han-sooyoung/02_白油彩印沉金版_1.2mm/source/ORV_HanSooyoung_Bookmark_WhiteColorENIG_1.2mm.epro2",
+    "category": "《全知读者视角》韩秀英 PCB 异形收藏书签双工艺开源工程（黑金沉金镂空版 0.8mm + 白油彩印沉金版 1.2mm，含嘉立创EDA .epro2 源码与可直接打样 Gerber）",
+    "valid": true,
+    "info": "54.0x98.8mm pads=7",
+    "size_bytes": 2691594
+  },
+  {
+    "slug": "esp32_s3_wroom_1_breakout_",
+    "filename": "esp32_s3_wroom_1_breakout_.epro",
+    "repo": "MollyWat3r/ESP32-S3-WROOM-1-Breakout-Board-for-EasyEDA-Pro",
+    "url": "https://github.com/MollyWat3r/ESP32-S3-WROOM-1-Breakout-Board-for-EasyEDA-Pro",
+    "source_path": "ESP32-S3-WROOM-1 Breakout.epro",
+    "category": "ESP32-S3-WROOM-1 Breakout Board for EasyEDA Pro. .epro file",
+    "valid": true,
+    "info": "25.4x65.5mm pads=133",
+    "size_bytes": 69831
+  }
+]

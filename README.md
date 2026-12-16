@@ -83,7 +83,21 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **G3** | 1:1 针床测试底板 PCB 自动生成 | 25% | 镜像误差 `< 0.01 mm`、布通率 `100%`、`PCB_Drc` 违规数 `0` | 已通过 |
 | **G4** | 参数化 3D 夹具与外壳 B-Rep 生成 | 20% | `build123d` 输出标准 STEP / 水密 STL / 3MF，3D 布尔干涉体积 `0.00 mm³` | 已通过 |
 | **G5** | ECAD↔MCAD 反向同步与产测验收包 | 10% | DXF 反向更新 + 净距校验 + HTML 验收报告 + SolidWorks 包 + 产测脚本 | 已通过 |
-| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` 17/17 通过 | 已通过 |
+| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **49/49** 通过 + 11 块开源硬件 5 层压测全通 | 已通过 |
+
+## 效果演示与交互工作台
+
+![eprj3-jigcraft 演示预览](./demo/demo_preview.gif)
+
+- **交互式 3D/2D 演示工作台**：直接用浏览器打开 [demo/showcase.html](./demo/showcase.html)（内置 WebGL 1.0 爆炸视图、2D 镜像 SVG、4 视图渲染图、全部 `TC-01~TC-05` 与 11 块 GitHub 开源硬件数据，零外部 CDN 依赖）。
+- **1080p 演示视频**：[demo/eprj3_jigcraft_demo.mp4](./demo/eprj3_jigcraft_demo.mp4)（48s · `1920×1080 @ 30fps`，涵盖全流程 3D 旋转拆解、异常拦截闭环与 11 块开源板压测）。
+- **一键复现全部测试与演示**：
+  ```powershell
+  .\.venv\Scripts\python.exe scripts/run_full_demo.py
+  ```
+
+![演示视频分镜总览](./demo/demo_storyboard.png)
+![11块开源硬件压测图谱](./demo/oshw_gallery.png)
 
 ## 测试案例矩阵（5 个完整用例）
 

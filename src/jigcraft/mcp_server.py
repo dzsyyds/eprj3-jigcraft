@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -166,15 +168,17 @@ def generate_3d_jig_tool(
         enclosure_inner_height_mm=enclosure_inner_height_mm,
     )
     out_dir = Path(output_dir)
-    cad_res = export_cad_outputs(dut, plan, out_dir, params)
-    report = check_interference(
-        dut,
-        plan,
-        cad_res,
-        params=params,
-        render_png_path=out_dir / "preview_views.png",
-    )
-    sw_files = export_solidworks_bundle(dut, plan, cad_res, out_dir, params)
+    # 防止 build123d / ezdxf 调试日志污染 stdio JSON-RPC 通道
+    with contextlib.redirect_stdout(sys.stderr):
+        cad_res = export_cad_outputs(dut, plan, out_dir, params)
+        report = check_interference(
+            dut,
+            plan,
+            cad_res,
+            params=params,
+            render_png_path=out_dir / "preview_views.png",
+        )
+        sw_files = export_solidworks_bundle(dut, plan, cad_res, out_dir, params)
     (out_dir / "cad_build.json").write_text(cad_res.model_dump_json(indent=2), encoding="utf-8")
     (out_dir / "interference_report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
     return {
@@ -200,32 +204,33 @@ def sync_dxf_tool(
 ) -> dict[str, Any]:
     """执行 ECAD <-> MCAD DXF 反向同步、净距校验与可选 lceda-pro PCB 同步。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
-    if live_sync:
-        client = LcedaClient.auto_detect(eda_cli)
-        sid, opened = _open_or_reuse_session(client)
-        try:
+    with contextlib.redirect_stdout(sys.stderr):
+        if live_sync:
+            client = LcedaClient.auto_detect(eda_cli)
+            sid, opened = _open_or_reuse_session(client)
+            try:
+                res = sync_dxf_to_lceda(
+                    client,
+                    sid,
+                    dut,
+                    dxf_path,
+                    output_dir,
+                    clone_name=clone_name,
+                    regenerate_3d=regenerate_3d,
+                )
+            finally:
+                if opened:
+                    client.close_session(sid, destroy=True)
+        else:
             res = sync_dxf_to_lceda(
-                client,
-                sid,
+                None,
+                None,
                 dut,
                 dxf_path,
                 output_dir,
                 clone_name=clone_name,
                 regenerate_3d=regenerate_3d,
             )
-        finally:
-            if opened:
-                client.close_session(sid, destroy=True)
-    else:
-        res = sync_dxf_to_lceda(
-            None,
-            None,
-            dut,
-            dxf_path,
-            output_dir,
-            clone_name=clone_name,
-            regenerate_3d=regenerate_3d,
-        )
     return res.model_dump()
 
 

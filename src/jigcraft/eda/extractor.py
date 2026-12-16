@@ -150,18 +150,26 @@ def _stitch_outline_segments_mm(segments: list[list[tuple[float, float]]]) -> li
     lines = [LineString(seg) for seg in segments if len(seg) >= 2]
     if not lines:
         return []
+
+    best_ring: list[tuple[float, float]] = []
+    best_area = 0.0
+
     merged = unary_union(lines)
     polys = list(polygonize(merged))
     if polys:
         best = orient(max(polys, key=lambda p: p.area), sign=1.0)
-        return [(round(float(x), 4), round(float(y), 4)) for x, y in list(best.exterior.coords)[:-1]]
+        best_area = float(best.area)
+        best_ring = [(round(float(x), 4), round(float(y), 4)) for x, y in list(best.exterior.coords)[:-1]]
 
-    # 人工绘制的板框常有 0.02~0.1mm 微小端点缝隙：按最近邻端点贪心串联缝合
-    remaining = [list(seg) for seg in segments if len(seg) >= 2]
-    best_ring: list[tuple[float, float]] = []
-    best_area = 0.0
+    # 人工绘制或带独立槽孔的板框常有 0.02~0.25mm 微小端点缝隙：按最长线段优先 + 双端贪心串联缝合，取最大面积闭合环
+    remaining = sorted(
+        [list(seg) for seg in segments if len(seg) >= 2],
+        key=lambda s: LineString(s).length,
+        reverse=True,
+    )
     while remaining:
         chain = remaining.pop(0)
+        reversed_head = False
         while True:
             tail = chain[-1]
             best_idx = -1
@@ -175,6 +183,10 @@ def _stitch_outline_segments_mm(segments: list[list[tuple[float, float]]]) -> li
                 if d_end < best_d:
                     best_d, best_idx, best_rev = d_end, idx, True
             if best_idx < 0:
+                if not reversed_head:
+                    chain.reverse()
+                    reversed_head = True
+                    continue
                 break
             nxt = remaining.pop(best_idx)
             if best_rev:

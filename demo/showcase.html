@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>eprj3-jigcraft（智治）交互式 3D/2D 演示工作台 · #嘉立创EDA AI生态热身赛</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --panel-2: #1e293b;
+    --border: #283548;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --mono: "Consolas", "Cascadia Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    line-height: 1.45;
+    min-height: 100vh;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    background: #0f172a;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand svg { width: 28px; height: 28px; color: var(--accent); flex-shrink: 0; }
+  .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand p { font-size: 12px; color: var(--muted); }
+  .hashtag {
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    color: #7dd3fc;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .kpi-bar {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    padding: 12px 20px;
+    background: #0d1424;
+    border-bottom: 1px solid var(--border);
+  }
+  .kpi {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+  }
+  .kpi .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+  .kpi .val { font-size: 17px; font-weight: 700; color: var(--text); font-family: var(--mono); margin-top: 2px; }
+  .kpi .val.ok { color: var(--green); }
+  .kpi .val.acc { color: var(--accent); }
+  .workspace {
+    display: grid;
+    grid-template-columns: 285px 1fr;
+    min-height: calc(100vh - 132px);
+  }
+  aside {
+    background: #0f172a;
+    border-right: 1px solid var(--border);
+    padding: 12px;
+    overflow-y: auto;
+    max-height: calc(100vh - 132px);
+  }
+  .sec-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.6px;
+    margin: 10px 4px 6px;
+    text-transform: uppercase;
+  }
+  .case-btn {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 4px;
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .case-btn:hover { background: var(--panel-2); }
+  .case-btn.active { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.55); }
+  .case-btn .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .case-btn .name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .case-btn .sub { font-size: 11px; color: var(--muted); margin-top: 2px; font-family: var(--mono); }
+  .pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    flex-shrink: 0;
+  }
+  .pill.pass { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+  .pill.warn { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+  .pill.info { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); }
+  main { padding: 16px 20px; overflow-y: auto; }
+  .case-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .case-head h2 { font-size: 20px; font-weight: 700; }
+  .case-head p { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .ext-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    text-decoration: none;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1.12fr 0.88fr;
+    gap: 14px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .card-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: #162032;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ctrl-btn {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .ctrl-btn.on { border-color: var(--accent); color: var(--accent); }
+  .viewport-wrap { position: relative; height: 420px; background: radial-gradient(circle at 50% 45%, #17253b 0%, #090e1a 100%); }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .vp-legend {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    display: flex;
+    gap: 10px;
+    background: rgba(15, 23, 42, 0.82);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  .tabs { display: flex; gap: 4px; }
+  .tab-btn {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab-btn.active { background: var(--panel-2); color: var(--accent); border-color: var(--border); }
+  .tab-body { padding: 12px; height: 420px; overflow: auto; }
+  .svg-box svg { width: 100%; height: auto; max-height: 390px; background: #fff; border-radius: 6px; }
+  .png-box img { width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--border); }
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .m-item {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .m-item .k { font-size: 11px; color: var(--muted); }
+  .m-item .v { font-size: 13px; font-weight: 600; font-family: var(--mono); margin-top: 2px; }
+  .hl-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .hl-list li {
+    background: #162032;
+    border-left: 3px solid var(--accent);
+    padding: 7px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .hl-list li.warn { border-left-color: var(--amber); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--mono); }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; background: #162032; position: sticky; top: 0; }
+  @media (max-width: 1120px) {
+    .grid-2 { grid-template-columns: 1fr; }
+    .kpi-bar { grid-template-columns: repeat(2, 1fr); }
+    .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+      <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+      <circle cx="8" cy="8" r="1.5"></circle>
+      <circle cx="16" cy="8" r="1.5"></circle>
+      <circle cx="8" cy="16" r="1.5"></circle>
+      <circle cx="16" cy="16" r="1.5"></circle>
+      <path d="M12 7v10M7 12h10"></path>
+    </svg>
+    <div>
+      <h1>eprj3-jigcraft（智治）交互式 3D / 2D 机电协同演示工作台</h1>
+      <p>嘉立创 EDA `.eprj3 / .epro / .epro2` DFT 针床底板 PCB + build123d 参数化夹具/外壳 + SolidWorks/DXF 闭环</p>
+    </div>
+  </div>
+  <span class="hashtag">#嘉立创EDA AI生态热身赛 · 工具生态赛道</span>
+</header>
+
+<section class="kpi-bar" id="kpiBar"></section>
+
+<div class="workspace">
+  <aside id="sidebar"></aside>
+  <main>
+    <div class="case-head">
+      <div>
+        <h2 id="caseTitle">-</h2>
+        <p id="caseSubtitle">-</p>
+      </div>
+      <div id="caseActions"></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-bar">
+          <span>交互式 3D 装配体视口 (<span id="renderModeBadge">WebGL</span>)</span>
+          <div class="controls">
+            <label style="font-size:11px;color:var(--muted);">爆炸视图 <input id="explodeSlider" type="range" min="0" max="24" step="1" value="6" style="width:76px;vertical-align:middle;"></label>
+            <button class="ctrl-btn on" id="btnSpin">自动旋转</button>
+            <button class="ctrl-btn" id="btnWire">线框</button>
+            <button class="ctrl-btn" id="btnReset">重置视角</button>
+          </div>
+        </div>
+        <div class="viewport-wrap">
+          <canvas id="glCanvas"></canvas>
+          <canvas id="c2dCanvas" style="display:none;"></canvas>
+          <div class="vp-legend">
+            <span><i class="dot" style="background:#38bdf8;"></i>下定位托盘 Tray</span>
+            <span><i class="dot" style="background:#10b981;"></i>DUT PCB</span>
+            <span><i class="dot" style="background:#f59e0b;"></i>上压板/外壳 Lid</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-bar">
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="svg">2D 镜像叠加 (SVG)</button>
+            <button class="tab-btn" data-tab="png">4 视图渲染 (PNG)</button>
+            <button class="tab-btn" data-tab="diag">诊断与实测证据</button>
+            <button class="tab-btn" data-tab="probes">探针排针表</button>
+          </div>
+        </div>
+        <div class="tab-body" id="tabBody"></div>
+      </div>
+    </div>
+
+    <div class="metrics-grid" id="metricsGrid"></div>
+  </main>
+</div>
+
+<script src="demo_data.js"></script>
+<script>
+(function() {
+  const DATA = window.JIGCRAFT_DEMO;
+  if (!DATA) return;
+
+  // Render KPI Bar
+  const kpiBar = document.getElementById("kpiBar");
+  const kpis = [
+    { label: "Pytest 自动化测试", val: `${DATA.pytest.passed}/${DATA.pytest.tests} PASS`, cls: "ok" },
+    { label: "GitHub 开源板压测", val: `${DATA.oshw_passed}/${DATA.oshw_total} PASS`, cls: "ok" },
+    { label: "在线 lceda-pro 实测", val: "100% 布通 · 0 DRC", cls: "ok" },
+    { label: "3D 布尔干涉 (正常)", val: "0.000 mm3 (水密)", cls: "acc" },
+    { label: "镜像轴对称误差", val: "< 0.001 mm", cls: "acc" }
+  ];
+  kpiBar.innerHTML = kpis.map(k => `<div class="kpi"><div class="label">${k.label}</div><div class="val ${k.cls}">${k.val}</div></div>`).join("");
+
+  // Sidebar
+  const sidebar = document.getElementById("sidebar");
+  const canonical = DATA.cases.filter(c => c.group === "canonical");
+  const oshw = DATA.cases.filter(c => c.group === "oshw");
+
+  function btnHtml(c) {
+    return `<button class="case-btn" data-id="${c.id}">
+      <div class="top"><span class="name">${c.title}</span><span class="pill ${c.tone}">${c.tag.split(" · ")[0]}</span></div>
+      <div class="sub">${c.metrics.size} · ${c.metrics.probes}</div>
+    </button>`;
+  }
+  sidebar.innerHTML =
+    `<div class="sec-title">核心验收案例 (TC-01 ~ TC-05)</div>` +
+    canonical.map(btnHtml).join("") +
+    `<div class="sec-title">真实 GitHub 开源板卡 (${oshw.length} 块)</div>` +
+    oshw.map(btnHtml).join("");
+
+  // 3D Engine (WebGL 1.0 + Canvas 2D fallback)
+  const glCanvas = document.getElementById("glCanvas");
+  const c2dCanvas = document.getElementById("c2dCanvas");
+  const modeBadge = document.getElementById("renderModeBadge");
+  let gl = null;
+  try {
+    gl = glCanvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: true }) ||
+         glCanvas.getContext("experimental-webgl", { antialias: true, preserveDrawingBuffer: true });
+  } catch (e) { gl = null; }
+
+  let yaw = 0.68, pitch = 0.52, zoom = 1.0, explode = 6.0, autoSpin = true, wireframe = false;
+  let currentCase = DATA.cases[0];
+  let currentTab = "svg";
+  let buffers = {};
+
+  function resizeCanvases() {
+    const rect = glCanvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(300, Math.floor(rect.width * dpr));
+    const h = Math.max(240, Math.floor(rect.height * dpr));
+    if (glCanvas.width !== w || glCanvas.height !== h) {
+      glCanvas.width = w; glCanvas.height = h;
+      c2dCanvas.width = w; c2dCanvas.height = h;
+    }
+  }
+
+  let prog = null, aPos = -1, aNorm = -1, uMvp = null, uColor = null;
+  if (gl) {
+    const vsSrc = `
+      attribute vec3 aPos;
+      attribute vec3 aNorm;
+      uniform mat4 uMvp;
+      varying vec3 vN;
+      void main() {
+        vN = aNorm;
+        gl_Position = uMvp * vec4(aPos, 1.0);
+      }`;
+    const fsSrc = `
+      precision mediump float;
+      uniform vec3 uColor;
+      varying vec3 vN;
+      void main() {
+        vec3 n = normalize(vN);
+        vec3 l1 = normalize(vec3(0.55, 0.72, 0.85));
+        vec3 l2 = normalize(vec3(-0.6, -0.35, 0.5));
+        float diff = max(dot(n, l1), 0.0) * 0.75 + max(dot(n, l2), 0.0) * 0.28 + 0.28;
+        gl_FragColor = vec4(uColor * min(diff, 1.15), 1.0);
+      }`;
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    }
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+    aPos = gl.getAttribLocation(prog, "aPos");
+    aNorm = gl.getAttribLocation(prog, "aNorm");
+    uMvp = gl.getUniformLocation(prog, "uMvp");
+    uColor = gl.getUniformLocation(prog, "uColor");
+    gl.enable(gl.DEPTH_TEST);
+    modeBadge.textContent = "WebGL 1.0";
+  } else {
+    glCanvas.style.display = "none";
+    c2dCanvas.style.display = "block";
+    modeBadge.textContent = "Canvas 2D";
+  }
+
+  function buildPartBuffer(arr) {
+    if (!arr || arr.length < 9) return null;
+    const pos = new Float32Array(arr);
+    const norm = new Float32Array(arr.length);
+    for (let i = 0; i < arr.length; i += 9) {
+      const ax = arr[i+3]-arr[i], ay = arr[i+4]-arr[i+1], az = arr[i+5]-arr[i+2];
+      const bx = arr[i+6]-arr[i], by = arr[i+7]-arr[i+1], bz = arr[i+8]-arr[i+2];
+      let nx = ay*bz - az*by, ny = az*bx - ax*bz, nz = ax*by - ay*bx;
+      const len = Math.hypot(nx, ny, nz) || 1.0;
+      nx /= len; ny /= len; nz /= len;
+      for (let k = 0; k < 3; k++) {
+        norm[i + k*3] = nx; norm[i + k*3 + 1] = ny; norm[i + k*3 + 2] = nz;
+      }
+    }
+    if (!gl) return { pos, norm, count: arr.length / 3 };
+    const pBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, pBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+    const nBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, nBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, norm, gl.STATIC_DRAW);
+    return { pBuf, nBuf, count: arr.length / 3, pos, norm };
+  }
+
+  function uploadCaseMeshes(c) {
+    const m = c.mesh || {};
+    buffers = {
+      tray: buildPartBuffer(m.tray || []),
+      dut: buildPartBuffer(m.dut || []),
+      lid: buildPartBuffer(m.lid || []),
+      span: m.span_mm || 60
+    };
+  }
+
+  function makeMvp(aspect, zOffset) {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const s = (1.55 * zoom) / Math.max(25, buffers.span);
+    // Column-major 4x4 ortho-perspective hybrid
+    return new Float32Array([
+      cy * s / aspect, sy * sp * s, sy * cp * s * 0.25, 0,
+      -sy * s / aspect, cy * sp * s, cy * cp * s * 0.25, 0,
+      0, cp * s, -sp * s * 0.25, 0,
+      0, zOffset * cp * s, 0.2, 1
+    ]);
+  }
+
+  function drawScene() {
+    resizeCanvases();
+    const parts = [
+      { key: "tray", col: [0.22, 0.74, 0.97], hex: "#38bdf8", zOff: -explode },
+      { key: "dut",  col: [0.06, 0.73, 0.51], hex: "#10b981", zOff: 0.0 },
+      { key: "lid",  col: [0.96, 0.62, 0.04], hex: "#f59e0b", zOff: explode }
+    ];
+    if (gl) {
+      gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+      gl.clearColor(0.04, 0.07, 0.13, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const aspect = glCanvas.width / glCanvas.height;
+      for (const pt of parts) {
+        const b = buffers[pt.key];
+        if (!b) continue;
+        gl.uniformMatrix4fv(uMvp, false, makeMvp(aspect, pt.zOff));
+        gl.uniform3fv(uColor, pt.col);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.pBuf);
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.nBuf);
+        gl.enableVertexAttribArray(aNorm);
+        gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(wireframe ? gl.LINES : gl.TRIANGLES, 0, b.count);
+      }
+    } else {
+      const ctx = c2dCanvas.getContext("2d");
+      const W = c2dCanvas.width, H = c2dCanvas.height;
+      ctx.clearRect(0, 0, W, H);
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const scale = Math.min(W, H) * 0.62 * zoom / Math.max(25, buffers.span);
+      const tris = [];
+      for (const pt of parts) {
+        const b = buffers[pt.key];
+        if (!b) continue;
+        const p = b.pos, n = b.norm;
+        for (let i = 0; i < p.length; i += 9) {
+          const pts = [];
+          let depth = 0;
+          for (let k = 0; k < 3; k++) {
+            const x = p[i+k*3], y = p[i+k*3+1], z = p[i+k*3+2] + pt.zOff;
+            const xr = x * cy - y * sy;
+            const yr = x * sy + y * cy;
+            const yp = yr * sp + z * cp;
+            const zp = yr * cp - z * sp;
+            depth += zp;
+            pts.push([W * 0.5 + xr * scale, H * 0.54 - yp * scale]);
+          }
+          const nx = n[i], ny = n[i+1], nz = n[i+2];
+          const shade = Math.min(1.1, Math.max(0.28, nx * 0.45 + ny * 0.55 + nz * 0.7 + 0.35));
+          tris.push({ pts, depth, col: pt.col, shade });
+        }
+      }
+      tris.sort((a, b) => a.depth - b.depth);
+      for (const t of tris) {
+        const r = Math.min(255, Math.floor(t.col[0] * 255 * t.shade));
+        const g = Math.min(255, Math.floor(t.col[1] * 255 * t.shade));
+        const b = Math.min(255, Math.floor(t.col[2] * 255 * t.shade));
+        ctx.beginPath();
+        ctx.moveTo(t.pts[0][0], t.pts[0][1]);
+        ctx.lineTo(t.pts[1][0], t.pts[1][1]);
+        ctx.lineTo(t.pts[2][0], t.pts[2][1]);
+        ctx.closePath();
+        if (wireframe) {
+          ctx.strokeStyle = `rgb(${r},${g},${b})`;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = `rgb(${r},${g},${b})`;
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  let drag = false, lx = 0, ly = 0;
+  function bindDrag(el) {
+    el.addEventListener("mousedown", e => { drag = true; lx = e.clientX; ly = e.clientY; });
+    el.addEventListener("wheel", e => {
+      e.preventDefault();
+      zoom = Math.max(0.4, Math.min(2.8, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+    }, { passive: false });
+  }
+  bindDrag(glCanvas); bindDrag(c2dCanvas);
+  window.addEventListener("mouseup", () => { drag = false; });
+  window.addEventListener("mousemove", e => {
+    if (!drag) return;
+    yaw += (e.clientX - lx) * 0.01;
+    pitch = Math.max(-1.2, Math.min(1.4, pitch + (e.clientY - ly) * 0.01));
+    lx = e.clientX; ly = e.clientY;
+  });
+
+  document.getElementById("explodeSlider").addEventListener("input", e => { explode = parseFloat(e.target.value); });
+  document.getElementById("btnSpin").addEventListener("click", function() {
+    autoSpin = !autoSpin; this.classList.toggle("on", autoSpin);
+  });
+  document.getElementById("btnWire").addEventListener("click", function() {
+    wireframe = !wireframe; this.classList.toggle("on", wireframe);
+  });
+  document.getElementById("btnReset").addEventListener("click", () => {
+    yaw = 0.68; pitch = 0.52; zoom = 1.0; explode = 6.0;
+    document.getElementById("explodeSlider").value = "6";
+  });
+
+  function renderTab() {
+    const body = document.getElementById("tabBody");
+    const c = currentCase;
+    if (currentTab === "svg") {
+      body.innerHTML = c.svg
+        ? `<div class="svg-box">${c.svg}</div>`
+        : `<div style="color:var(--muted);padding:20px;">该用例暂无 2D SVG。</div>`;
+    } else if (currentTab === "png") {
+      body.innerHTML = c.preview_png
+        ? `<div class="png-box"><img src="${c.preview_png}" alt="4-View CAD Preview" /></div>`
+        : `<div style="color:var(--muted);padding:20px;">该用例为纯 DFT 探针规划异常拦截演示，未生成 3D 图。</div>`;
+    } else if (currentTab === "diag") {
+      const hls = (c.highlights || []).map(h => {
+        const cls = (h.includes("CLASH") || h.includes("NO_EXPOSED") || h.includes("PITCH_CONFLICT") || h.includes("违规")) ? "warn" : "";
+        return `<li class="${cls}">${h}</li>`;
+      }).join("");
+      body.innerHTML = `<ul class="hl-list">${hls}</ul>`;
+    } else if (currentTab === "probes") {
+      const rows = (c.probes || []).map(p =>
+        `<tr><td>J_PROBE.${p.probe_index}</td><td>${p.net}</td><td>${p.probe_type}</td><td>${p.designator}.${p.pad_number}</td><td>(${p.dut_x_mm.toFixed(2)}, ${p.dut_y_mm.toFixed(2)})</td><td>(${p.carrier_x_mm.toFixed(2)}, ${p.carrier_y_mm.toFixed(2)})</td></tr>`
+      ).join("");
+      body.innerHTML = rows
+        ? `<table><thead><tr><th>排针</th><th>网络</th><th>针型</th><th>焊盘</th><th>DUT (mm)</th><th>载板镜像 (mm)</th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<div style="color:var(--muted);padding:20px;">无探针分配记录。</div>`;
+    }
+  }
+
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      currentTab = btn.dataset.tab;
+      renderTab();
+    });
+  });
+
+  function selectCase(id) {
+    const found = DATA.cases.find(c => c.id === id) || DATA.cases[0];
+    currentCase = found;
+    document.querySelectorAll(".case-btn").forEach(b => b.classList.toggle("active", b.dataset.id === found.id));
+    document.getElementById("caseTitle").textContent = found.title;
+    document.getElementById("caseSubtitle").textContent = found.subtitle;
+    const act = document.getElementById("caseActions");
+    act.innerHTML = found.report_link
+      ? `<a class="ext-link" href="${found.report_link}" target="_blank">打开独立工程报告 report.html</a>`
+      : `<span class="pill ${found.tone}">${found.tag}</span>`;
+
+    const mLabels = {
+      size: "板卡尺寸", pads_nets: "焊盘 / 网络", probes: "探针命中",
+      min_pitch: "最小针距", alignment: "定位策略", drc: "DRC / 门禁",
+      interference: "3D 布尔干涉", watertight: "网格水密性"
+    };
+    document.getElementById("metricsGrid").innerHTML = Object.entries(found.metrics).map(([k, v]) =>
+      `<div class="m-item"><div class="k">${mLabels[k] || k}</div><div class="v">${v}</div></div>`
+    ).join("");
+
+    uploadCaseMeshes(found);
+    if (found.id === "tc04" || found.id === "tc05") {
+      currentTab = "diag";
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === "diag"));
+    }
+    renderTab();
+    drawScene();
+  }
+
+  document.querySelectorAll(".case-btn").forEach(b => {
+    b.addEventListener("click", () => selectCase(b.dataset.id));
+  });
+
+  const hashId = (location.hash || "").replace("#", "");
+  selectCase(hashId || "tc01");
+
+  function tick() {
+    if (autoSpin && !drag) yaw += 0.008;
+    drawScene();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
