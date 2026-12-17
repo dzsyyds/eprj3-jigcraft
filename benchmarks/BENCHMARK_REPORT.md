@@ -49,3 +49,16 @@
 6. **大尺寸板卡 3D 预览自适应缩放**：修复 `211.58 × 142.50 mm` 大键盘板（`GuudBox`）在固定等轴测缩放系数下溢出第 1 象限的视觉问题。
 7. **含独立槽孔与外框微缝的异形轮廓缝合**：`epro2kicad` 存在独立闭合小槽孔与带微缝的 `122.20×113.46 mm` 弧形外框，修复 `_stitch_outline_segments_mm` 提前返回小闭合环的缺陷，改为最长线段优先 + 双端贪心缝合并取最大面积环。
 8. **MCP stdio JSON-RPC 通道防污染**：通过真实 `stdio_client` 子进程测试发现 `build123d` / `ezdxf` 调试输出会写入 `stdout` 干扰 JSON-RPC 协议流，已在 `mcp_server.py` 中将其重定向至 `stderr`。
+
+---
+
+## 四、嘉立创EDA专业版实机原生 3D 保护壳与前置机械审计多案例实测（4 板实机验证）
+
+在运行中的 **嘉立创EDA专业版 V4.1.128**（`.eprj3` 双向同步工作区）上，对自建干净工程与 3 个独立第三方 GitHub 开源硬件工程执行完整闭环实测：`extract --session-id` -> `audit-dut` -> `gen-shell --source-epcb2`（紧贴外壳模式 `shell_offset_mm = 0.4 + 2.0 = 2.4 mm`，保留原板全部器件/走线/3D 模型）-> `lceda-pro format validate` -> 2D/3D 实机渲染截图核验。
+
+| 实测工程 | 来源 | 尺寸 (mm) | 器件 / 焊盘 / 安装孔 | `audit-dut` 前置机械审计 | 原生 3D 外壳 (`T&B`) | `format validate` 壳体错误 |
+|---|---|---|---|---|---|---|
+| **555-breathing-led-v2** | 自建干净 `.eprj3` | `52.00 × 36.00` | 29 / 111 / 4 (`M2.5`) | `passed=True` (`0` errors, `0` warnings) | 基准线 `2` / 挖槽 `2` (`J1` Type-C + `SW1` 侧拨开关) | `0` (`bak=4 == new=4`) |
+| **DAPLink V2.0** | `rymcu/DAPLinkCBT6` | `40.00 × 40.00` | 51 / 228 / 4 | `passed=False` (`5` 实测器件包络重叠, `0` warnings) | 基准线 `2` / 挖槽 `4` (`USB1` + `K1`/`BOOT0`/`NRST`) | `0` (`bak=25 == new=25`) |
+| **IP5310 PowerBank (`typec charher`)** | `Prateek-elec/ip5310-power-bank-module` | `30.00 × 30.00` | 38 / 123 / 0 | `passed=False` (`3` 实测器件包络重叠, `1` 缺安装孔警告) | 基准线 `1` / 挖槽 `1` (`Type-C` 侧开孔，3D 视图清晰对位) | `0` (`bak=66 == new=66`) |
+| **ESP32-S3 E-Paper Desk Card** | `sunrise690/esp32s3-epaper-deskcard` | `99.44 × 67.95` | 1 / 24 / 0 | `passed=True` (`0` errors, `1` 缺安装孔警告) | 基准线 `0` / 挖槽 `0` (整板紧贴 `T&B` 包覆) | `0` (`bak=291 == new=291`) |

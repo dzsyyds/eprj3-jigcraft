@@ -285,9 +285,12 @@ def _parse_polygon_to_points_mm(poly_raw: Any) -> list[tuple[float, float]]:
                     nums.clear()
                 i += 1
             elif isinstance(item, str):
-                # 跳过命令符 'L' / 'ARC' 等；若为 ARC 暂取终点坐标
+                # 跳过命令符 'L'；'CARC'/'ARC' 后紧跟一个角度值，需跳过该角度再读取终点 (x, y)
                 nums.clear()
-                i += 1
+                if item.upper() in ("CARC", "ARC") and i + 1 < len(poly_raw) and isinstance(poly_raw[i + 1], (int, float)):
+                    i += 2
+                else:
+                    i += 1
             else:
                 i += 1
     return pts
@@ -370,6 +373,13 @@ def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
                 best_area = area
                 best_pts = pts
                 best_raw = item if isinstance(item, list) else None
+
+    if len(best_pts) < 3 and outlines_raw:
+        open_segs = [pts for item in outlines_raw if len(pts := _parse_polygon_to_points_mm(item)) >= 2]
+        if open_segs:
+            stitched = _stitch_outline_segments_mm(open_segs)
+            if len(stitched) >= 3:
+                best_pts = stitched
 
     if len(best_pts) < 3:
         raise LcedaCliError("OUTLINE_NOT_FOUND", "未在板框层 (Layer 11) 提取到有效闭合板框轮廓。")
@@ -1428,8 +1438,23 @@ def extract_from_eprj3(path: str | Path, eda_cli_path: str | None = None) -> Dut
     if epcb_file is None or not epcb_file.is_file():
         raise LcedaCliError("EPCB2_NOT_FOUND", f"未在 {path} 中找到 .epcb/.epcb2 设计文件。")
 
+    epcb_text = epcb_file.read_text(encoding="utf-8", errors="replace")
+    if epcb_text.lstrip().startswith("{") and "||" in epcb_text[:500]:
+        pcb_title, outlines, pads, vias, components = _parse_epru_stream(epcb_text)
+        return _build_dut_ir_from_raw(
+            {
+                "projectName": pcb_title or project_name,
+                "outlines": outlines,
+                "pads": pads,
+                "vias": vias,
+                "components": components,
+                "warnings": [],
+            },
+            source_mode="eprj3_offline",
+        )
+
     outlines, pads, vias, components = _parse_epcb_stream(
-        epcb_file.read_text(encoding="utf-8", errors="replace"),
+        epcb_text,
         footprints,
         fp_titles,
     )

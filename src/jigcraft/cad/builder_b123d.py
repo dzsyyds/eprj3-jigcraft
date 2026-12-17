@@ -57,6 +57,7 @@ class JigParams(BaseModel):
     finger_notch_depth_mm: float = 4.0
     enclosure_mode: bool = False
     enclosure_inner_height_mm: float | None = None
+    enclosure_clearance_mm: float = 0.4
     wall_thickness_mm: float = 2.0
     lid_thickness_mm: float = 2.5
     enable_clamp_bosses: bool = True

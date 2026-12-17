@@ -13,6 +13,7 @@ from jigcraft.cad.interference import InterferenceReport, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
 from jigcraft.eda.carrier_pcb import CarrierPcbResult, generate_carrier_pcb
 from jigcraft.eda.dxf_sync import DxfSyncResult, sync_dxf_to_lceda
+from jigcraft.eda.dut_audit import audit_dut
 from jigcraft.eda.extractor import (
     apply_obj_3d_heights,
     extract_from_cli,
@@ -20,7 +21,7 @@ from jigcraft.eda.extractor import (
     extract_from_snapshot_json,
 )
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError, detect_eda_cli
-from jigcraft.eda.native_shell import export_native_shell_epcb2
+from jigcraft.eda.native_shell import embed_native_shell_into_epcb2, export_native_shell_epcb2
 from jigcraft.ir.models import DutIR, ProbePlan
 from jigcraft.report.html_report import generate_html_report
 from jigcraft.report.test_script_gen import export_pinout_json, generate_test_script
@@ -73,6 +74,7 @@ def doctor(eda_cli: str | None) -> None:
 @click.option("--eprj3", "eprj3_path", default=None, help="离线 .eprj3 目录、.epcb2 文件或 .eext 快照 .json 路径")
 @click.option("--project-uuid", default=None, help="通过 lceda-pro CLI 抽取的工程 UUID")
 @click.option("--pcb-uuid", default=None, help="指定 PCB 文档 UUID（可选）")
+@click.option("--session-id", default=None, help="指定运行中的 lceda-pro 会话 ID（可选）")
 @click.option("--eda-cli", default=None, help="手动指定 lceda-pro 可执行文件路径")
 @click.option("--headless", is_flag=True, default=False, help="无头模式启动 CLI 会话")
 @click.option("--obj-3d", default=None, type=click.Path(exists=True, dir_okay=False), help="可选本地 Wavefront OBJ 3D 文件用于提取真实器件高度")
@@ -82,6 +84,7 @@ def extract(
     eprj3_path: str | None,
     project_uuid: str | None,
     pcb_uuid: str | None,
+    session_id: str | None,
     eda_cli: str | None,
     headless: bool,
     obj_3d: str | None,
@@ -96,24 +99,27 @@ def extract(
             dut_ir = extract_from_eprj3(eprj3_path)
     else:
         client = LcedaClient.auto_detect(eda_cli)
-        sessions = [s for s in client.session_list() if s.get("status") != "closed"]
         opened_new = False
-        if sessions:
-            session_id = str(sessions[0]["sessionId"])
+        if session_id:
+            target_sid = session_id
         else:
-            session_id = client.open_session(headless=headless)
-            opened_new = True
+            sessions = [s for s in client.session_list() if s.get("status") != "closed"]
+            if sessions:
+                target_sid = str(sessions[0]["sessionId"])
+            else:
+                target_sid = client.open_session(headless=headless)
+                opened_new = True
         try:
             dut_ir = extract_from_cli(
                 client,
-                session_id,
+                target_sid,
                 project_uuid=project_uuid,
                 pcb_uuid=pcb_uuid,
                 fetch_3d_heights=not no_3d_heights,
             )
         finally:
             if opened_new:
-                client.close_session(session_id, destroy=True)
+                client.close_session(target_sid, destroy=True)
 
     if obj_3d:
         apply_obj_3d_heights(dut_ir, Path(obj_3d).read_text(encoding="utf-8", errors="replace"))
@@ -540,21 +546,45 @@ def run_all(
         sys.exit(2)
 
 
+@main.command("audit-dut")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--strict/--no-strict", default=True, show_default=True, help="存在 error 时返回非零退出码")
+@click.option("-o", "--output", default=None, help="可选输出 audit_report.json 路径")
+def audit_dut_cmd(dut_ir_path: str, strict: bool, output: str | None) -> None:
+    """对标准化 dut_ir.json 执行机械与可制造性前置审计 (板框/重叠/接口朝向/定位孔)。"""
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    report = audit_dut(dut_ir)
+    if output:
+        out_p = Path(output)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    click.echo(
+        f"[audit-dut] {report.project_name}: passed={report.passed}, "
+        f"errors={report.error_count}, warnings={report.warning_count}"
+    )
+    for f in report.findings:
+        click.echo(f"  [{f.severity.upper()}] {f.category} ({f.designator or '-'}): {f.message}")
+    if strict and not report.passed:
+        sys.exit(2)
+
+
 @main.command("gen-shell")
 @click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
 @click.option("--probe-plan", "probe_plan_path", default=None, type=click.Path(exists=True, dir_okay=False), help="可选 probe_plan.json 路径（生成底面探针导孔挖槽）")
+@click.option("--source-epcb2", "source_epcb2_path", default=None, type=click.Path(exists=True, dir_okay=False), help="可选原版 .epcb2 路径（将 3D 外壳直接嵌入原板，完整保留器件与走线）")
 @click.option("-o", "--output", default="native_shell.epcb2", show_default=True, help="输出原生 .epcb2 3D 外壳文件路径")
 @click.option("--shell-type", type=click.Choice(["T&B", "DRAWER"]), default="T&B", show_default=True, help="外壳类型：T&B 上下壳 / DRAWER 推盖")
-@click.option("--margin-mm", type=float, default=8.0, show_default=True, help="外壳外扩边距 (mm)")
+@click.option("--margin-mm", type=float, default=None, help="外壳外扩边距 (mm)；不传时保护壳模式自动取 间隙+壁厚 (约 2.4mm)")
 @click.option("--enclosure-inner-height", type=float, default=None, help="强制指定上壳内腔高度 (mm)")
 @click.option("--validate/--no-validate", default=True, show_default=True, help="是否调用 lceda-pro format validate 校验")
 @click.option("--eda-cli", default=None, help="手动指定 lceda-pro 可执行文件路径")
 def gen_shell(
     dut_ir_path: str,
     probe_plan_path: str | None,
+    source_epcb2_path: str | None,
     output: str,
     shell_type: str,
-    margin_mm: float,
+    margin_mm: float | None,
     enclosure_inner_height: float | None,
     validate: bool,
     eda_cli: str | None,
@@ -567,19 +597,31 @@ def gen_shell(
         else None
     )
     params = JigParams(
-        margin_mm=margin_mm,
-        enclosure_mode=True,
+        margin_mm=margin_mm if margin_mm is not None else 8.0,
+        enclosure_mode=margin_mm is None,
         enclosure_inner_height_mm=enclosure_inner_height,
     )
-    res = export_native_shell_epcb2(
-        dut_ir,
-        output,
-        probe_plan=probe_plan,
-        params=params,
-        shell_type="DRAWER" if shell_type == "DRAWER" else "T&B",
-        validate=validate,
-        eda_cli=eda_cli,
-    )
+    if source_epcb2_path:
+        res = embed_native_shell_into_epcb2(
+            source_epcb2_path,
+            dut_ir,
+            output,
+            probe_plan=probe_plan,
+            params=params,
+            shell_type="DRAWER" if shell_type == "DRAWER" else "T&B",
+            validate=validate,
+            eda_cli=eda_cli,
+        )
+    else:
+        res = export_native_shell_epcb2(
+            dut_ir,
+            output,
+            probe_plan=probe_plan,
+            params=params,
+            shell_type="DRAWER" if shell_type == "DRAWER" else "T&B",
+            validate=validate,
+            eda_cli=eda_cli,
+        )
     click.echo(
         f"原生 3D 外壳已生成: {res.epcb2_path} (类型={res.shell_type}, 基准线={res.crease_count}, "
         f"挖槽={res.slot_count}, 下压实体={res.entity_count}, 校验={res.validation_ok})"
