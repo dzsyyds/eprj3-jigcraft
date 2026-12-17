@@ -89,7 +89,7 @@ class DutIR(BaseModel):
     project_name: str
     project_uuid: str | None = None
     pcb_uuid: str | None = None
-    source_mode: Literal["lceda_cli", "eprj3_offline", "synthetic"]
+    source_mode: Literal["lceda_cli", "eprj3_offline", "eda_extension", "synthetic"]
     lceda_version: str | None = None
     units: Literal["mm"] = "mm"
     outline: BoardOutline

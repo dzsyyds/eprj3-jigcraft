@@ -13,7 +13,12 @@ from jigcraft.cad.interference import InterferenceReport, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
 from jigcraft.eda.carrier_pcb import CarrierPcbResult, generate_carrier_pcb
 from jigcraft.eda.dxf_sync import DxfSyncResult, sync_dxf_to_lceda
-from jigcraft.eda.extractor import apply_obj_3d_heights, extract_from_cli, extract_from_eprj3
+from jigcraft.eda.extractor import (
+    apply_obj_3d_heights,
+    extract_from_cli,
+    extract_from_eprj3,
+    extract_from_snapshot_json,
+)
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError, detect_eda_cli
 from jigcraft.eda.native_shell import export_native_shell_epcb2
 from jigcraft.ir.models import DutIR, ProbePlan
@@ -65,7 +70,7 @@ def doctor(eda_cli: str | None) -> None:
 
 
 @main.command()
-@click.option("--eprj3", "eprj3_path", default=None, help="离线 .eprj3 目录或 .epcb2 文件路径")
+@click.option("--eprj3", "eprj3_path", default=None, help="离线 .eprj3 目录、.epcb2 文件或 .eext 快照 .json 路径")
 @click.option("--project-uuid", default=None, help="通过 lceda-pro CLI 抽取的工程 UUID")
 @click.option("--pcb-uuid", default=None, help="指定 PCB 文档 UUID（可选）")
 @click.option("--eda-cli", default=None, help="手动指定 lceda-pro 可执行文件路径")
@@ -83,9 +88,12 @@ def extract(
     no_3d_heights: bool,
     output: str,
 ) -> None:
-    """从嘉立创EDA CLI 或离线 .eprj3 抽取标准化 dut_ir.json。"""
+    """从嘉立创EDA CLI、离线 .eprj3 或 .eext 快照 JSON 抽取标准化 dut_ir.json。"""
     if eprj3_path:
-        dut_ir = extract_from_eprj3(eprj3_path)
+        if eprj3_path.lower().endswith(".json"):
+            dut_ir = extract_from_snapshot_json(eprj3_path)
+        else:
+            dut_ir = extract_from_eprj3(eprj3_path)
     else:
         client = LcedaClient.auto_detect(eda_cli)
         sessions = [s for s in client.session_list() if s.get("status") != "closed"]

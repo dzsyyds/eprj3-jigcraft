@@ -1444,3 +1444,29 @@ def extract_from_eprj3(path: str | Path, eda_cli_path: str | None = None) -> Dut
         },
         source_mode="eprj3_offline",
     )
+
+
+def extract_from_snapshot_json(
+    snapshot_path: str | Path,
+    obj_3d_path: str | Path | None = None,
+) -> DutIR:
+    """从 EasyEDA Pro 伴侣扩展 (.eext) 导出的 PCB 快照 JSON 解析标准化 DutIR。"""
+    p = Path(snapshot_path)
+    if not p.is_file():
+        raise LcedaCliError("SNAPSHOT_NOT_FOUND", f"未找到快照文件: {p}")
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise LcedaCliError("INVALID_SNAPSHOT_JSON", f"无法解析快照 JSON {p}: {exc}") from exc
+    if not isinstance(raw, dict) or not any(k in raw for k in ("outlines", "pads", "components")):
+        raise LcedaCliError("INVALID_SNAPSHOT_SCHEMA", f"快照 JSON 缺少 outlines/pads/components 字段: {p}")
+
+    dut_ir = _build_dut_ir_from_raw(raw, source_mode="eda_extension")
+    embedded_obj = raw.get("obj3DText")
+    if isinstance(embedded_obj, str) and embedded_obj.strip():
+        apply_obj_3d_heights(dut_ir, embedded_obj)
+    if obj_3d_path is not None:
+        obj_text = Path(obj_3d_path).read_text(encoding="utf-8", errors="replace")
+        if obj_text.strip():
+            apply_obj_3d_heights(dut_ir, obj_text)
+    return dut_ir
