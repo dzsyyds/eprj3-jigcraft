@@ -74,6 +74,7 @@ export async function packageExtension(rootDir: string, outputPath: string): Pro
 	}
 
 	const nodeStream = zip.generateNodeStream({ type: 'nodebuffer', streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 9 } });
+	fs.ensureDirSync(path.dirname(outputPath));
 	const writeStream = fs.createWriteStream(outputPath);
 
 	return new Promise((resolve, reject) => {
