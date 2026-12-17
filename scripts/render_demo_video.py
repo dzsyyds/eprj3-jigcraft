@@ -223,7 +223,7 @@ def main() -> int:
             _draw_header(d, "ACT 1 / 5 · 确定性机电协同编译引擎", "eprj3-jigcraft（智治）— 嘉立创 EDA 专业版 DFT 针床与板壳协同引擎")
 
             d.text((60, 128), "从任意 .eprj3 / .epro / .epro2 工程一键编译可打板针床 PCB + 3D 夹具/外壳", fill=TEXT, font=F_H1)
-            d.text((60, 186), "工具生态赛道 (CLI + Python SDK + 6-Tool Stdio MCP Server)  |  零商业 CAD 授权依赖", fill=MUTED, font=F_BODY)
+            d.text((60, 186), "工具生态赛道 (EDA .eext 插件 + 10-Cmd CLI + 7-Tool Stdio MCP Server)  |  零商业 CAD 授权依赖", fill=MUTED, font=F_BODY)
 
             stages = [
                 ("1. 工程抽取 (G1)", "lceda-pro CLI / .eprj3", "板框·孔位·焊盘·网表·高度", ACCENT),
@@ -263,12 +263,12 @@ def main() -> int:
             _draw_card(
                 d,
                 (960, 560, 1860, 990),
-                "一键 CLI & 标准化 MCP 开放能力",
+                "EDA 插件 + 10-Cmd CLI + 7-Tool MCP 开放能力",
                 [
-                    "jigcraft extract / plan / gen-pcb / gen-3d / sync-dxf / report / run-all",
+                    "CLI: extract / plan / gen-pcb / gen-3d / gen-shell / sync-dxf / report",
                     "MCP 工具: extract_dut, plan_probes_tool, generate_carrier_pcb_tool",
-                    "MCP 工具: generate_3d_jig_tool, sync_dxf_tool, build_report_tool",
-                    "SolidWorks 协同包: AP214 .step + 1:1 .dxf + 参数化重建宏 .bas",
+                    "MCP 工具: generate_3d_jig_tool, generate_native_shell_tool, sync_dxf_tool",
+                    "EDA 插件 .eext + 原生 .epcb2 3D 外壳 + SolidWorks (.step/.dxf/.bas)",
                 ],
                 ACCENT,
             )
@@ -450,9 +450,9 @@ def main() -> int:
                     "G1 (15%) .eprj3/.epro/.epro2/CLI 抽取引擎: 支持双源抽取与器件高度回退 -> PASS",
                     "G2 (20%) DFT 探针规划与异常诊断: P100/P75/P50 间距约束 + 降级与补点坐标建议 -> PASS",
                     "G3 (25%) 1:1 针床底板 PCB 生成: 镜像误差 < 0.001mm + 100% 布通 + PCB_Drc = 0 -> PASS",
-                    "G4 (20%) 参数化 3D 夹具/外壳 B-Rep: build123d STEP/STL/3MF + SolidWorks 包 + 0 干涉 -> PASS",
-                    "G5 (10%) ECAD<->MCAD 反向同步与产测包: DXF 差量净距校验 + report.html + test_runner.py -> PASS",
-                    "G6 (10%) CLI + 6-Tool MCP Server + 演示工作台: demo/showcase.html + 5 核心用例 + 11 开源板 -> PASS",
+                    "G4 (20%) 参数化 3D 夹具/外壳与原生 .epcb2 外壳: build123d STEP/STL/3MF + 0 干涉 + 0 错误 -> PASS",
+                    "G5 (10%) ECAD<->MCAD 反向同步与产测包: DXF 校验 + report.html + dry-run/serial/pyvisa -> PASS",
+                    "G6 (10%) .eext 插件 + 10-Cmd CLI + 7-Tool MCP + 工作台: 5 核心用例 + 11 开源板 -> PASS",
                 ],
                 GREEN,
             )

@@ -35,3 +35,32 @@ jobs:
         with:
           name: pytest-results
           path: pytest-results.xml
+
+  eda-extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: eda-extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: eda-extension/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint extension TypeScript
+        run: npm run lint
+
+      - name: Build .eext package
+        run: npm run build
+
+      - name: Upload .eext artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eprj3-jigcraft-companion-eext
+          path: eda-extension/build/dist/*.eext

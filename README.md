@@ -1,6 +1,8 @@
 # eprj3-jigcraft（智治）
 
-> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（CLI / Python SDK / MCP Server）
+[![CI](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml)
+
+> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` 伴侣插件 / CLI / Python SDK / 7-Tool MCP Server）
 
 面向 **嘉立创EDA专业版（`lceda-pro`）** 的确定性 DFT 针床测试治具与板壳机电协同编译引擎：读取任意 `.eprj3` 工程或在线会话，自动求解 Pogo-Pin 针床探针布局，一键生成 1:1 可打板测试底板 PCB（0 DRC）、可发三维猴打印与导入 SolidWorks 的 B-Rep 3D 夹具/外壳（STEP / STL / 3MF + VBA 宏 + 1:1 DXF）、独立交互式 HTML 验收报告与产测脚本模板，并支持结构改版 DXF 反向同步回 PCB。
 
@@ -59,7 +61,14 @@ jigcraft report dut_ir.json probe_plan.json -o report_out --carrier-report carri
 jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 ```
 
-### 3. MCP Server 配置（Claude Desktop / Cursor / Antigravity）
+### 3. 嘉立创 EDA 专业版伴侣插件（`eda-extension/`）
+
+提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.1.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载），在 PCB 顶部菜单新增 **JigCraft 智治**：
+- **导出 PCB 治具快照 (JSON)**：导出 `<project>_jigcraft_snapshot.json`，可直接通过 `jigcraft extract --eprj3 <snapshot>.json -o dut_ir.json` 消费；
+- **导出 3D 器件高度模型 (OBJ)**：导出 `<project>_components.obj`，搭配 `--obj-3d` 提取真实器件高度；
+- **产线测试脚本多后端**：`report` 生成的 `test_runner.py` 支持 `--backend dry-run`（含 `--inject-fault short|voltage`）、`--backend serial --port COMx` 与 `--backend pyvisa --visa-resource USB0::...`。
+
+### 4. MCP Server 配置（Claude Desktop / Cursor / Antigravity）
 
 ```json
 {
@@ -85,7 +94,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **G3** | 1:1 针床测试底板 PCB 自动生成 | 25% | 镜像误差 `< 0.01 mm`、布通率 `100%`、`PCB_Drc` 违规数 `0` | 已通过 |
 | **G4** | 参数化 3D 夹具与外壳 B-Rep 生成 | 20% | `build123d` 输出标准 STEP / 水密 STL / 3MF，3D 布尔干涉体积 `0.00 mm³` | 已通过 |
 | **G5** | ECAD↔MCAD 反向同步与产测验收包 | 10% | DXF 反向更新 + 净距校验 + HTML 验收报告 + SolidWorks 包 + 产测脚本 | 已通过 |
-| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **59/59** 通过（0 告警）+ 11 块开源硬件 5 层压测全通 | 已通过 |
+| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **63/63** 通过（0 告警）+ 11 块开源硬件 5 层压测全通 | 已通过 |
 
 ## 效果演示与交互工作台
 

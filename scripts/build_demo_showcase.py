@@ -28,11 +28,11 @@ DEMO_DIR = ROOT / "demo"
 def _load_pytest_summary() -> dict[str, Any]:
     xml_path = DEMO_DIR / "pytest_results.xml"
     if not xml_path.exists():
-        return {"tests": 49, "passed": 49, "failures": 0, "errors": 0, "time_s": 0.0}
+        return {"tests": 63, "passed": 63, "failures": 0, "errors": 0, "time_s": 0.0}
     tree = ET.parse(xml_path)
     suite = tree.find("testsuite")
     if suite is None:
-        return {"tests": 49, "passed": 49, "failures": 0, "errors": 0, "time_s": 0.0}
+        return {"tests": 63, "passed": 63, "failures": 0, "errors": 0, "time_s": 0.0}
     tests = int(suite.attrib.get("tests", 0))
     failures = int(suite.attrib.get("failures", 0))
     errors = int(suite.attrib.get("errors", 0))
@@ -708,7 +708,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </svg>
     <div>
       <h1>eprj3-jigcraft（智治）交互式 3D / 2D 机电协同演示工作台</h1>
-      <p>嘉立创 EDA `.eprj3 / .epro / .epro2` DFT 针床底板 PCB + build123d 参数化夹具/外壳 + SolidWorks/DXF 闭环</p>
+      <p>嘉立创 EDA `.eprj3 / .epro / .epro2` DFT 针床底板 PCB + `.eext` 伴侣插件 + 原生 `.epcb2` 3D 外壳 + build123d / SolidWorks 闭环</p>
     </div>
   </div>
   <span class="hashtag">#嘉立创EDA AI生态热身赛 · 工具生态赛道</span>

@@ -12,3 +12,7 @@ _out/
 benchmarks/oshw_corpus/
 benchmarks/out/
 live_demo_test/
+eda-extension/node_modules/
+eda-extension/dist/
+eda-extension/build/dist/
+eda-extension/.eslintcache
