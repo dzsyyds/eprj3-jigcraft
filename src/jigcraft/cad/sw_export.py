@@ -45,6 +45,8 @@ def export_solidworks_bundle(
         ("MOUNTING_HOLES", 2),
         ("POGO_PROBES", 1),
         ("COMPONENTS", 6),
+        ("CLAMP_BOSSES", 4),
+        ("MAGNET_POCKETS", 6),
     ):
         if layer_name not in doc.layers:
             doc.layers.add(layer_name, color=color)
@@ -85,6 +87,12 @@ def export_solidworks_bundle(
                 [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1), (bx0, by0)],
                 dxfattribs={"layer": "COMPONENTS"},
             )
+
+    # 安全下压凸台与磁铁沉孔
+    for bx, by, bdia in getattr(cad_res, "clamp_bosses_mm", []):
+        msp.add_circle((bx, by), radius=bdia / 2.0, dxfattribs={"layer": "CLAMP_BOSSES"})
+    for mx, my, mdia in getattr(cad_res, "magnet_pockets_mm", []):
+        msp.add_circle((mx, my), radius=mdia / 2.0, dxfattribs={"layer": "MAGNET_POCKETS"})
 
     doc.saveas(str(dxf_path))
 

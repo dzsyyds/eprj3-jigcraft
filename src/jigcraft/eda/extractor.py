@@ -662,6 +662,36 @@ for (const v of rawVias || []) {
   });
 }
 
+// 5. 可选提取 3D OBJ 模型用于精确元件高度提取
+const warnings = [];
+let obj3DText = '';
+if (ARGS.fetch3DHeights && eda.pcb_ManufactureData && typeof eda.pcb_ManufactureData.get3DFile === 'function') {
+  try {
+    const objFile = await eda.pcb_ManufactureData.get3DFile(
+      'jigcraft_3d',
+      'obj',
+      ['Component Model'],
+      'Parts',
+      true
+    );
+    if (objFile) {
+      let txt = '';
+      if (typeof objFile.text === 'function') {
+        txt = await objFile.text();
+      } else if (typeof objFile.arrayBuffer === 'function') {
+        txt = new TextDecoder().decode(await objFile.arrayBuffer());
+      }
+      if (txt && txt.length <= 12 * 1024 * 1024) {
+        obj3DText = txt;
+      } else if (txt) {
+        warnings.push('GET3D_SKIPPED_TOO_LARGE: 3D OBJ 超过 12MB 限制，回退至封装高度表');
+      }
+    }
+  } catch (e) {
+    warnings.push('GET3D_UNAVAILABLE: ' + String(e && e.message ? e.message : e));
+  }
+}
+
 return {
   lcedaVersion: eda.sys_Environment.getEditorCurrentVersion(),
   projectName: curProj.friendlyName || curProj.name || 'untitled',
@@ -671,9 +701,200 @@ return {
   components,
   pads,
   vias,
-  warnings: [],
+  obj3DText,
+  warnings,
 };
 """
+
+
+def _parse_obj_groups(obj_text: str) -> dict[str, list[tuple[float, float, float]]]:
+    """解析 Wavefront OBJ 文本为 {group_name: [(x, y, z), ...]} 顶点云。"""
+    vertices: list[tuple[float, float, float]] = []
+    groups: dict[str, list[tuple[float, float, float]]] = {}
+    group_seen_idx: dict[str, set[int]] = {}
+    cur_group = "__default__"
+
+    for raw_line in obj_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("v "):
+            parts = line.split()
+            if len(parts) >= 4:
+                try:
+                    vx, vy, vz = float(parts[1]), float(parts[2]), float(parts[3])
+                    vertices.append((vx, vy, vz))
+                    # 若后续无 f 面片，先按当前分组记录顶点索引
+                    idx0 = len(vertices) - 1
+                    seen = group_seen_idx.setdefault(cur_group, set())
+                    if idx0 not in seen:
+                        seen.add(idx0)
+                        groups.setdefault(cur_group, []).append((vx, vy, vz))
+                except ValueError:
+                    continue
+        elif line.startswith(("o ", "g ")):
+            gname = line[2:].strip() or "__default__"
+            cur_group = gname
+            groups.setdefault(cur_group, [])
+            group_seen_idx.setdefault(cur_group, set())
+        elif line.startswith("f "):
+            parts = line.split()[1:]
+            face_pts: list[tuple[float, float, float]] = []
+            for tok in parts:
+                v_str = tok.split("/")[0]
+                if not v_str:
+                    continue
+                try:
+                    vi = int(v_str)
+                    v_idx = vi - 1 if vi > 0 else len(vertices) + vi
+                    if 0 <= v_idx < len(vertices):
+                        face_pts.append(vertices[v_idx])
+                except ValueError:
+                    continue
+            if face_pts:
+                # 仅以面片实际引用的顶点为准，清理之前孤立预设
+                groups.setdefault(cur_group, []).extend(face_pts)
+
+    return {k: v for k, v in groups.items() if v}
+
+
+def apply_obj_3d_heights(dut_ir: DutIR, obj_text: str) -> dict[str, Any]:
+    """从 Wavefront OBJ 3D 模型提取真实器件高度与 XY 包络并更新 DutIR。"""
+    groups = _parse_obj_groups(obj_text)
+    if not groups or not dut_ir.components:
+        return {
+            "matched": 0,
+            "total_components": len(dut_ir.components),
+            "scale_applied": 1.0,
+            "up_axis": "z",
+            "updated_designators": [],
+        }
+
+    all_pts = [pt for pts in groups.values() for pt in pts]
+    xs = [p[0] for p in all_pts]
+    ys = [p[1] for p in all_pts]
+    zs = [p[2] for p in all_pts]
+    span_x = max(xs) - min(xs)
+    span_y = max(ys) - min(ys)
+    span_z = max(zs) - min(zs)
+
+    dut_w = max(1.0, dut_ir.outline.width_mm)
+    dut_h = max(1.0, dut_ir.outline.height_mm)
+
+    # 自动识别 Y-up vs Z-up
+    up_axis = "z"
+    if span_y < min(span_x, span_z) * 0.45 and max(span_x, span_z) > 0:
+        up_axis = "y"
+
+    def _to_zup(pt: tuple[float, float, float]) -> tuple[float, float, float]:
+        if up_axis == "y":
+            return (pt[0], -pt[2], pt[1])
+        return pt
+
+    has_board_group = any(re.search(r"^(?:board|pcb|substrate|outline)(?:$|[_\-\s])", g, re.I) for g in groups)
+    horiz_max = max(span_x, span_z if up_axis == "y" else span_y)
+    dut_max = max(dut_w, dut_h)
+    ratio = horiz_max / dut_max if dut_max > 0 else 1.0
+    if 25.0 <= ratio <= 55.0:
+        scale = 0.0254  # mil -> mm
+    elif 0.0005 <= ratio <= 0.005 and horiz_max < 1.0:
+        scale = 1000.0  # m -> mm
+    elif has_board_group and 0.05 <= ratio <= 0.2:
+        scale = 10.0  # cm -> mm
+    else:
+        scale = 1.0
+
+    # 计算每个分组在 Z-up mm 下的包围盒
+    group_boxes: dict[str, tuple[float, float, float, float, float, float]] = {}
+    for gname, pts in groups.items():
+        if re.search(r"^(?:board|pcb|substrate|outline)(?:$|[_\-\s])", gname, re.I):
+            continue
+        tpts = [_to_zup(p) for p in pts]
+        tx = [p[0] * scale for p in tpts]
+        ty = [p[1] * scale for p in tpts]
+        tz = [p[2] * scale for p in tpts]
+        group_boxes[gname] = (min(tx), min(ty), min(tz), max(tx), max(ty), max(tz))
+
+    matched_groups: set[str] = set()
+    updated_designators: list[str] = []
+
+    def _apply_group_to_comp(comp: ComponentRecord, box: tuple[float, float, float, float, float, float]) -> None:
+        gx0, gy0, gz0, gx1, gy1, gz1 = box
+        h_mm = round(max(0.2, min(80.0, gz1 - gz0)), 3)
+        comp.height_mm = h_mm
+        comp.height_source = "model_3d"
+        comp.has_3d_model = True
+        gw, gh = gx1 - gx0, gy1 - gy0
+        if comp.bbox_mm is not None and gw < dut_max * 1.5 and gh < dut_max * 1.5:
+            bx0, by0, bx1, by1 = comp.bbox_mm
+            # 若 3D 模型坐标与 PCB 坐标同系（相交或距离 <= 3mm），扩展包络
+            if not (gx1 < bx0 - 3.0 or gx0 > bx1 + 3.0 or gy1 < by0 - 3.0 or gy0 > by1 + 3.0):
+                comp.bbox_mm = (
+                    round(min(bx0, gx0), 4),
+                    round(min(by0, gy0), 4),
+                    round(max(bx1, gx1), 4),
+                    round(max(by1, gy1), 4),
+                )
+        if comp.designator:
+            updated_designators.append(comp.designator)
+
+    # Pass 1: 按位号精确匹配
+    unmatched_comps: list[ComponentRecord] = []
+    for comp in dut_ir.components:
+        des = comp.designator.strip()
+        found_g: str | None = None
+        if des:
+            pat = re.compile(rf"(?<![A-Za-z0-9]){re.escape(des)}(?![A-Za-z0-9])", re.I)
+            for gname in group_boxes:
+                if gname in matched_groups:
+                    continue
+                if pat.search(gname):
+                    found_g = gname
+                    break
+        if found_g is not None:
+            matched_groups.add(found_g)
+            _apply_group_to_comp(comp, group_boxes[found_g])
+        else:
+            unmatched_comps.append(comp)
+
+    # Pass 2: 空间 XY 质心最近匹配兜底
+    for comp in unmatched_comps:
+        best_g: str | None = None
+        best_d = 2.5
+        for gname, box in group_boxes.items():
+            if gname in matched_groups:
+                continue
+            gx0, gy0, _, gx1, gy1, _ = box
+            gcx = (gx0 + gx1) * 0.5
+            gcy = (gy0 + gy1) * 0.5
+            d = math.hypot(gcx - comp.x_mm, gcy - comp.y_mm)
+            in_bbox = (
+                comp.bbox_mm is not None
+                and comp.bbox_mm[0] - 1.0 <= gcx <= comp.bbox_mm[2] + 1.0
+                and comp.bbox_mm[1] - 1.0 <= gcy <= comp.bbox_mm[3] + 1.0
+            )
+            if in_bbox and d < best_d:
+                best_d = d
+                best_g = gname
+        if best_g is not None:
+            matched_groups.add(best_g)
+            _apply_group_to_comp(comp, group_boxes[best_g])
+
+    if updated_designators:
+        updated_set = set(updated_designators)
+        dut_ir.warnings = [
+            w
+            for w in dut_ir.warnings
+            if not (w.startswith("ESTIMATED_HEIGHT:") and any(f" {d} " in w or w.endswith(f" {d}") for d in updated_set))
+        ]
+
+    return {
+        "matched": len(matched_groups),
+        "total_components": len(dut_ir.components),
+        "scale_applied": scale,
+        "up_axis": up_axis,
+        "updated_designators": updated_designators,
+    }
 
 
 def extract_from_cli(
@@ -681,17 +902,22 @@ def extract_from_cli(
     session_id: str,
     project_uuid: str | None = None,
     pcb_uuid: str | None = None,
+    fetch_3d_heights: bool = True,
 ) -> DutIR:
     """通过运行中的 lceda-pro CLI 会话抽取真实 PCB 工程为 DutIR。"""
     raw = client.invoke(
         session_id,
         _LIVE_EXTRACT_JS,
-        args={"projectUuid": project_uuid, "pcbUuid": pcb_uuid},
+        args={"projectUuid": project_uuid, "pcbUuid": pcb_uuid, "fetch3DHeights": fetch_3d_heights},
         timeout_ms=90000,
     )
     if not isinstance(raw, dict):
         raise LcedaCliError("INVALID_EXTRACT_RESULT", f"抽取返回非对象: {type(raw)}")
-    return _build_dut_ir_from_raw(raw, source_mode="lceda_cli")
+    dut_ir = _build_dut_ir_from_raw(raw, source_mode="lceda_cli")
+    obj_text = raw.get("obj3DText")
+    if isinstance(obj_text, str) and obj_text.strip():
+        apply_obj_3d_heights(dut_ir, obj_text)
+    return dut_ir
 
 
 def _transform_footprint_pad(

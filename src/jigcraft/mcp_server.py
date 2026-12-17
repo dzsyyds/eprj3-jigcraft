@@ -25,6 +25,7 @@ from jigcraft.eda.carrier_pcb import CarrierPcbResult, generate_carrier_pcb
 from jigcraft.eda.dxf_sync import sync_dxf_to_lceda
 from jigcraft.eda.extractor import extract_from_cli, extract_from_eprj3
 from jigcraft.eda.lceda_client import LcedaClient
+from jigcraft.eda.native_shell import export_native_shell_epcb2
 from jigcraft.ir.models import DutIR, ProbePlan
 from jigcraft.report.html_report import generate_html_report
 from jigcraft.report.test_script_gen import export_pinout_json, generate_test_script
@@ -48,13 +49,20 @@ def extract_dut(
     project_uuid: str | None = None,
     pcb_uuid: str | None = None,
     eda_cli: str | None = None,
+    fetch_3d_heights: bool = True,
 ) -> dict[str, Any]:
     """从嘉立创EDA在线会话 ('live') 或离线 .eprj3 文件提取标准化 DutIR JSON。"""
     if source.lower() == "live":
         client = LcedaClient.auto_detect(eda_cli)
         sid, opened = _open_or_reuse_session(client)
         try:
-            dut = extract_from_cli(client, sid, project_uuid=project_uuid, pcb_uuid=pcb_uuid)
+            dut = extract_from_cli(
+                client,
+                sid,
+                project_uuid=project_uuid,
+                pcb_uuid=pcb_uuid,
+                fetch_3d_heights=fetch_3d_heights,
+            )
         finally:
             if opened:
                 client.close_session(sid, destroy=True)
@@ -123,6 +131,7 @@ def generate_carrier_pcb_tool(
     carrier_name: str | None = None,
     margin_mm: float = 8.0,
     run_autoroute: bool = True,
+    outline_mode: str = "polygon",
     eda_cli: str | None = None,
 ) -> dict[str, Any]:
     """在嘉立创EDA中生成 1:1 镜像针床测试底板 PCB 并执行严格模式 PCB_Drc 校验。"""
@@ -139,6 +148,7 @@ def generate_carrier_pcb_tool(
             carrier_name=carrier_name,
             margin_mm=margin_mm,
             run_autoroute=run_autoroute,
+            outline_mode="rect" if outline_mode == "rect" else "polygon",
         )
     finally:
         if opened:
@@ -286,6 +296,41 @@ def build_report_tool(
         "pinout_json": str(out_dir / "pinout.json"),
         "test_runner_py": str(runner),
     }
+
+
+@mcp.tool()
+def generate_native_shell_tool(
+    dut_ir_path: str,
+    output_path: str,
+    probe_plan_path: str | None = None,
+    shell_type: str = "T&B",
+    margin_mm: float = 8.0,
+    enclosure_inner_height_mm: float | None = None,
+    validate: bool = True,
+    eda_cli: str | None = None,
+) -> dict[str, Any]:
+    """生成嘉立创EDA原生 .epcb2 3D 外壳 (SHELL + CREASE + SHELL_ENTITY) 并可选执行 format validate 校验。"""
+    dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    plan = (
+        ProbePlan.model_validate_json(Path(probe_plan_path).read_text(encoding="utf-8"))
+        if probe_plan_path
+        else None
+    )
+    params = JigParams(
+        margin_mm=margin_mm,
+        enclosure_mode=True,
+        enclosure_inner_height_mm=enclosure_inner_height_mm,
+    )
+    res = export_native_shell_epcb2(
+        dut,
+        output_path,
+        probe_plan=plan,
+        params=params,
+        shell_type="DRAWER" if shell_type == "DRAWER" else "T&B",
+        validate=validate,
+        eda_cli=eda_cli,
+    )
+    return res.model_dump()
 
 
 def main() -> None:

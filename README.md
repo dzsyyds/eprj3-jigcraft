@@ -17,10 +17,11 @@
              ▼
       probe_plan.json + overlay.svg  ──(DFT 探针求解 + 间距碰撞/无露铜诊断)
              │
-             ├──► [gen-pcb]  1:1 镜像针床底板 PCB (自动布线 + 0 DRC)
-             ├──► [gen-3d]   build123d 水密夹具/外壳 (STEP/STL/3MF + SolidWorks 包 + 0 干涉)
-             ├──► [sync-dxf] 结构改版 DXF ──► 净距校验 + 反向更新 PCB 板框/安装孔 + 重生成 3D
-             └──► [report]   自包含单文件 report.html + pinout.json + 产线 test_runner.py
+             ├──► [gen-pcb]   1:1 镜像针床底板 PCB (自动布线 + 0 DRC)
+             ├──► [gen-3d]    build123d 水密夹具/外壳 (STEP/STL/3MF + SolidWorks 包 + 0 干涉)
+             ├──► [gen-shell] 嘉立创EDA原生 .epcb2 3D 外壳 (SHELL/CREASE/SHELL_ENTITY + format validate)
+             ├──► [sync-dxf]  结构改版 DXF ──► 净距校验 + 反向更新 PCB 板框/安装孔 + 重生成 3D
+             └──► [report]    自包含单文件 report.html + pinout.json + 产线 test_runner.py
 ```
 
 ---
@@ -51,6 +52,7 @@ jigcraft extract --project-uuid <UUID> -o dut_ir.json
 jigcraft plan dut_ir.json -o probe_plan.json --svg overlay.svg --probe-type P75
 jigcraft gen-pcb dut_ir.json probe_plan.json -o carrier_report.json
 jigcraft gen-3d dut_ir.json probe_plan.json -o cad_out --enclosure-mode
+jigcraft gen-shell dut_ir.json --probe-plan probe_plan.json -o native_shell.epcb2 --validate
 jigcraft report dut_ir.json probe_plan.json -o report_out --carrier-report carrier_report.json --cad-dir cad_out --overlay-svg overlay.svg
 
 # ECAD <-> MCAD DXF 反向同步
@@ -70,7 +72,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 }
 ```
 
-暴露 6 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`sync_dxf_tool`、`build_report_tool`。
+暴露 7 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`generate_native_shell_tool`、`sync_dxf_tool`、`build_report_tool`。
 
 ---
 
@@ -83,7 +85,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **G3** | 1:1 针床测试底板 PCB 自动生成 | 25% | 镜像误差 `< 0.01 mm`、布通率 `100%`、`PCB_Drc` 违规数 `0` | 已通过 |
 | **G4** | 参数化 3D 夹具与外壳 B-Rep 生成 | 20% | `build123d` 输出标准 STEP / 水密 STL / 3MF，3D 布尔干涉体积 `0.00 mm³` | 已通过 |
 | **G5** | ECAD↔MCAD 反向同步与产测验收包 | 10% | DXF 反向更新 + 净距校验 + HTML 验收报告 + SolidWorks 包 + 产测脚本 | 已通过 |
-| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **49/49** 通过 + 11 块开源硬件 5 层压测全通 | 已通过 |
+| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **59/59** 通过（0 告警）+ 11 块开源硬件 5 层压测全通 | 已通过 |
 
 ## 效果演示与交互工作台
 

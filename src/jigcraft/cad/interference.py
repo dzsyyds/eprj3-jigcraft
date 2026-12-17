@@ -190,6 +190,14 @@ def render_multiview_png(
         px, py = top2(hx, hy)
         r = 1.6 * scale2
         draw.ellipse([px - r, py - r, px + r, py + r], outline=(234, 179, 8), width=2)
+    for mx, my, mdia in getattr(cad_res, "magnet_pockets_mm", []):
+        px, py = top2(mx, my)
+        r = (mdia * 0.5) * scale2
+        draw.ellipse([px - r, py - r, px + r, py + r], outline=(236, 72, 153), width=2)
+    for bx, by, bdia in getattr(cad_res, "clamp_bosses_mm", []):
+        px, py = top2(bx, by)
+        r = max(2.5, (bdia * 0.5) * scale2)
+        draw.ellipse([px - r, py - r, px + r, py + r], outline=(56, 189, 248), width=2)
     for pr in probe_plan.probes:
         px, py = top2(pr.dut_x_mm, pr.dut_y_mm)
         r = max(3.0, 0.7 * scale2)
@@ -211,6 +219,10 @@ def render_multiview_png(
     # Lid 内腔顶面与顶面
     l_tl, l_br = xz3(c_min_x, z_top), xz3(c_max_x, z_ceil)
     draw.rectangle([l_tl, l_br], fill=(59, 7, 100), outline=(167, 139, 250), width=2)
+    # 安全下压凸台剖面
+    for bx, _, bdia in getattr(cad_res, "clamp_bosses_mm", []):
+        b_tl, b_br = xz3(bx - bdia * 0.5, z_ceil), xz3(bx + bdia * 0.5, pcb_t + params.clamp_clearance_mm)
+        draw.rectangle([b_tl, b_br], fill=(14, 116, 144), outline=(56, 189, 248), width=1)
     # 器件剖面
     for comp in dut_ir.components:
         if comp.bbox_mm is None:
@@ -244,7 +256,15 @@ def render_multiview_png(
         f"Inner Height: {cad_res.inner_height_mm:.2f} mm (Ceiling Z={z_ceil:.2f} mm)",
         fill=(148, 163, 184),
     )
-    y_txt += 34
+    y_txt += 24
+    boss_cnt = len(getattr(cad_res, "clamp_bosses_mm", []))
+    mag_cnt = len(getattr(cad_res, "magnet_pockets_mm", []))
+    draw.text(
+        (w // 2 + 24, y_txt + 6),
+        f"Clamp Bosses: {boss_cnt} | Magnet Pockets: {mag_cnt} | Poka-Yoke: {'YES' if getattr(cad_res, 'poka_yoke_notch_mm', None) else 'NO'}",
+        fill=(148, 163, 184),
+    )
+    y_txt += 30
     for cl in report.clashes[:5]:
         draw.text(
             (w // 2 + 24, y_txt),
