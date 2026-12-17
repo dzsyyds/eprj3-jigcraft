@@ -5,8 +5,8 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 tmp/
-dist/
-build/
+/dist/
+/build/
 _out/
 .DS_Store
 benchmarks/oshw_corpus/
