@@ -112,6 +112,14 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 ![演示视频分镜总览](./demo/demo_storyboard.png)
 ![11块开源硬件压测图谱](./demo/oshw_gallery.png)
 
+### 异形外壳 / 翻模模具与 PrusaSlicer 2.9.8 实测截图
+
+| 场景 | 4 视图工程预览（Z-buffer + 独立核验） | PrusaSlicer 2.9.8 真实切片刀路图 |
+|---|---|---|
+| **参数化机器人壳 (`robot`)** | ![机器人壳预览](./demo/form_robot_preview.png) | ![PrusaSlicer 机器人壳切片](./demo/prusaslicer_gcode_robot.png) |
+| **外部网格抽壳 + 两片式模具** | ![外部网格与模具预览](./demo/form_mesh_mold_preview.png) | ![PrusaSlicer 外部网格切片](./demo/prusaslicer_gcode_mesh.png) |
+| **刚性两片式模具（含浇口/排气孔）** | — | ![PrusaSlicer 两片式模具切片](./demo/prusaslicer_gcode_mold.png) |
+
 ## 测试案例矩阵（5 个完整用例）
 
 | 样例 ID | 类型 | 场景说明 | 实测结果 |
