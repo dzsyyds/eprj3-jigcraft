@@ -75,6 +75,7 @@ class MoldBuildResult(BaseModel):
     """两片式翻模模具输出汇总。"""
 
     target: Literal["outer", "top", "bottom"]
+    mold_mode: Literal["solid", "hollow"] = "solid"
     parting_z_mm: float
     mold_bottom_stl: str
     mold_top_stl: str
@@ -95,6 +96,8 @@ class FormShellParams(BaseModel):
 
     style: Literal["robot", "handheld", "puck"] = "robot"
     mesh_path: str | None = None
+    mesh_up_axis: Literal["z", "y"] = "z"
+    auto_repair_mesh: bool = False
     wall_thickness_mm: float = 2.2
     clearance_mm: float = 0.6
     pcb_fit_mm: float = 0.25
@@ -102,9 +105,11 @@ class FormShellParams(BaseModel):
     generate_mold: bool = False
     mold_target: Literal["outer", "top", "bottom"] = "outer"
     mold_type: Literal["silicone", "rigid"] = "silicone"
+    mold_mode: Literal["solid", "hollow"] = "solid"
     mold_wall_mm: float = 8.0
     led_windows: bool = True
     allow_misaligned_ports: bool = False
+    optimize_print_orientation: bool = True
 
 
 class FormShellResult(BaseModel):
@@ -134,6 +139,7 @@ class FormShellResult(BaseModel):
     clashes: list[ClashRecord] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     mold: MoldBuildResult | None = None
+    dfam_orientations: list[dict] = Field(default_factory=list)
     verification: dict | None = None
 
 
@@ -185,16 +191,56 @@ def manifold_to_trimesh(mf: manifold3d.Manifold) -> trimesh.Trimesh:
     return trimesh.Trimesh(vertices=verts, faces=faces, process=False)
 
 
-def _load_single_mesh(mesh_path: str | Path) -> trimesh.Trimesh:
-    loaded = trimesh.load(str(mesh_path), force="mesh")
+def _load_single_mesh(
+    mesh_path: str | Path,
+    up_axis: Literal["z", "y"] = "z",
+    auto_repair: bool = False,
+) -> tuple[trimesh.Trimesh, list[str]]:
+    loaded = trimesh.load(str(mesh_path))
     if isinstance(loaded, trimesh.Scene):
-        geoms = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh) and len(g.faces) > 0]
+        geoms = [
+            g
+            for g in loaded.dump(concatenate=False)
+            if isinstance(g, trimesh.Trimesh) and len(g.faces) > 0
+        ]
         if not geoms:
             raise ValueError(f"3D 文件不包含有效三角网格: {mesh_path}")
-        return trimesh.util.concatenate(geoms)
-    if not isinstance(loaded, trimesh.Trimesh) or len(loaded.faces) == 0:
+        mesh = trimesh.util.concatenate(geoms)
+    elif isinstance(loaded, trimesh.Trimesh) and len(loaded.faces) > 0:
+        mesh = loaded.copy()
+    else:
         raise ValueError(f"无法读取有效三角网格: {mesh_path}")
-    return loaded
+
+    if up_axis == "y":
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(math.pi * 0.5, [1.0, 0.0, 0.0]))
+
+    warnings: list[str] = []
+    if not mesh.is_watertight:
+        if not auto_repair:
+            raise ValueError(
+                f"输入网格 {Path(mesh_path).name} 非水密（存在破面或开放边）；请修复模型或显式开启 --auto-repair-mesh"
+            )
+        orig_bounds = mesh.bounds.copy()
+        mesh.merge_vertices()
+        trimesh.repair.fill_holes(mesh)
+        trimesh.repair.fix_normals(mesh)
+        method = "fill_holes"
+        if not mesh.is_watertight:
+            ext = orig_bounds[1] - orig_bounds[0]
+            pitch = max(0.15, float(np.max(ext)) / 64.0)
+            vox = mesh.voxelized(pitch=pitch).fill()
+            remeshed = vox.marching_cubes
+            remeshed.apply_scale(pitch)
+            remeshed.apply_translation(orig_bounds[0])
+            remeshed.merge_vertices()
+            trimesh.repair.fix_normals(remeshed)
+            mesh = remeshed
+            method = "voxel_remesh"
+        if not mesh.is_watertight:
+            raise ValueError(f"自动修复后仍非水密，无法抽壳: {mesh_path}")
+        warnings.append(f"外部网格非水密，已通过 {method} 自动修复")
+
+    return mesh, warnings
 
 
 def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
@@ -466,8 +512,9 @@ def build_two_part_mold(
     target: Literal["outer", "top", "bottom"] = "outer",
     mold_wall_mm: float = 8.0,
     parting_z_mm: float | None = None,
+    mold_mode: Literal["solid", "hollow"] = "solid",
 ) -> MoldBuildResult:
-    """围绕目标实体自动生成带定位半球销、浇口与排气孔的两片式翻模模具。"""
+    """围绕目标实体自动生成带定位半球销、浇口与排气孔的两片式翻模模具（支持 solid 外型/hollow 型腔+型芯）。"""
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -480,9 +527,17 @@ def build_two_part_mold(
     cy = (bmin_y + bmax_y) * 0.5
 
     w = max(4.0, float(mold_wall_mm))
-    z_part = float(parting_z_mm) if parting_z_mm is not None else (bmin_z + bmax_z) * 0.5
+    if mold_mode == "hollow" and parting_z_mm is None:
+        if target == "top":
+            z_part = bmin_z + 0.15
+        elif target == "bottom":
+            z_part = bmax_z - 0.15
+        else:
+            z_part = (bmin_z + bmax_z) * 0.5
+    else:
+        z_part = float(parting_z_mm) if parting_z_mm is not None else (bmin_z + bmax_z) * 0.5
     # 确保分型面严格位于模具高度内部
-    z_part = max(bmin_z + 1.5, min(bmax_z - 1.5, z_part))
+    z_part = max(bmin_z + 0.15, min(bmax_z - 0.15, z_part))
 
     m_min_x = bmin_x - w
     m_max_x = bmax_x + w
@@ -592,6 +647,7 @@ def build_two_part_mold(
 
     return MoldBuildResult(
         target=target,
+        mold_mode=mold_mode,
         parting_z_mm=round(z_part, 3),
         mold_bottom_stl=str(mb_stl),
         mold_top_stl=str(mt_stl),
@@ -619,7 +675,11 @@ def build_mesh_enclosure(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     feat = extract_pcb_features(dut_ir)
-    raw_mesh = _load_single_mesh(mesh_path)
+    raw_mesh, mesh_warnings = _load_single_mesh(
+        mesh_path,
+        up_axis=params.mesh_up_axis,
+        auto_repair=params.auto_repair_mesh,
+    )
     mf = trimesh_to_manifold(raw_mesh)
 
     bmin_x, bmin_y, bmin_z, bmax_x, bmax_y, bmax_z = mf.bounding_box()
@@ -783,7 +843,7 @@ def build_mesh_enclosure(
         bottom_mf = (bottom_mf + manifold3d.Manifold.batch_boolean(pin_adds, manifold3d.OpType.Add)) - keepout_mf
         top_mf = (top_mf - manifold3d.Manifold.batch_boolean(pin_subs, manifold3d.OpType.Add)) - keepout_mf
 
-    warnings = list(feat.port_issues)
+    warnings = mesh_warnings + list(feat.port_issues)
     if len(pins) < 2:
         warnings.append(f"自定义网格分型面壁厚不足，仅生成 {len(pins)} 根合模定位销（建议 >= 2）")
 

@@ -360,20 +360,57 @@ def _check_mold(res: FormShellResult, master: trimesh.Trimesh, mold_type: str) -
     fa = master.area_faces
     under_top = (fc[:, 2] > zp + 0.05) & (fn[:, 2] < -0.05)
     under_bot = (fc[:, 2] < zp - 0.05) & (fn[:, 2] > 0.05)
-    ratio = float((fa[under_top].sum() + fa[under_bot].sum()) / max(fa.sum(), 1e-9))
+    top_ratio = float(fa[under_top].sum() / max(fa.sum(), 1e-9))
+    bot_ratio = float(fa[under_bot].sum() / max(fa.sum(), 1e-9))
+    ratio = top_ratio + bot_ratio
+    under_pts = fc[under_top | under_bot]
+    under_bbox = (
+        [round(float(v), 2) for v in np.concatenate([under_pts.min(axis=0), under_pts.max(axis=0)])]
+        if len(under_pts) > 0
+        else None
+    )
     checks.append(
         VerifyCheck(
             name="mold.undercut",
             layer="L3",
             passed=ratio <= 0.01,
             severity="error" if mold_type == "rigid" else "warning",
-            value={"undercut_area_ratio": round(ratio, 4), "mold_type": mold_type},
+            value={
+                "undercut_area_ratio": round(ratio, 4),
+                "top_undercut_ratio": round(top_ratio, 4),
+                "bottom_undercut_ratio": round(bot_ratio, 4),
+                "undercut_bbox_mm": under_bbox,
+                "recommended_draft_deg": 2.0 if ratio > 0.01 else 0.0,
+                "mold_type": mold_type,
+            },
             threshold={"undercut_area_ratio": "<=0.01"},
             detail=""
             if ratio <= 0.01
-            else f"倒扣面积占 {ratio:.1%}：刚性模具无法脱模（硅胶软模可容忍，需人工确认）",
+            else f"倒扣面积占 {ratio:.1%}（建议拔模斜度 >= 2.0°）：刚性模具无法脱模（硅胶软模可容忍，需人工确认）",
         )
     )
+
+    if getattr(m, "mold_mode", "solid") == "hollow":
+        mb_mf = trimesh_to_manifold(mb)
+        mt_mf = trimesh_to_manifold(mt)
+        overlap_vol = _mf_volume(mb_mf ^ mt_mf)
+        b0, b1 = master.bounds
+        bbox_cube = _box_mf(float(b0[0]), float(b0[1]), float(b0[2]), float(b1[0]), float(b1[1]), float(b1[2]))
+        cast_void = bbox_cube - (mb_mf + mt_mf)
+        cast_vol = _mf_volume(cast_void)
+        master_vol = abs(float(master.volume))
+        vol_ratio = cast_vol / max(master_vol, 1e-6)
+        hollow_ok = overlap_vol < 1.0 and 0.85 <= vol_ratio <= 1.18
+        checks.append(
+            VerifyCheck(
+                name="mold.hollow_cast_fidelity",
+                layer="L3",
+                passed=hollow_ok,
+                value={"mold_overlap_mm3": round(overlap_vol, 3), "cast_volume_ratio": round(vol_ratio, 3)},
+                threshold={"mold_overlap_mm3": "<1.0", "cast_volume_ratio": "[0.85, 1.18]"},
+                detail="" if hollow_ok else f"空心模腔(Core&Cavity)体积比={vol_ratio:.3f}或上下模干涉={overlap_vol:.2f}mm3",
+            )
+        )
 
     # 浇口/排气孔连通：从模具顶面竖直向下到主模型表面的通道中不得有模具实体
     top_z = float(max(mt.bounds[1][2], mb.bounds[1][2]))

@@ -79,3 +79,12 @@
 6. **L6 第三方内核与真实切片器验证**：
    - **OpenCascade（`OCP`）STEP / 3MF 核验**：42 组全量产物共计 **123/123** 个 `.step` 文件通过 `BRepCheck_Analyzer`、实体数精确匹配（单壳 `1` / 装配体 `2`）且 STEP/STL 体积相对误差 `< 0.1%`，**82/82** 个 `.3mf` 全部水密。
    - **PrusaSlicer `2.9.8` 真实 CLI 切片（`scripts/verify_slicer.py`）**：对覆盖 `robot` / `handheld` / `puck` / 外部 `mesh` / `rigid` 模具 / `silicone` 模具的 **20 个**典型 `.stl` 执行 `--export-gcode`（`0.2 mm` 层高、`0.4 mm` 喷嘴），**20/20** 全部成功生成 G-code（`381 KB – 2925 KB`，23–211 层）且 **0 例触发自动修复（`repaired=False`）**；实机 G-code Viewer 刀路实拍图见 [prusaslicer_gcode_robot.png](../demo/prusaslicer_gcode_robot.png)、[prusaslicer_gcode_mesh.png](../demo/prusaslicer_gcode_mesh.png) 与 [prusaslicer_gcode_mold.png](../demo/prusaslicer_gcode_mold.png)。
+
+---
+
+## 六、生态扩库与工程升级实测（OSHWHub 16 板 / DFAM / 空心 Core & Cavity 模具 / `.glb` / `.eext` v0.2.0）
+
+1. **OSHWHub 关联开源板扩库（11 块 → 16 块全通）**：新增拉取 `ByCoCandy/buddy`（`33.38×29.57 mm`, 47 焊盘）、`SakuraHop/explorer-eod-rescue-robot`（`100.00×100.00 mm`, 216 焊盘）、`yagami-light7/2025_TI_electronic_source_A`（`92.84×64.90 mm`, 262 焊盘）、`My-user04/Origin`（`60.00×55.00 mm`, 434 焊盘）、`martin-ger/esp32_ethernet_router`（`54.50×25.50 mm`, 32 焊盘）。**16/16** 全部通过 5 层治具基准测试，且新增 5 板 × 3 风格 **15/15** 在严格模式下零错误零警告通过异形壳核验（OCP **51/51** STEP/3MF 全通）。
+2. **U1 DFAM 自动打印摆盘（`jigcraft.cad.dfam`）**：自动导出 `*_printable.stl`；实测 `tc02` `robot` 上壳自动旋转 `90°` 降低 **62.7%** 悬垂面积（`2184.68 → 815.57 mm²`），`tc01` `robot` 上壳降低 **60.3%**（`1653.91 → 657.41 mm²`），空心上模 `mold_top` 自动倒扣 `180°` 降低 **41.2%** 悬垂面积（`3680.23 → 2165.29 mm²`）并将热床接触面积提升 **27.3%**（`5559.20 → 7076.83 mm²`）。以上优化前后共 **10 个**模型经 `PrusaSlicer 2.9.8` 实测切片 **10/10** 通过（`repaired=False`）。
+3. **U2 空心两片式模具（Core & Cavity）**：`--mold-mode hollow --mold-target top` 直接构造凹模 + 凸模，独立核验 `mold.hollow_cast_fidelity` 与分区倒扣/建议拔模斜度（`>= 2.0°`）全部通过。
+4. **U3 `.eext` v0.2.0 本地桥接 + U4 `.glb` / 自动修复**：`jigcraft serve`（仅绑定 `127.0.0.1:18765`）+ `eda.sys_ClientUrl.request` 通过环回集成测试与 `npm run lint && npm run build`；支持 `.glb`/`.gltf` Y-up 归一化及非水密网格 `--auto-repair-mesh`（默认严格报红），全量 `pytest` **86/86** 通过，GitHub Actions 新增 `slicer-check` 云端无头切片门禁。

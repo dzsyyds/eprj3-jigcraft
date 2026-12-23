@@ -50,85 +50,88 @@ function serializePad(pad: IPCB_PrimitivePad, designator: string, componentId: s
 // eslint-disable-next-line unused-imports/no-unused-vars
 export function activate(status?: 'onStartupFinished', arg?: string): void {}
 
-export async function exportPcbSnapshot(): Promise<void> {
-	try {
-		const projInfo = await eda.dmt_Project.getCurrentProjectInfo();
-		if (!projInfo) {
-			eda.sys_Dialog.showInformationMessage('请先打开一个包含 PCB 文档的工程后再导出快照。', 'JigCraft 智治');
-			return;
-		}
+const BRIDGE_BASE_URL = 'http://127.0.0.1:18765';
 
-		const allPolylines = await eda.pcb_PrimitivePolyline.getAll();
-		const outlines: Array<unknown> = [];
-		for (const line of allPolylines || []) {
-			if (Number(line.getState_Layer()) !== 11)
-				continue;
-			const poly = line.getState_Polygon();
-			if (poly && typeof poly.getSource === 'function')
-				outlines.push(poly.getSource());
-		}
+async function collectPcbSnapshotPayload(): Promise<{ fileStem: string; payload: Record<string, unknown>; counts: { outlines: number; components: number; pads: number; vias: number } } | null> {
+	const projInfo = await eda.dmt_Project.getCurrentProjectInfo();
+	if (!projInfo) {
+		eda.sys_Dialog.showInformationMessage('请先打开一个包含 PCB 文档的工程后再执行操作。', 'JigCraft 智治');
+		return null;
+	}
 
-		const rawComps = await eda.pcb_PrimitiveComponent.getAll();
-		const components: Array<Record<string, unknown>> = [];
-		const pads: Array<SerializedPad> = [];
-		const seenPadIds = new Set<string>();
+	const allPolylines = await eda.pcb_PrimitivePolyline.getAll();
+	const outlines: Array<unknown> = [];
+	for (const line of allPolylines || []) {
+		if (Number(line.getState_Layer()) !== 11)
+			continue;
+		const poly = line.getState_Polygon();
+		if (poly && typeof poly.getSource === 'function')
+			outlines.push(poly.getSource());
+	}
 
-		for (const comp of rawComps || []) {
-			const cid = comp.getState_PrimitiveId();
-			const designator = comp.getState_Designator() || '';
-			const fpVal = comp.getState_Footprint() as unknown;
-			const fpName = typeof fpVal === 'string'
-				? fpVal
-				: ((fpVal as { name?: string; title?: string; uuid?: string } | null)?.name
-					|| (fpVal as { name?: string; title?: string; uuid?: string } | null)?.title
-					|| (fpVal as { name?: string; title?: string; uuid?: string } | null)?.uuid
-					|| '');
+	const rawComps = await eda.pcb_PrimitiveComponent.getAll();
+	const components: Array<Record<string, unknown>> = [];
+	const pads: Array<SerializedPad> = [];
+	const seenPadIds = new Set<string>();
 
-			components.push({
-				primitiveId: cid,
-				designator,
-				name: comp.getState_Name() || '',
-				footprint: String(fpName || ''),
-				layer: Number(comp.getState_Layer()),
-				x: comp.getState_X(),
-				y: comp.getState_Y(),
-				rotation: comp.getState_Rotation(),
-				model3D: Boolean(comp.getState_Model3D()),
-				supplierId: comp.getState_SupplierId() || '',
-			});
+	for (const comp of rawComps || []) {
+		const cid = comp.getState_PrimitiveId();
+		const designator = comp.getState_Designator() || '';
+		const fpVal = comp.getState_Footprint() as unknown;
+		const fpName = typeof fpVal === 'string'
+			? fpVal
+			: ((fpVal as { name?: string; title?: string; uuid?: string } | null)?.name
+				|| (fpVal as { name?: string; title?: string; uuid?: string } | null)?.title
+				|| (fpVal as { name?: string; title?: string; uuid?: string } | null)?.uuid
+				|| '');
 
-			const pins = await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(cid);
-			for (const p of pins || []) {
-				const sp = serializePad(p, designator, cid);
-				if (!seenPadIds.has(sp.primitiveId)) {
-					seenPadIds.add(sp.primitiveId);
-					pads.push(sp);
-				}
+		components.push({
+			primitiveId: cid,
+			designator,
+			name: comp.getState_Name() || '',
+			footprint: String(fpName || ''),
+			layer: Number(comp.getState_Layer()),
+			x: comp.getState_X(),
+			y: comp.getState_Y(),
+			rotation: comp.getState_Rotation(),
+			model3D: Boolean(comp.getState_Model3D()),
+			supplierId: comp.getState_SupplierId() || '',
+		});
+
+		const pins = await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(cid);
+		for (const p of pins || []) {
+			const sp = serializePad(p, designator, cid);
+			if (!seenPadIds.has(sp.primitiveId)) {
+				seenPadIds.add(sp.primitiveId);
+				pads.push(sp);
 			}
 		}
+	}
 
-		const standalonePads = await eda.pcb_PrimitivePad.getAll();
-		for (const p of standalonePads || []) {
-			const pid = p.getState_PrimitiveId();
-			if (!seenPadIds.has(pid)) {
-				seenPadIds.add(pid);
-				pads.push(serializePad(p, '', ''));
-			}
+	const standalonePads = await eda.pcb_PrimitivePad.getAll();
+	for (const p of standalonePads || []) {
+		const pid = p.getState_PrimitiveId();
+		if (!seenPadIds.has(pid)) {
+			seenPadIds.add(pid);
+			pads.push(serializePad(p, '', ''));
 		}
+	}
 
-		const rawVias = await eda.pcb_PrimitiveVia.getAll();
-		const vias = (rawVias || []).map(v => ({
-			primitiveId: v.getState_PrimitiveId(),
-			net: v.getState_Net() || '',
-			x: v.getState_X(),
-			y: v.getState_Y(),
-			diameter: v.getState_Diameter(),
-			holeDiameter: v.getState_HoleDiameter(),
-			tentedBottom: true,
-		}));
+	const rawVias = await eda.pcb_PrimitiveVia.getAll();
+	const vias = (rawVias || []).map(v => ({
+		primitiveId: v.getState_PrimitiveId(),
+		net: v.getState_Net() || '',
+		x: v.getState_X(),
+		y: v.getState_Y(),
+		diameter: v.getState_Diameter(),
+		holeDiameter: v.getState_HoleDiameter(),
+		tentedBottom: true,
+	}));
 
-		const projectName = projInfo.friendlyName || projInfo.name || 'dut_pcb';
-		const payload = {
+	const projectName = projInfo.friendlyName || projInfo.name || 'dut_pcb';
+	return {
+		fileStem: sanitizeFileStem(projectName),
+		payload: {
 			schemaVersion: '1.0.0',
 			sourceExtension: `${extensionConfig.name}@${extensionConfig.version}`,
 			projectName,
@@ -138,20 +141,105 @@ export async function exportPcbSnapshot(): Promise<void> {
 			pads,
 			vias,
 			warnings: [],
-		};
+		},
+		counts: { outlines: outlines.length, components: components.length, pads: pads.length, vias: vias.length },
+	};
+}
 
-		const fileName = `${sanitizeFileStem(projectName)}_jigcraft_snapshot.json`;
+export async function exportPcbSnapshot(): Promise<void> {
+	try {
+		const collected = await collectPcbSnapshotPayload();
+		if (!collected)
+			return;
+		const { fileStem, payload, counts } = collected;
+		const fileName = `${fileStem}_jigcraft_snapshot.json`;
 		const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
 		await eda.sys_FileSystem.saveFile(blob, fileName);
 
 		eda.sys_Dialog.showInformationMessage(
-			`已导出 ${fileName}\n板框图元: ${outlines.length} | 器件: ${components.length} | 焊盘: ${pads.length} | 过孔: ${vias.length}\n\n下一步在终端运行:\njigcraft extract ${fileName} -o dut_ir.json`,
+			`已导出 ${fileName}\n板框图元: ${counts.outlines} | 器件: ${counts.components} | 焊盘: ${counts.pads} | 过孔: ${counts.vias}\n\n下一步在终端运行:\njigcraft extract ${fileName} -o dut_ir.json`,
 			'JigCraft 智治 · 快照导出成功',
 		);
 	}
 	catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		eda.sys_Dialog.showInformationMessage(`导出 PCB 快照失败: ${msg}`, 'JigCraft 智治 · 错误');
+	}
+}
+
+export async function runLocalAudit(): Promise<void> {
+	try {
+		const collected = await collectPcbSnapshotPayload();
+		if (!collected)
+			return;
+		const resp = await eda.sys_ClientUrl.request(
+			`${BRIDGE_BASE_URL}/api/audit`,
+			'POST',
+			JSON.stringify({ snapshot: collected.payload }),
+			{ headers: { 'Content-Type': 'application/json' } },
+		);
+		const data = JSON.parse(await resp.text()) as {
+			ok: boolean;
+			project_name: string;
+			error_count: number;
+			warning_count: number;
+			issues: Array<{ severity: string; message: string }>;
+		};
+		const topIssues = (data.issues || []).slice(0, 5).map(i => `[${i.severity}] ${i.message}`);
+		eda.sys_Dialog.showInformationMessage(
+			[
+				`工程: ${data.project_name}`,
+				`审计结论: ${data.ok ? 'PASS' : 'FAIL'} (错误=${data.error_count}, 警告=${data.warning_count})`,
+				...(topIssues.length > 0 ? ['', ...topIssues] : ['', '无机械或接口朝向异常。']),
+			].join('\n'),
+			'JigCraft 智治 · 一键机械审计',
+		);
+	}
+	catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		eda.sys_Dialog.showInformationMessage(
+			`连接本地桥接失败 (${msg})\n请确认：\n1. 已在终端启动 jigcraft serve\n2. 已在「扩展管理器」勾选本扩展的「允许外部交互」`,
+			'JigCraft 智治 · 本地桥接未连接',
+		);
+	}
+}
+
+export async function runLocalFormShell(): Promise<void> {
+	try {
+		const collected = await collectPcbSnapshotPayload();
+		if (!collected)
+			return;
+		const resp = await eda.sys_ClientUrl.request(
+			`${BRIDGE_BASE_URL}/api/gen-form`,
+			'POST',
+			JSON.stringify({ snapshot: collected.payload, style: 'robot', mold: false }),
+			{ headers: { 'Content-Type': 'application/json' } },
+		);
+		const data = JSON.parse(await resp.text()) as {
+			ok: boolean;
+			project_name: string;
+			output_dir: string;
+			preview_png?: string;
+			interference_mm3: number;
+			warnings?: string[];
+		};
+		eda.sys_Dialog.showInformationMessage(
+			[
+				`工程: ${data.project_name}`,
+				`门禁结论: ${data.ok ? 'PASS' : 'FAIL'} | 3D干涉=${data.interference_mm3.toFixed(4)} mm3`,
+				`输出目录: ${data.output_dir}`,
+				...(data.preview_png ? [`预览图: ${data.preview_png}`] : []),
+				...(data.warnings && data.warnings.length > 0 ? ['', ...data.warnings.slice(0, 4)] : []),
+			].join('\n'),
+			'JigCraft 智治 · 一键生成异形外壳',
+		);
+	}
+	catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		eda.sys_Dialog.showInformationMessage(
+			`连接本地桥接失败 (${msg})\n请确认：\n1. 已在终端启动 jigcraft serve\n2. 已在「扩展管理器」勾选本扩展的「允许外部交互」`,
+			'JigCraft 智治 · 本地桥接未连接',
+		);
 	}
 }
 
@@ -211,7 +299,7 @@ export function about(): void {
 		[
 			`${extensionConfig.displayName} v${extensionConfig.version}`,
 			'赛道: 嘉立创EDA AI驱动硬件开发工具生态热身赛 (#嘉立创EDA AI生态热身赛)',
-			'能力栈: .eext 伴侣插件 + 10-Cmd CLI + 7-Tool MCP Server + 原生 .epcb2 3D 外壳',
+			'能力栈: .eext 伴侣插件(本地桥接) + CLI + 8-Tool MCP Server + 原生 .epcb2 + 异形外壳/翻模模具',
 			`仓库: ${extensionConfig.homepage}`,
 		].join('\n'),
 		'关于 JigCraft 智治',

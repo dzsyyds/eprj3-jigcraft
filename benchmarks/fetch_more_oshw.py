@@ -69,6 +69,15 @@ EXISTING_BOARDS = [
     },
 ]
 
+CURATED_OSHW_REPOS = [
+    {"repo": "ByCoCandy/buddy", "branch": "main", "desc": "ESP32-C3 Desktop Buddy (OSHWHub)"},
+    {"repo": "My-user04/Origin", "branch": "main", "desc": "Mecanum Chassis & Turret Robot (OSHWHub)"},
+    {"repo": "SakuraHop/explorer-eod-rescue-robot", "branch": "main", "desc": "EOD Rescue Robot Power Board (OSHWHub)"},
+    {"repo": "yagami-light7/2025_TI_electronic_source_A", "branch": "main", "desc": "2025 TI Cup A Power/Sampling (OSHWHub)"},
+    {"repo": "martin-ger/esp32_ethernet_router", "branch": "master", "desc": "ESP32-C3 W5500 Ethernet Router"},
+    {"repo": "disnox/AxDr_L", "branch": "main", "desc": "FOC Motor Driver AxDr_L (OSHWHub)"},
+]
+
 SEARCH_QUERIES = [
     "extension:epro2",
     "extension:epro",
@@ -87,16 +96,34 @@ def _gh_get(url: str) -> Any:
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(1.0 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
 
 
 def _download_bytes(url: str) -> bytes:
     headers = {"User-Agent": "eprj3-jigcraft-benchmark/1.0"}
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.read()
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(1.0 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
 
 
 def _is_valid_pcb_archive(path: Path) -> tuple[bool, str]:
@@ -128,7 +155,7 @@ def _find_epro_files_in_repo(repo: str, default_branch: str) -> list[dict[str, s
         for item in tree.get("tree", []):
             p = item.get("path", "")
             sz = int(item.get("size", 0) or 0)
-            if p.lower().endswith((".epro", ".epro2")) and 15_000 <= sz <= 8_000_000:
+            if p.lower().endswith((".epro", ".epro2")) and 15_000 <= sz <= 15_000_000:
                 raw_url = (
                     f"https://raw.githubusercontent.com/{repo}/"
                     f"{urllib.parse.quote(default_branch)}/{urllib.parse.quote(p)}"
@@ -169,14 +196,31 @@ def main() -> int:
         except Exception:
             pass
 
-    target_total = 11
+    target_total = 17
     if len(manifest) >= target_total:
         MANIFEST_PATH.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"Already have {len(manifest)} valid boards!")
         return 0
 
     candidate_repos: list[dict[str, str]] = []
-    repo_queries = [
+    for item in CURATED_OSHW_REPOS:
+        if item["repo"].lower() in seen_repos:
+            continue
+        branch = item["branch"]
+        try:
+            meta = _gh_get(f"https://api.github.com/repos/{item['repo']}")
+            branch = meta.get("default_branch", branch)
+        except Exception:
+            pass
+        candidate_repos.append(
+            {
+                "repo": item["repo"],
+                "branch": branch,
+                "desc": item["desc"],
+                "url": f"https://github.com/{item['repo']}",
+            }
+        )
+    repo_queries = [] if len(candidate_repos) >= (target_total - len(manifest)) else [
         "epro2",
         "epro easyeda",
         "lceda pcb",

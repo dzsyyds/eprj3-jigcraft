@@ -55,7 +55,8 @@ jigcraft extract --project-uuid <UUID> -o dut_ir.json
 jigcraft plan dut_ir.json -o probe_plan.json --svg overlay.svg --probe-type P75
 jigcraft gen-pcb dut_ir.json probe_plan.json -o carrier_report.json
 jigcraft gen-3d dut_ir.json probe_plan.json -o cad_out --enclosure-mode
-jigcraft gen-form dut_ir.json -o form_out --style robot --mold --mold-type rigid
+jigcraft gen-form dut_ir.json -o form_out --style robot --mold --mold-target top --mold-mode hollow
+jigcraft serve --port 18765
 jigcraft gen-shell dut_ir.json --probe-plan probe_plan.json -o native_shell.epcb2 --validate
 jigcraft report dut_ir.json probe_plan.json -o report_out --carrier-report carrier_report.json --cad-dir cad_out --overlay-svg overlay.svg
 
@@ -65,7 +66,8 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 
 ### 3. 嘉立创 EDA 专业版伴侣插件（`eda-extension/`）
 
-提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.1.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载），在 PCB 顶部菜单新增 **JigCraft 智治**：
+提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.2.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载，并勾选「允许外部交互」），在 PCB 顶部菜单新增 **JigCraft 智治**：
+- **一键机械审计 / 一键生成异形外壳 (本地桥接)**：通过 `eda.sys_ClientUrl.request` 直连本地 `jigcraft serve`（仅监听 `127.0.0.1:18765`），在 EDA 内弹窗回显机械审计结论与异形壳生成结果；
 - **导出 PCB 治具快照 (JSON)**：导出 `<project>_jigcraft_snapshot.json`，可直接通过 `jigcraft extract --eprj3 <snapshot>.json -o dut_ir.json` 消费；
 - **导出 3D 器件高度模型 (OBJ)**：导出 `<project>_components.obj`，搭配 `--obj-3d` 提取真实器件高度；
 - **产线测试脚本多后端**：`report` 生成的 `test_runner.py` 支持 `--backend dry-run`（含 `--inject-fault short|voltage`）、`--backend serial --port COMx` 与 `--backend pyvisa --visa-resource USB0::...`。
@@ -96,7 +98,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **G3** | 1:1 针床测试底板 PCB 自动生成 | 25% | 镜像误差 `< 0.01 mm`、布通率 `100%`、`PCB_Drc` 违规数 `0` | 已通过 |
 | **G4** | 参数化 3D 夹具与外壳 B-Rep 生成 | 20% | `build123d` 输出标准 STEP / 水密 STL / 3MF，3D 布尔干涉体积 `0.00 mm³` | 已通过 |
 | **G5** | ECAD↔MCAD 反向同步与产测验收包 | 10% | DXF 反向更新 + 净距校验 + HTML 验收报告 + SolidWorks 包 + 产测脚本 | 已通过 |
-| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **82/82** 通过 + 11 块开源硬件 5 层压测 + 异形外壳/模具 L1–L6（42 组矩阵 / L4 变异测试 / OCP 123 STEP + PrusaSlicer 2.9.8 20/20 切片）全通 | 已通过 |
+| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **86/86** 通过 + **16 块** GitHub/OSHWHub 开源硬件 5 层压测 + 异形外壳/空心模具 L1–L6（DFAM 摆盘、`.glb`/自动修复、OCP 174 STEP + PrusaSlicer 30/30 切片 + 云端 CI `slicer-check`）全通 | 已通过 |
 
 ## 效果演示与交互工作台
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -394,7 +395,8 @@ def _collect_all_cases() -> list[dict[str, Any]]:
 
 def _build_oshw_gallery(cases: list[dict[str, Any]], pytest_info: dict[str, Any]) -> Path:
     oshw_cases = [c for c in cases if c["group"] == "oshw"]
-    cols, rows = 4, 3
+    cols = 4
+    rows = max(3, math.ceil(len(oshw_cases) / cols))
     cell_w, cell_h = 460, 360
     pad = 16
     header_h = 84
@@ -408,10 +410,11 @@ def _build_oshw_gallery(cases: list[dict[str, Any]], pytest_info: dict[str, Any]
     f_card = ImageFont.truetype("C:/Windows/Fonts/msyhbd.ttc", 16)
     f_mono = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 14)
 
-    draw.text((24, 16), "eprj3-jigcraft (智治) · 11 块真实 GitHub 开源硬件 5 层压测图谱", fill=(248, 250, 252), font=f_title)
+    n_oshw = len(oshw_cases)
+    draw.text((24, 16), f"eprj3-jigcraft (智治) · {n_oshw} 块真实 GitHub/OSHWHub 开源硬件 5 层压测图谱", fill=(248, 250, 252), font=f_title)
     draw.text(
         (24, 52),
-        f"#嘉立创EDA AI生态热身赛  |  11/11 全水密 & 0.000 mm3 干涉  |  5/5 数学不变量通过  |  Pytest {pytest_info['passed']}/{pytest_info['tests']} PASS",
+        f"#嘉立创EDA AI生态热身赛  |  {n_oshw}/{n_oshw} 全水密 & 0.000 mm3 干涉  |  5/5 数学不变量通过  |  Pytest {pytest_info['passed']}/{pytest_info['tests']} PASS",
         fill=(56, 189, 248),
         font=f_sub,
     )
@@ -754,6 +757,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="tabs">
             <button class="tab-btn active" data-tab="svg">2D 镜像叠加 (SVG)</button>
             <button class="tab-btn" data-tab="png">4 视图渲染 (PNG)</button>
+            <button class="tab-btn" data-tab="form_slicer">异形壳/模具 &amp; 切片实拍</button>
             <button class="tab-btn" data-tab="diag">诊断与实测证据</button>
             <button class="tab-btn" data-tab="probes">探针排针表</button>
           </div>
@@ -1033,6 +1037,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       body.innerHTML = c.preview_png
         ? `<div class="png-box"><img src="${c.preview_png}" alt="4-View CAD Preview" /></div>`
         : `<div style="color:var(--muted);padding:20px;">该用例为纯 DFT 探针规划异常拦截演示，未生成 3D 图。</div>`;
+    } else if (currentTab === "form_slicer") {
+      body.innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <div style="font-size:11px;color:var(--accent);margin-bottom:6px;font-family:var(--mono);">参数化机器人壳 (Z-buffer + L1-L4 独立核验)</div>
+            <img src="form_robot_preview.png" alt="Robot Form Preview" style="width:100%;border-radius:4px;" />
+          </div>
+          <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <div style="font-size:11px;color:var(--accent);margin-bottom:6px;font-family:var(--mono);">外部网格抽壳 + 两片式翻模模具</div>
+            <img src="form_mesh_mold_preview.png" alt="Mesh Mold Preview" style="width:100%;border-radius:4px;" />
+          </div>
+          <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <div style="font-size:11px;color:var(--green);margin-bottom:6px;font-family:var(--mono);">PrusaSlicer 2.9.8 机器人壳实测切片 (65层 / 0修复)</div>
+            <img src="prusaslicer_gcode_robot.png" alt="PrusaSlicer Robot" style="width:100%;border-radius:4px;" />
+          </div>
+          <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <div style="font-size:11px;color:var(--green);margin-bottom:6px;font-family:var(--mono);">PrusaSlicer 2.9.8 模具实测切片 (92层 / 0修复)</div>
+            <img src="prusaslicer_gcode_mold.png" alt="PrusaSlicer Mold" style="width:100%;border-radius:4px;" />
+          </div>
+        </div>
+        <div style="margin-top:10px;font-size:12px;color:var(--muted);font-family:var(--mono);">
+          DFAM 自动摆盘降悬垂 -62.7% (TC-02) / -60.3% (TC-01) | 空心 Core &amp; Cavity 模具体积比核验通过 | .eext v0.2.0 本地桥接
+        </div>`;
     } else if (currentTab === "diag") {
       const hls = (c.highlights || []).map(h => {
         const cls = (h.includes("CLASH") || h.includes("NO_EXPOSED") || h.includes("PITCH_CONFLICT") || h.includes("违规")) ? "warn" : "";

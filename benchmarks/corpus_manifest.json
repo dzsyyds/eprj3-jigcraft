@@ -67,7 +67,7 @@
     "source_path": "examples/Daaga1.3V.epro",
     "category": "Convert your EasyEDA Pro projects to a KiCad-ready zip — headless, using KiCad's native importer",
     "valid": true,
-    "info": "51.4x64.6mm pads=181",
+    "info": "122.2x113.5mm pads=181",
     "size_bytes": 500787
   },
   {
@@ -113,5 +113,60 @@
     "valid": true,
     "info": "25.4x65.5mm pads=133",
     "size_bytes": 69831
+  },
+  {
+    "slug": "buddy",
+    "filename": "buddy.epro2",
+    "repo": "ByCoCandy/buddy",
+    "url": "https://github.com/ByCoCandy/buddy",
+    "source_path": "PCB/ProPrj_Buddy 电子伙伴_2026-11-15.epro2",
+    "category": "ESP32-C3 Desktop Buddy (OSHWHub)",
+    "valid": true,
+    "info": "33.4x29.6mm pads=47",
+    "size_bytes": 3195905
+  },
+  {
+    "slug": "explorer_eod_rescue_robot",
+    "filename": "explorer_eod_rescue_robot.epro",
+    "repo": "SakuraHop/explorer-eod-rescue-robot",
+    "url": "https://github.com/SakuraHop/explorer-eod-rescue-robot",
+    "source_path": "hardware/pcb/easyeda/机器人主控板 .epro",
+    "category": "EOD Rescue Robot Power Board (OSHWHub)",
+    "valid": true,
+    "info": "100.0x100.0mm pads=216",
+    "size_bytes": 1092509
+  },
+  {
+    "slug": "2025_ti_electronic_source_",
+    "filename": "2025_ti_electronic_source_.epro",
+    "repo": "yagami-light7/2025_TI_electronic_source_A",
+    "url": "https://github.com/yagami-light7/2025_TI_electronic_source_A",
+    "source_path": "hardware/ProPrj_STM32G474RET6_2026-01-30.epro",
+    "category": "2025 TI Cup A Power/Sampling (OSHWHub)",
+    "valid": true,
+    "info": "92.8x64.9mm pads=262",
+    "size_bytes": 709600
+  },
+  {
+    "slug": "origin",
+    "filename": "origin.epro",
+    "repo": "My-user04/Origin",
+    "url": "https://github.com/My-user04/Origin",
+    "source_path": "hardware/PCB/ProPrj_原点_Origin_.epro",
+    "category": "Mecanum Chassis & Turret Robot (OSHWHub)",
+    "valid": true,
+    "info": "60.0x55.0mm pads=434",
+    "size_bytes": 678953
+  },
+  {
+    "slug": "esp32_ethernet_router",
+    "filename": "esp32_ethernet_router.epro",
+    "repo": "martin-ger/esp32_ethernet_router",
+    "url": "https://github.com/martin-ger/esp32_ethernet_router",
+    "source_path": "W5500-ESP32c3-supermini.epro",
+    "category": "ESP32-C3 W5500 Ethernet Router",
+    "valid": true,
+    "info": "54.5x25.5mm pads=32",
+    "size_bytes": 26561
   }
 ]

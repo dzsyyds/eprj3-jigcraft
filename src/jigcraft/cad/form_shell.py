@@ -30,6 +30,7 @@ from build123d import (
 )
 from PIL import Image, ImageDraw, ImageFont
 
+from jigcraft.cad.dfam import optimize_print_orientation
 from jigcraft.cad.form_verify import verify_form_result
 from jigcraft.cad.interference import (
     ClashRecord,
@@ -797,8 +798,28 @@ def generate_form_enclosure(
             target=p.mold_target,
             mold_wall_mm=p.mold_wall_mm,
             parting_z_mm=mold_part_z,
+            mold_mode=p.mold_mode,
         )
         res.mold = mold_res
+
+    if p.optimize_print_orientation:
+        dfam_targets = [
+            ("bottom_shell", res.bottom_shell_stl, out_dir / "bottom_shell_printable.stl"),
+            ("top_shell", res.top_shell_stl, out_dir / "top_shell_printable.stl"),
+        ]
+        if res.mold is not None:
+            mold_dir = Path(res.mold.mold_bottom_stl).parent
+            dfam_targets.extend(
+                [
+                    ("mold_bottom", res.mold.mold_bottom_stl, mold_dir / "mold_bottom_printable.stl"),
+                    ("mold_top", res.mold.mold_top_stl, mold_dir / "mold_top_printable.stl"),
+                ]
+            )
+        dfam_list = []
+        for pname, src_p, dst_p in dfam_targets:
+            m_src = trimesh.load(src_p, force="mesh")
+            dfam_list.append(optimize_print_orientation(m_src, pname, src_p, dst_p).model_dump())
+        res.dfam_orientations = dfam_list
 
     parts, total_vol, clashes, warnings = verify_form_interference(
         dut_ir, res.bottom_shell_stl, res.top_shell_stl

@@ -342,28 +342,36 @@ def generate_form_shell_tool(
     output_dir: str,
     style: str = "robot",
     mesh_path: str | None = None,
+    mesh_up_axis: str = "z",
+    auto_repair_mesh: bool = False,
     wall_thickness_mm: float = 2.2,
     clearance_mm: float = 0.6,
     scale: float | None = None,
     generate_mold: bool = False,
     mold_target: str = "outer",
+    mold_mode: str = "solid",
     led_windows: bool = True,
     mold_type: str = "silicone",
     allow_misaligned_ports: bool = False,
+    optimize_print_orientation: bool = True,
 ) -> dict[str, Any]:
     """生成参数化主题外壳 (robot/handheld/puck) 或任意外部 3D 网格壳，及可选两片式翻模模具并执行 3D 干涉校验。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
     params = FormShellParams(
         style=style.lower(),  # type: ignore[arg-type]
         mesh_path=mesh_path,
+        mesh_up_axis=mesh_up_axis.lower(),  # type: ignore[arg-type]
+        auto_repair_mesh=auto_repair_mesh,
         wall_thickness_mm=wall_thickness_mm,
         clearance_mm=clearance_mm,
         scale=scale,
         generate_mold=generate_mold,
         mold_target=mold_target.lower(),  # type: ignore[arg-type]
+        mold_mode=mold_mode.lower(),  # type: ignore[arg-type]
         led_windows=led_windows,
         mold_type=mold_type.lower(),  # type: ignore[arg-type]
         allow_misaligned_ports=allow_misaligned_ports,
+        optimize_print_orientation=optimize_print_orientation,
     )
     with contextlib.redirect_stdout(sys.stderr):
         res = generate_form_enclosure(dut, output_dir, params)

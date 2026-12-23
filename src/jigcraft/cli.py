@@ -641,7 +641,9 @@ def gen_shell(
     show_default=True,
     help="内置参数化外观主题（未传 --mesh 时生效）",
 )
-@click.option("--mesh", "mesh_path", default=None, type=click.Path(exists=True, dir_okay=False), help="可选任意外部 3D 模型 (.stl/.obj/.glb) 用于自动掏空装板与分壳")
+@click.option("--mesh", "mesh_path", default=None, type=click.Path(exists=True, dir_okay=False), help="可选任意外部 3D 模型 (.stl/.obj/.glb/.gltf/.3mf) 用于自动掏空装板与分壳")
+@click.option("--mesh-up-axis", type=click.Choice(["z", "y"], case_sensitive=False), default="z", show_default=True, help="外部网格朝上轴（glTF/AIGC 常用 y）")
+@click.option("--auto-repair-mesh", is_flag=True, default=False, help="对非水密外部网格启用自动补洞/体素重网格化")
 @click.option("--wall-thickness", type=float, default=2.2, show_default=True, help="外壳壁厚 (mm)")
 @click.option("--clearance", type=float, default=0.6, show_default=True, help="器件顶部/底部安全间隙 (mm)")
 @click.option("--scale", type=float, default=None, help="外部 3D 模型缩放倍数（留空按 PCB 尺寸自动等比缩放）")
@@ -654,6 +656,13 @@ def gen_shell(
     help="翻模母模目标：outer=整体外观 / top=上壳 / bottom=下壳",
 )
 @click.option(
+    "--mold-mode",
+    type=click.Choice(["solid", "hollow"], case_sensitive=False),
+    default="solid",
+    show_default=True,
+    help="模具类型：solid=实心外型母模 / hollow=带型芯+型腔的空心壳模",
+)
+@click.option(
     "--mold-type",
     type=click.Choice(["silicone", "rigid"], case_sensitive=False),
     default="silicone",
@@ -662,38 +671,47 @@ def gen_shell(
 )
 @click.option("--led-windows/--no-led-windows", default=True, show_default=True, help="是否为板载 LED 自动打通导光窗")
 @click.option("--allow-misaligned-ports", is_flag=True, default=False, help="允许侧插接口与板边朝向不一致时仅警告而非阻断")
+@click.option("--optimize-print-orientation/--no-optimize-print-orientation", default=True, show_default=True, help="是否导出 DFAM 最小悬垂打印摆盘 STL (*_printable.stl)")
 def gen_form(
     dut_ir_path: str,
     output_dir: str,
     style: str,
     mesh_path: str | None,
+    mesh_up_axis: str,
+    auto_repair_mesh: bool,
     wall_thickness: float,
     clearance: float,
     scale: float | None,
     mold: bool,
     mold_target: str,
+    mold_mode: str,
     mold_type: str,
     led_windows: bool,
     allow_misaligned_ports: bool,
+    optimize_print_orientation: bool,
 ) -> None:
     """根据 DutIR 生成主题异形外壳（机器人/掌机/圆饼）或任意外部 3D 网格壳，及可选两片式翻模模具。"""
     dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
     params = FormShellParams(
         style=style.lower(),  # type: ignore[arg-type]
         mesh_path=mesh_path,
+        mesh_up_axis=mesh_up_axis.lower(),  # type: ignore[arg-type]
+        auto_repair_mesh=auto_repair_mesh,
         wall_thickness_mm=wall_thickness,
         clearance_mm=clearance,
         scale=scale,
         generate_mold=mold,
         mold_target=mold_target.lower(),  # type: ignore[arg-type]
+        mold_mode=mold_mode.lower(),  # type: ignore[arg-type]
         mold_type=mold_type.lower(),  # type: ignore[arg-type]
         led_windows=led_windows,
         allow_misaligned_ports=allow_misaligned_ports,
+        optimize_print_orientation=optimize_print_orientation,
     )
     res = generate_form_enclosure(dut_ir, output_dir, params)
     wt_str = ", ".join(f"{pq.name}:{'水密' if pq.is_watertight else '破损'}" for pq in res.parts)
     mold_info = (
-        f", 模具({res.mold.target}):bot={res.mold.mold_bottom_watertight}/top={res.mold.mold_top_watertight}"
+        f", 模具({res.mold.target}/{res.mold.mold_mode}):bot={res.mold.mold_bottom_watertight}/top={res.mold.mold_top_watertight}"
         if res.mold
         else ""
     )
@@ -711,6 +729,17 @@ def gen_form(
                 if not chk.get("passed") and chk.get("severity") == "error":
                     click.echo(f"  [VERIFY FAIL] {chk.get('name')}: {chk.get('detail')}")
         sys.exit(2)
+
+
+@main.command("serve")
+@click.option("--host", default="127.0.0.1", show_default=True, help="仅建议绑定本地环回地址")
+@click.option("--port", type=int, default=18765, show_default=True, help="本地 HTTP 桥接端口")
+def serve_cmd(host: str, port: int) -> None:
+    """启动本地 HTTP 桥接服务，供嘉立创EDA .eext 伴侣插件一键调用机械审计与异形外壳编译。"""
+    from jigcraft.bridge_server import run_bridge_server
+
+    click.echo(f"[jigcraft serve] listening on http://{host}:{port} (Ctrl+C to stop)")
+    run_bridge_server(host=host, port=port)
 
 
 @main.command("mcp")
