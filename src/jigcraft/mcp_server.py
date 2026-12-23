@@ -1,10 +1,12 @@
 """eprj3-jigcraft 标准 stdio MCP Server。
 
-基于 mcp 2.x (MCPServer) 暴露 6 个面向 AI 编程助手的工具：
+基于 mcp 2.x (MCPServer) 暴露 8 个面向 AI 编程助手的工具：
 - extract_dut
 - plan_probes_tool
 - generate_carrier_pcb_tool
 - generate_3d_jig_tool
+- generate_native_shell_tool
+- generate_form_shell_tool
 - sync_dxf_tool
 - build_report_tool
 """
@@ -19,6 +21,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from jigcraft.cad.builder_b123d import CadBuildResult, JigParams, export_cad_outputs
+from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import InterferenceReport, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
 from jigcraft.eda.carrier_pcb import CarrierPcbResult, generate_carrier_pcb
@@ -330,6 +333,40 @@ def generate_native_shell_tool(
         validate=validate,
         eda_cli=eda_cli,
     )
+    return res.model_dump()
+
+
+@mcp.tool()
+def generate_form_shell_tool(
+    dut_ir_path: str,
+    output_dir: str,
+    style: str = "robot",
+    mesh_path: str | None = None,
+    wall_thickness_mm: float = 2.2,
+    clearance_mm: float = 0.6,
+    scale: float | None = None,
+    generate_mold: bool = False,
+    mold_target: str = "outer",
+    led_windows: bool = True,
+    mold_type: str = "silicone",
+    allow_misaligned_ports: bool = False,
+) -> dict[str, Any]:
+    """生成参数化主题外壳 (robot/handheld/puck) 或任意外部 3D 网格壳，及可选两片式翻模模具并执行 3D 干涉校验。"""
+    dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    params = FormShellParams(
+        style=style.lower(),  # type: ignore[arg-type]
+        mesh_path=mesh_path,
+        wall_thickness_mm=wall_thickness_mm,
+        clearance_mm=clearance_mm,
+        scale=scale,
+        generate_mold=generate_mold,
+        mold_target=mold_target.lower(),  # type: ignore[arg-type]
+        led_windows=led_windows,
+        mold_type=mold_type.lower(),  # type: ignore[arg-type]
+        allow_misaligned_ports=allow_misaligned_ports,
+    )
+    with contextlib.redirect_stdout(sys.stderr):
+        res = generate_form_enclosure(dut, output_dir, params)
     return res.model_dump()
 
 

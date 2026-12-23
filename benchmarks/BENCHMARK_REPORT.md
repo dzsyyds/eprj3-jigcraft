@@ -62,3 +62,20 @@
 | **DAPLink V2.0** | `rymcu/DAPLinkCBT6` | `40.00 × 40.00` | 51 / 228 / 4 | `passed=False` (`5` 实测器件包络重叠, `0` warnings) | 基准线 `2` / 挖槽 `4` (`USB1` + `K1`/`BOOT0`/`NRST`) | `0` (`bak=25 == new=25`) |
 | **IP5310 PowerBank (`typec charher`)** | `Prateek-elec/ip5310-power-bank-module` | `30.00 × 30.00` | 38 / 123 / 0 | `passed=False` (`3` 实测器件包络重叠, `1` 缺安装孔警告) | 基准线 `1` / 挖槽 `1` (`Type-C` 侧开孔，3D 视图清晰对位) | `0` (`bak=66 == new=66`) |
 | **ESP32-S3 E-Paper Desk Card** | `sunrise690/esp32s3-epaper-deskcard` | `99.44 × 67.95` | 1 / 24 / 0 | `passed=True` (`0` errors, `1` 缺安装孔警告) | 基准线 `0` / 挖槽 `0` (整板紧贴 `T&B` 包覆) | `0` (`bak=291 == new=291`) |
+
+---
+
+## 五、异形外壳与两片式翻模模具 L1–L6 独立验证报告（`gen-form`）
+
+针对参数化主题壳体（`robot` / `handheld` / `puck`）、任意外部 3D 网格抽壳（Minkowski 等距内偏置 + PCB 托架 + 自适应壁内定位销）与两片式翻模模具（`silicone` / `rigid`），建立不复用构建期避让实体的 6 层独立验证体系：
+
+1. **L1 拓扑**：上下壳体与上下模全部水密且单连通。
+2. **L2 装配与接口独立核验**：真实 PCB/器件干涉 `0.000 mm³`、`0.1 mm` 最小间隙、接口朝向一致性门禁（默认阻断板级朝向矛盾）、插口截面与 LED 正上方射线零遮挡、`+Z` 拆装抽离全程零卡死、反法向壁厚采样（`>= 0.8 mm`）。
+3. **L3 模具工程核验**：型腔贴合度、上下模拔模倒扣面积占比（硬模阻断 / 软模告警）、浇口与排气孔竖直连通性。
+4. **L4 变异测试（`pytest` 固化 6 项）**：故意注入实体碰撞、封堵 USB/LED 开口、制造装配卡扣倒钩、对含倒扣外形启用硬模、削薄顶壳壁厚至 `0.3 mm`，独立核验均精准报红拦截。
+5. **L5 全量语料矩阵（13 板 × 3 风格 + 3 模具/网格 = 42 组全通）**：
+   - 11 块基准板（`tc02_esp32_sensor_node` 与 10 块 GitHub 开源硬件）在严格模式下 **33/33** 全部 `0` 错误 `0` 警告通过；
+   - `tc01_555_breathing_led` 精准检出板级 `port.J1.orientation` 与 `port.SW1.orientation` 矛盾，`easyeda_viewer` 精准检出 `port.USB2.orientation` 矛盾；开启 `--allow-misaligned-ports` 后剩余几何/装配/壁厚核验全部通过（含 `tc01` / `tc02` 刚性模具与外部网格硅胶模具）。
+6. **L6 第三方内核与真实切片器验证**：
+   - **OpenCascade（`OCP`）STEP / 3MF 核验**：42 组全量产物共计 **123/123** 个 `.step` 文件通过 `BRepCheck_Analyzer`、实体数精确匹配（单壳 `1` / 装配体 `2`）且 STEP/STL 体积相对误差 `< 0.1%`，**82/82** 个 `.3mf` 全部水密。
+   - **PrusaSlicer `2.9.8` 真实 CLI 切片（`scripts/verify_slicer.py`）**：对覆盖 `robot` / `handheld` / `puck` / 外部 `mesh` / `rigid` 模具 / `silicone` 模具的 **20 个**典型 `.stl` 执行 `--export-gcode`（`0.2 mm` 层高、`0.4 mm` 喷嘴），**20/20** 全部成功生成 G-code（`381 KB – 2925 KB`，23–211 层）且 **0 例触发自动修复（`repaired=False`）**。

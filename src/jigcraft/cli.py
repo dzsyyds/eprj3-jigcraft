@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 
 from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
+from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import InterferenceReport, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
 from jigcraft.eda.carrier_pcb import CarrierPcbResult, generate_carrier_pcb
@@ -627,6 +628,88 @@ def gen_shell(
         f"挖槽={res.slot_count}, 下压实体={res.entity_count}, 校验={res.validation_ok})"
     )
     if validate and res.validation_ok is not True:
+        sys.exit(2)
+
+
+@main.command("gen-form")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("-o", "--output-dir", default="form_out", show_default=True, help="异形外壳与翻模模具输出目录")
+@click.option(
+    "--style",
+    type=click.Choice(["robot", "handheld", "puck"], case_sensitive=False),
+    default="robot",
+    show_default=True,
+    help="内置参数化外观主题（未传 --mesh 时生效）",
+)
+@click.option("--mesh", "mesh_path", default=None, type=click.Path(exists=True, dir_okay=False), help="可选任意外部 3D 模型 (.stl/.obj/.glb) 用于自动掏空装板与分壳")
+@click.option("--wall-thickness", type=float, default=2.2, show_default=True, help="外壳壁厚 (mm)")
+@click.option("--clearance", type=float, default=0.6, show_default=True, help="器件顶部/底部安全间隙 (mm)")
+@click.option("--scale", type=float, default=None, help="外部 3D 模型缩放倍数（留空按 PCB 尺寸自动等比缩放）")
+@click.option("--mold/--no-mold", default=False, show_default=True, help="是否同时生成两片式硅胶/树脂翻模模具")
+@click.option(
+    "--mold-target",
+    type=click.Choice(["outer", "top", "bottom"], case_sensitive=False),
+    default="outer",
+    show_default=True,
+    help="翻模母模目标：outer=整体外观 / top=上壳 / bottom=下壳",
+)
+@click.option(
+    "--mold-type",
+    type=click.Choice(["silicone", "rigid"], case_sensitive=False),
+    default="silicone",
+    show_default=True,
+    help="模具材质类型：silicone=软模(容忍轻微倒扣) / rigid=刚性模(倒扣零容忍)",
+)
+@click.option("--led-windows/--no-led-windows", default=True, show_default=True, help="是否为板载 LED 自动打通导光窗")
+@click.option("--allow-misaligned-ports", is_flag=True, default=False, help="允许侧插接口与板边朝向不一致时仅警告而非阻断")
+def gen_form(
+    dut_ir_path: str,
+    output_dir: str,
+    style: str,
+    mesh_path: str | None,
+    wall_thickness: float,
+    clearance: float,
+    scale: float | None,
+    mold: bool,
+    mold_target: str,
+    mold_type: str,
+    led_windows: bool,
+    allow_misaligned_ports: bool,
+) -> None:
+    """根据 DutIR 生成主题异形外壳（机器人/掌机/圆饼）或任意外部 3D 网格壳，及可选两片式翻模模具。"""
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    params = FormShellParams(
+        style=style.lower(),  # type: ignore[arg-type]
+        mesh_path=mesh_path,
+        wall_thickness_mm=wall_thickness,
+        clearance_mm=clearance,
+        scale=scale,
+        generate_mold=mold,
+        mold_target=mold_target.lower(),  # type: ignore[arg-type]
+        mold_type=mold_type.lower(),  # type: ignore[arg-type]
+        led_windows=led_windows,
+        allow_misaligned_ports=allow_misaligned_ports,
+    )
+    res = generate_form_enclosure(dut_ir, output_dir, params)
+    wt_str = ", ".join(f"{pq.name}:{'水密' if pq.is_watertight else '破损'}" for pq in res.parts)
+    mold_info = (
+        f", 模具({res.mold.target}):bot={res.mold.mold_bottom_watertight}/top={res.mold.mold_top_watertight}"
+        if res.mold
+        else ""
+    )
+    click.echo(
+        f"[gen-form] {res.mode}:{res.style_or_mesh} 完成 ({wt_str}), 干涉={res.total_interference_volume_mm3:.4f}mm3, "
+        f"开孔={len(res.ports)}, 导光窗={len(res.leds)}{mold_info}, 预览={res.preview_png}"
+    )
+    if not res.ok:
+        for w in res.warnings:
+            click.echo(f"  [WARN] {w}")
+        for cl in res.clashes:
+            click.echo(f"  [CLASH] {cl.part} <-> {cl.target_designator}: {cl.volume_mm3:.3f}mm3")
+        if res.verification:
+            for chk in res.verification.get("checks", []):
+                if not chk.get("passed") and chk.get("severity") == "error":
+                    click.echo(f"  [VERIFY FAIL] {chk.get('name')}: {chk.get('detail')}")
         sys.exit(2)
 
 

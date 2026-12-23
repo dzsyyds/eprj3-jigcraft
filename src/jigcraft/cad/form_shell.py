@@ -1,0 +1,834 @@
+"""参数化异形外壳（机器人/掌机/圆饼摆件）与翻模总控编排、3D 干涉门禁及着色渲染器。"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import build123d as bd
+import numpy as np
+import trimesh
+from build123d import (
+    Align,
+    BuildLine,
+    BuildPart,
+    BuildSketch,
+    Compound,
+    Cylinder,
+    Locations,
+    Mode,
+    Plane,
+    Polyline,
+    Rectangle,
+    RectangleRounded,
+    Sphere,
+    export_step,
+    export_stl,
+    extrude,
+    make_face,
+)
+from PIL import Image, ImageDraw, ImageFont
+
+from jigcraft.cad.form_verify import verify_form_result
+from jigcraft.cad.interference import (
+    ClashRecord,
+    MeshQuality,
+    _bool_intersection_volume,
+    _build_component_mesh,
+    _build_dut_pcb_mesh,
+)
+from jigcraft.cad.mold_engine import (
+    FormShellParams,
+    FormShellResult,
+    PcbFeatureSummary,
+    build_mesh_enclosure,
+    build_two_part_mold,
+    extract_pcb_features,
+)
+from jigcraft.ir.models import DutIR
+
+__all__ = [
+    "FormShellParams",
+    "FormShellResult",
+    "build_parametric_form_shell",
+    "generate_form_enclosure",
+    "render_form_preview_png",
+    "verify_form_interference",
+]
+
+
+def _load_fonts() -> tuple[Any, Any, Any, Any]:
+    try:
+        return (
+            ImageFont.truetype("C:/Windows/Fonts/msyhbd.ttc", 22),
+            ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 16),
+            ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 15),
+            ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 13),
+        )
+    except Exception:
+        f = ImageFont.load_default()
+        return f, f, f, f
+
+
+def _clean_pts(coords: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    pts = list(coords)
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts = pts[:-1]
+    cleaned: list[tuple[float, float]] = [pts[0]]
+    for x, y in pts[1:]:
+        px, py = cleaned[-1]
+        if abs(x - px) > 1e-6 or abs(y - py) > 1e-6:
+            cleaned.append((x, y))
+    return cleaned
+
+
+def _extrude_poly(pts: list[tuple[float, float]], z_bot: float, z_top: float) -> bd.Part:
+    cleaned = _clean_pts(pts)
+    with BuildPart() as p:
+        with BuildSketch(Plane.XY.offset(z_bot)):
+            with BuildLine():
+                Polyline(*[bd.Vector(x, y, 0) for x, y in cleaned], close=True)
+            make_face()
+        extrude(amount=max(0.2, z_top - z_bot))
+    return p.part
+
+
+def _extrude_rect_rounded(
+    cx: float, cy: float, w: float, h: float, radius: float, z_bot: float, z_top: float
+) -> bd.Part:
+    r = max(0.2, min(radius, min(w, h) * 0.45))
+    with BuildPart() as p:
+        with BuildSketch(Plane.XY.offset(z_bot)):
+            with Locations((cx, cy)):
+                RectangleRounded(w, h, r)
+        extrude(amount=max(0.2, z_top - z_bot))
+    return p.part
+
+
+def _extrude_rect(cx: float, cy: float, w: float, h: float, z_bot: float, z_top: float) -> bd.Part:
+    with BuildPart() as p:
+        with BuildSketch(Plane.XY.offset(z_bot)):
+            with Locations((cx, cy)):
+                Rectangle(w, h)
+        extrude(amount=max(0.2, z_top - z_bot))
+    return p.part
+
+
+def _build_keepout_part(dut_ir: DutIR, feat: PcbFeatureSummary, params: FormShellParams) -> bd.Part:
+    """构建精确的 PCB 本体 + 全部器件包络避让实体，确保装配干涉为 0.000 mm3。"""
+    from shapely.geometry import Polygon as ShapelyPolygon
+
+    poly = ShapelyPolygon(dut_ir.outline.points_mm)
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    fit_poly = poly.buffer(params.pcb_fit_mm)
+    pts = [(float(x), float(y)) for x, y in fit_poly.exterior.coords]
+
+    with BuildPart() as kp:
+        kp.part = _extrude_poly(pts, -0.15, feat.thickness_mm + 0.15)
+        for comp in dut_ir.components:
+            if comp.bbox_mm is None:
+                continue
+            bx0, by0, bx1, by1 = comp.bbox_mm
+            sx = max(0.4, (bx1 - bx0) + 0.7)
+            sy = max(0.4, (by1 - by0) + 0.7)
+            cx = (bx0 + bx1) * 0.5
+            cy = (by0 + by1) * 0.5
+            if comp.side == "top":
+                z0 = feat.thickness_mm - 0.1
+                z1 = feat.thickness_mm + comp.height_mm + params.clearance_mm
+            else:
+                z0 = -(comp.height_mm + params.clearance_mm)
+                z1 = 0.1
+            with Locations((cx, cy, z0)):
+                bd.Box(
+                    sx,
+                    sy,
+                    max(0.3, z1 - z0),
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.ADD,
+                )
+    return kp.part
+
+
+def _build_port_tunnel_parts(feat: PcbFeatureSummary, span_xy: float) -> list[bd.Part]:
+    tunnels: list[bd.Part] = []
+    for port in feat.ports:
+        px, py = port.center_xy
+        nx, ny = port.outward_normal
+        ang = math.degrees(math.atan2(ny, nx))
+        pz0 = port.z_bot_mm
+        pz1 = port.z_top_mm
+        th = max(2.4, pz1 - pz0)
+        with BuildPart() as t:
+            with BuildSketch(Plane.XY.offset(pz0)):
+                with Locations((px, py)):
+                    with Locations((0.0, 0.0)):
+                        Rectangle(span_xy, port.width_mm)
+            extrude(amount=th)
+        # 绕 (px, py) 旋转使隧道仅朝 outward_normal 向外延伸（内缩 2.5mm 保证贯穿外壳内壁）
+        in_depth = max(2.5, port.setback_mm + 1.5)
+        part = t.part.translate(bd.Vector(-px, -py, 0)).translate(
+            bd.Vector(span_xy * 0.5 - in_depth, 0, 0)
+        )
+        part = part.rotate(bd.Axis.Z, ang).translate(bd.Vector(px, py, 0))
+        tunnels.append(part)
+    return tunnels
+
+
+def build_parametric_form_shell(
+    dut_ir: DutIR,
+    output_dir: str | Path,
+    params: FormShellParams,
+) -> FormShellResult:
+    """使用 build123d 生成真 B-Rep 参数化造型外壳 (robot / handheld / puck)。"""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    feat = extract_pcb_features(dut_ir)
+    cx, cy = feat.cx, feat.cy
+    d_min_x, d_min_y, d_max_x, d_max_y = feat.bbox_mm
+    pcb_t = feat.thickness_mm
+    wall = max(1.6, float(params.wall_thickness_mm))
+    bot_clear = max(1.0, feat.max_bot_h_mm + params.clearance_mm)
+    top_clear = max(2.6, feat.max_top_h_mm + params.clearance_mm)
+
+    margin = max(7.2, wall + 4.8)
+    body_w = feat.width_mm + 2.0 * margin
+    body_h = feat.height_mm + 2.0 * margin
+
+    z_bot = -(bot_clear + max(2.0, wall))
+    z_split = pcb_t
+    z_ceil = pcb_t + top_clear
+    z_top = z_ceil + max(2.6, wall + 0.6)
+
+    style = params.style
+    corner_holes: list[tuple[float, float]] = [
+        (round(cx - body_w * 0.5 + 3.4, 3), round(cy - body_h * 0.5 + 3.4, 3)),
+        (round(cx + body_w * 0.5 - 3.4, 3), round(cy - body_h * 0.5 + 3.4, 3)),
+        (round(cx + body_w * 0.5 - 3.4, 3), round(cy + body_h * 0.5 - 3.4, 3)),
+        (round(cx - body_w * 0.5 + 3.4, 3), round(cy + body_h * 0.5 - 3.4, 3)),
+    ]
+
+    with BuildPart() as outer_bp:
+        if style == "robot":
+            outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 6.5, z_bot, z_top)
+            # 两侧耳机/耳罩凸起（略高于分型面并跨接上下壳，后续与分型面切分自然成上下两半）
+            ear_w = 5.5
+            ear_h = min(16.0, body_h * 0.36)
+            ear_z0 = z_bot + 1.5
+            ear_z1 = z_top - 1.5
+            for sx in (-1.0, 1.0):
+                ex = cx + sx * (body_w * 0.5 + ear_w * 0.5 - 1.5)
+                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                    ex, cy, ear_w + 2.0, ear_h, 2.2, ear_z0, ear_z1
+                )
+
+            # 顶部双天线（置于上壳 z_split+0.3 .. z_top-0.6，圆柱端头免球面切线缝隙）
+            ant_z0 = z_split
+            ant_z1 = z_top + 1.2
+            ant_h = max(2.0, ant_z1 - ant_z0)
+            ant_len = 8.0
+            for sx in (-1.0, 1.0):
+                ax = cx + sx * min(13.0, body_w * 0.24)
+                ay_base = cy + body_h * 0.5 - 2.0
+                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                    ax, ay_base + ant_len * 0.5, 3.2, ant_len, 1.2, ant_z0, ant_z1
+                )
+                with BuildPart() as tip:
+                    with Locations((ax, ay_base + ant_len, ant_z0)):
+                        Cylinder(
+                            radius=2.8,
+                            height=ant_h,
+                            align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        )
+                outer_bp.part = outer_bp.part + tip.part
+
+            # 底部双短脚（置于下壳 z_bot .. z_split-0.3，避开底边接口中心区域）
+            foot_z0 = z_bot
+            foot_z1 = max(z_bot + 3.0, z_split)
+            foot_len = 6.0
+            for sx in (-1.0, 1.0):
+                fx = cx + sx * max(11.0, body_w * 0.26)
+                fy = cy - body_h * 0.5 - foot_len * 0.5 + 1.5
+                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                    fx, fy, 9.5, foot_len + 2.0, 2.2, foot_z0, foot_z1
+                )
+
+        elif style == "handheld":
+            outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 5.0, z_bot, z_top)
+            grip_w = 13.0
+            grip_h = body_h + 6.0
+            for sx in (-1.0, 1.0):
+                gx = cx + sx * (body_w * 0.5 + grip_w * 0.5 - 3.0)
+                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                    gx, cy - 1.5, grip_w + 4.0, grip_h, 7.5, z_bot + 0.5, z_top - 0.5
+                )
+
+        else:  # puck
+            rad = max(body_w, body_h) * 0.5 + 2.0
+            aspect = max(body_w, body_h) / max(1.0, min(body_w, body_h))
+            if aspect <= 1.25:
+                with Locations((cx, cy, z_bot)):
+                    Cylinder(
+                        radius=rad,
+                        height=z_top - z_bot,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        mode=Mode.ADD,
+                    )
+            else:
+                outer_bp.part = _extrude_rect_rounded(
+                    cx, cy, body_w + 4.0, body_h + 4.0, min(body_w, body_h) * 0.45, z_bot, z_top
+                )
+            # 顶部台阶装饰环
+            with Locations((cx, cy, z_top - 0.1)):
+                Cylinder(
+                    radius=max(10.0, min(body_w, body_h) * 0.42),
+                    height=1.2,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.ADD,
+                )
+
+    outer_master = outer_bp.part
+    obbox = outer_master.bounding_box()
+    odx = obbox.max.X - obbox.min.X
+    ody = obbox.max.Y - obbox.min.Y
+    odz = obbox.max.Z - obbox.min.Z
+
+    outer_master_stl = out_dir / "outer_master.stl"
+    export_stl(outer_master, str(outer_master_stl), tolerance=0.015, angular_tolerance=0.1)
+
+    # 上下壳分型切分
+    cut_span = max(odx, ody) + 40.0
+    cut_z = odz + 40.0
+    bot_box = _extrude_rect(cx, cy, cut_span, cut_span, obbox.min.Z - 10.0, z_split)
+    top_box = _extrude_rect(cx, cy, cut_span, cut_span, z_split, obbox.max.Z + 10.0)
+
+    bot_part = outer_master & bot_box
+    top_part = outer_master & top_box
+
+    # 内腔掏空（按 PCB 外扩 0.4mm，上下留出壁厚，底壳留出四角限位台阶）
+    cav_w = feat.width_mm + 2.0 * params.pcb_fit_mm + 0.8
+    cav_h = feat.height_mm + 2.0 * params.pcb_fit_mm + 0.8
+    bot_cav_z0 = -bot_clear
+    if z_split - bot_cav_z0 > 0.5:
+        # 挖空底面器件避让槽（内缩 3mm 给 PCB 边缘留支撑台肩）
+        pocket_w = max(8.0, feat.width_mm - 5.0)
+        pocket_h = max(8.0, feat.height_mm - 5.0)
+        bot_part = bot_part - _extrude_rect_rounded(cx, cy, pocket_w, pocket_h, 2.0, bot_cav_z0, z_split + 0.2)
+
+    top_part = top_part - _extrude_rect_rounded(cx, cy, cav_w, cav_h, 2.0, z_split - 0.2, z_ceil)
+
+    # 减去精确 PCB + 全器件避让实体
+    keepout = _build_keepout_part(dut_ir, feat, params)
+    bot_part = bot_part - keepout
+    top_part = top_part - keepout
+
+    # 造型表面特征雕刻（仅作用于上盖最外层 0.8~1.2mm，绝不打穿内腔）
+    if style == "robot":
+        visor_w = max(14.0, feat.width_mm * 0.72)
+        visor_h = max(10.0, feat.height_mm * 0.66)
+        # 浅凹面罩框 + 双眼凹坑 + 微笑槽
+        top_part = top_part - _extrude_rect_rounded(cx, cy, visor_w, visor_h, 3.0, z_top - 0.7, z_top + 0.2)
+        eye_dx = max(5.5, visor_w * 0.24)
+        eye_y = cy + visor_h * 0.14
+        for sx in (-1.0, 1.0):
+            with BuildPart() as eye:
+                with Locations((cx + sx * eye_dx, eye_y, z_top - 1.3)):
+                    Cylinder(radius=2.6, height=1.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            top_part = top_part - eye.part
+        top_part = top_part - _extrude_rect_rounded(
+            cx, cy - visor_h * 0.20, max(6.0, visor_w * 0.34), 1.8, 0.8, z_top - 1.2, z_top + 0.2
+        )
+    elif style == "handheld":
+        scr_w = max(16.0, feat.width_mm * 0.68)
+        scr_h = max(12.0, feat.height_mm * 0.64)
+        top_part = top_part - _extrude_rect_rounded(cx, cy, scr_w, scr_h, 2.0, z_top - 0.8, z_top + 0.2)
+        # 左侧十字键 + 右侧 A/B 按键凹槽
+        lx = cx - body_w * 0.5 - 3.5
+        rx = cx + body_w * 0.5 + 3.5
+        top_part = top_part - _extrude_rect(lx, cy, 8.0, 2.6, z_top - 1.0, z_top + 0.2)
+        top_part = top_part - _extrude_rect(lx, cy, 2.6, 8.0, z_top - 1.0, z_top + 0.2)
+        for dy in (-3.2, 3.2):
+            with BuildPart() as btn:
+                with Locations((rx, cy + dy, z_top - 1.0)):
+                    Cylinder(radius=2.1, height=1.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            top_part = top_part - btn.part
+    else:  # puck
+        ring_r_out = max(10.0, min(body_w, body_h) * 0.34)
+        ring_r_in = max(6.0, ring_r_out - 2.2)
+        with BuildPart() as ring:
+            with Locations((cx, cy, z_top + 0.4)):
+                Cylinder(radius=ring_r_out, height=1.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            with Locations((cx, cy, z_top + 0.3)):
+                Cylinder(
+                    radius=ring_r_in,
+                    height=1.2,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    mode=Mode.SUBTRACT,
+                )
+        top_part = top_part - ring.part
+
+    # LED 导光通孔
+    if params.led_windows and feat.leds:
+        for led in feat.leds:
+            with BuildPart() as lw:
+                with Locations((led.x_mm, led.y_mm, z_ceil - 0.3)):
+                    Cylinder(
+                        radius=led.radius_mm,
+                        height=(z_top - z_ceil) + 2.0,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    )
+            top_part = top_part - lw.part
+
+    # 侧插接口开孔隧道（最后扣除，保证外部耳罩/装饰件绝不挡住 Type-C / 开关）
+    for tunnel in _build_port_tunnel_parts(feat, cut_span):
+        top_part = top_part - tunnel
+        bot_part = bot_part - tunnel
+
+    # 四角 M3 锁紧通孔与上盖沉头孔
+    for hx, hy in corner_holes:
+        with BuildPart() as hole:
+            with Locations((hx, hy, z_bot - 1.0)):
+                Cylinder(
+                    radius=1.55,
+                    height=(z_top - z_bot) + 3.0,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+        bot_part = bot_part - hole.part
+        top_part = top_part - hole.part
+        with BuildPart() as cb:
+            with Locations((hx, hy, z_top - 1.4)):
+                Cylinder(radius=2.8, height=2.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        top_part = top_part - cb.part
+
+    bot_step = out_dir / "bottom_shell.step"
+    top_step = out_dir / "top_shell.step"
+    asm_step = out_dir / "assembly.step"
+    bot_stl = out_dir / "bottom_shell.stl"
+    top_stl = out_dir / "top_shell.stl"
+    asm_stl = out_dir / "assembly.stl"
+    bot_3mf = out_dir / "bottom_shell.3mf"
+    top_3mf = out_dir / "top_shell.3mf"
+
+    export_step(bot_part, str(bot_step))
+    export_step(top_part, str(top_step))
+    export_step(Compound(children=[bot_part, top_part]), str(asm_step))
+
+    export_stl(bot_part, str(bot_stl), tolerance=0.015, angular_tolerance=0.1)
+    export_stl(top_part, str(top_stl), tolerance=0.015, angular_tolerance=0.1)
+
+    bm = trimesh.load(str(bot_stl), force="mesh")
+    tm = trimesh.load(str(top_stl), force="mesh")
+    bm.export(str(bot_3mf), file_type="3mf")
+    tm.export(str(top_3mf), file_type="3mf")
+
+    tm_lifted = tm.copy()
+    tm_lifted.apply_translation([0.0, 0.0, 8.0])
+    trimesh.util.concatenate([bm, tm_lifted]).export(str(asm_stl))
+
+    return FormShellResult(
+        ok=bool(bm.is_watertight and tm.is_watertight),
+        mode="parametric",
+        style_or_mesh=style,
+        scale_factor=1.0,
+        outer_extents_mm=(round(odx, 2), round(ody, 2), round(odz, 2)),
+        parting_z_mm=round(z_split, 3),
+        bottom_shell_stl=str(bot_stl),
+        top_shell_stl=str(top_stl),
+        assembly_stl=str(asm_stl),
+        bottom_shell_3mf=str(bot_3mf),
+        top_shell_3mf=str(top_3mf),
+        outer_master_stl=str(outer_master_stl),
+        bottom_shell_step=str(bot_step),
+        top_shell_step=str(top_step),
+        assembly_step=str(asm_step),
+        ports=feat.ports,
+        leds=feat.leds if params.led_windows else [],
+        alignment_pins_mm=corner_holes,
+        warnings=list(feat.port_issues),
+    )
+
+
+def verify_form_interference(
+    dut_ir: DutIR,
+    bottom_stl: str | Path,
+    top_stl: str | Path,
+) -> tuple[list[MeshQuality], float, list[ClashRecord], list[str]]:
+    """对下壳、上壳执行水密性及与 DUT PCB / 全器件的真实 3D 布尔干涉检测。"""
+    bot_mesh = trimesh.load(str(bottom_stl), force="mesh")
+    top_mesh = trimesh.load(str(top_stl), force="mesh")
+    pcb_mesh = _build_dut_pcb_mesh(dut_ir)
+    pcb_t = float(dut_ir.outline.thickness_mm)
+
+    parts = [
+        MeshQuality(
+            name="bottom_shell",
+            is_watertight=bool(bot_mesh.is_watertight),
+            volume_mm3=round(abs(float(bot_mesh.volume)), 3),
+            triangle_count=int(len(bot_mesh.faces)),
+        ),
+        MeshQuality(
+            name="top_shell",
+            is_watertight=bool(top_mesh.is_watertight),
+            volume_mm3=round(abs(float(top_mesh.volume)), 3),
+            triangle_count=int(len(top_mesh.faces)),
+        ),
+    ]
+    warnings: list[str] = []
+    for pq in parts:
+        if not pq.is_watertight:
+            warnings.append(f"{pq.name} 网格非水密，请检查壁厚或几何布尔边界")
+
+    clashes: list[ClashRecord] = []
+    total_vol = 0.0
+
+    for part_name, mesh in (("bottom_shell", bot_mesh), ("top_shell", top_mesh)):
+        pv = _bool_intersection_volume(mesh, pcb_mesh)
+        if pv > 0.01:
+            total_vol += pv
+            clashes.append(
+                ClashRecord(
+                    part=part_name,
+                    target_designator="DUT_PCB",
+                    volume_mm3=round(pv, 4),
+                    target_top_z_mm=round(pcb_t, 3),
+                    cavity_ceiling_z_mm=0.0,
+                    min_raise_mm=0.5,
+                    suggestion="增大 pcb_fit_mm 或检查内腔掏空深度",
+                )
+            )
+
+        for comp in dut_ir.components:
+            if comp.bbox_mm is None:
+                continue
+            cm = _build_component_mesh(comp.bbox_mm, comp.side, pcb_t, comp.height_mm)
+            cv = _bool_intersection_volume(mesh, cm)
+            if cv > 0.01:
+                total_vol += cv
+                top_z = (pcb_t + comp.height_mm) if comp.side == "top" else comp.height_mm
+                clashes.append(
+                    ClashRecord(
+                        part=part_name,
+                        target_designator=comp.designator or comp.footprint,
+                        volume_mm3=round(cv, 4),
+                        target_top_z_mm=round(top_z, 3),
+                        cavity_ceiling_z_mm=round(top_z, 3),
+                        min_raise_mm=0.5,
+                        suggestion="增大 clearance_mm 或在自定义网格模式下增大 scale",
+                    )
+                )
+
+    return parts, round(total_vol, 4), clashes, warnings
+
+
+def _render_meshes_into_box(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    mesh_specs: list[tuple[trimesh.Trimesh, tuple[int, int, int], tuple[float, float, float]]],
+    yaw_deg: float,
+    pitch_deg: float,
+    max_tris_per_mesh: int = 35000,
+) -> None:
+    """Painter 算法多三角网格着色渲染（支持背面剔除与 Lambert 光照）。"""
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    draw.rounded_rectangle([x0, y0 + 28, x1, y1], radius=10, fill=(13, 21, 38), outline=(40, 53, 72), width=1)
+
+    yaw = math.radians(yaw_deg)
+    pitch = math.radians(pitch_deg)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+
+    def rot(pts: np.ndarray) -> np.ndarray:
+        # 绕 Z 轴 yaw，再绕 X 轴 pitch
+        x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+        x1_ = x * cy - y * sy
+        y1_ = x * sy + y * cy
+        z1_ = z
+        y2_ = y1_ * cp - z1_ * sp
+        z2_ = y1_ * sp + z1_ * cp
+        return np.stack([x1_, y2_, z2_], axis=1)
+
+    # 先求整体居中与自适应缩放
+    all_pts = []
+    prepared: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    for mesh, rgb, offset in mesh_specs:
+        m = mesh.copy()
+        m.apply_translation(offset)
+        faces = m.faces
+        if len(faces) > max_tris_per_mesh:
+            try:
+                m = m.simplify_quadric_decimation(face_count=max_tris_per_mesh)
+                faces = m.faces
+            except Exception:
+                pass
+        tris = m.vertices[faces].astype(np.float64)
+        all_pts.append(tris.reshape(-1, 3))
+        v0, v1, v2 = tris[:, 0], tris[:, 1], tris[:, 2]
+        normals = np.cross(v1 - v0, v2 - v0)
+        norms = np.linalg.norm(normals, axis=1, keepdims=True)
+        norms[norms < 1e-8] = 1.0
+        normals = normals / norms
+        prepared.append((tris, normals, np.array(rgb, dtype=np.float64)))
+
+    if not all_pts:
+        return
+    stacked = np.vstack(all_pts)
+    center = (stacked.min(axis=0) + stacked.max(axis=0)) * 0.5
+    r_all = rot(stacked - center)
+    ux = max(1.0, float(r_all[:, 0].max() - r_all[:, 0].min()))
+    uz = max(1.0, float(r_all[:, 2].max() - r_all[:, 2].min()))
+    scale = min((bw * 0.80) / ux, ((bh - 40) * 0.80) / uz)
+
+    cx_px = (x0 + x1) * 0.5
+    cy_px = (y0 + 28 + y1) * 0.5
+    light = np.array([-0.38, -0.58, 0.72], dtype=np.float64)
+    light /= np.linalg.norm(light)
+
+    # 使用纯 NumPy 逐像素 Z-buffer 渲染，消除画家算法导致的三角面穿插伪影
+    cbuf = np.array(img.crop((x0, y0, x1, y1)), dtype=np.uint8)
+    zbuf = np.full((bh, bw), np.inf, dtype=np.float32)
+
+    for tris, normals, base_rgb in prepared:
+        flat = rot(tris.reshape(-1, 3) - center).reshape(-1, 3, 3)
+        rn = rot(normals)
+        # 视线朝向 +Y（屏幕向内），背面剔除：rn[:, 1] >= 0.02 表示背对观察者
+        vis_mask = rn[:, 1] < 0.02
+        if not np.any(vis_mask):
+            continue
+        flat = flat[vis_mask]
+        rn = rn[vis_mask]
+        ndotl = np.clip(np.abs(rn @ light), 0.15, 1.0)
+        amb = 0.34 + 0.66 * ndotl
+
+        ux = (cx_px - x0) + flat[:, :, 0] * scale
+        vy = (cy_px - y0) - flat[:, :, 2] * scale
+        depths = flat[:, :, 1].astype(np.float32)
+
+        cols = np.clip(
+            base_rgb[None, :] * amb[:, None],
+            0,
+            255,
+        ).astype(np.uint8)
+
+        for i in range(len(flat)):
+            x_a, x_b, x_c = float(ux[i, 0]), float(ux[i, 1]), float(ux[i, 2])
+            y_a, y_b, y_c = float(vy[i, 0]), float(vy[i, 1]), float(vy[i, 2])
+            area = (x_b - x_a) * (y_c - y_a) - (x_c - x_a) * (y_b - y_a)
+            if abs(area) < 1e-6:
+                continue
+            ix0 = max(0, int(math.floor(min(x_a, x_b, x_c))))
+            ix1 = min(bw, int(math.ceil(max(x_a, x_b, x_c))) + 1)
+            iy0 = max(0, int(math.floor(min(y_a, y_b, y_c))))
+            iy1 = min(bh, int(math.ceil(max(y_a, y_b, y_c))) + 1)
+            if ix0 >= ix1 or iy0 >= iy1:
+                continue
+
+            xs = np.arange(ix0, ix1, dtype=np.float32) + 0.5
+            ys = np.arange(iy0, iy1, dtype=np.float32) + 0.5
+            gx, gy = np.meshgrid(xs, ys)
+            inv_area = 1.0 / area
+            w0 = ((x_b - gx) * (y_c - gy) - (x_c - gx) * (y_b - gy)) * inv_area
+            w1 = ((x_c - gx) * (y_a - gy) - (x_a - gx) * (y_c - gy)) * inv_area
+            w2 = 1.0 - w0 - w1
+            inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+            if not np.any(inside):
+                continue
+
+            z_pix = w0 * depths[i, 0] + w1 * depths[i, 1] + w2 * depths[i, 2]
+            z_sub = zbuf[iy0:iy1, ix0:ix1]
+            hit = inside & (z_pix < z_sub)
+            if np.any(hit):
+                z_sub[hit] = z_pix[hit]
+                cbuf[iy0:iy1, ix0:ix1][hit] = cols[i]
+
+    img.paste(Image.fromarray(cbuf), (x0, y0))
+
+
+def render_form_preview_png(
+    dut_ir: DutIR,
+    result: FormShellResult,
+    out_png: str | Path,
+) -> str:
+    """渲染 2x2 着色 3D 工程预览图（合盖视图 / 爆炸装配视图 / 模具或俯视图 / 门禁摘要）。"""
+    w, h = 1400, 960
+    img = Image.new("RGB", (w, h), (11, 17, 32))
+    draw = ImageDraw.Draw(img)
+    f_title, f_body, f_mono, f_sm = _load_fonts()
+
+    draw.line([(w // 2, 0), (w // 2, h)], fill=(40, 53, 72), width=2)
+    draw.line([(0, h // 2), (w, h // 2)], fill=(40, 53, 72), width=2)
+
+    bot_mesh = trimesh.load(result.bottom_shell_stl, force="mesh")
+    top_mesh = trimesh.load(result.top_shell_stl, force="mesh")
+    pcb_mesh = _build_dut_pcb_mesh(dut_ir)
+    pcb_t = float(dut_ir.outline.thickness_mm)
+    comp_meshes = [
+        _build_component_mesh(c.bbox_mm, c.side, pcb_t, c.height_mm)
+        for c in dut_ir.components
+        if c.bbox_mm is not None
+    ]
+    comp_combined = trimesh.util.concatenate(comp_meshes) if comp_meshes else None
+
+    # Panel 1: 装配态 3/4 等轴测视图
+    p1 = (16, 12, w // 2 - 16, h // 2 - 12)
+    draw.text((p1[0] + 6, p1[1]), f"1. Assembled Shell ({result.mode}: {result.style_or_mesh})", fill=(56, 189, 248), font=f_title)
+    _render_meshes_into_box(
+        img,
+        draw,
+        p1,
+        [(bot_mesh, (56, 189, 248), (0.0, 0.0, 0.0)), (top_mesh, (203, 213, 225), (0.0, 0.0, 0.0))],
+        yaw_deg=35.0,
+        pitch_deg=32.0,
+    )
+
+    # Panel 2: 爆炸视图（下壳 + DUT PCB & 器件 + 上壳）
+    p2 = (w // 2 + 16, 12, w - 16, h // 2 - 12)
+    draw.text((p2[0] + 6, p2[1]), "2. Exploded Fit View (Bottom + DUT PCB + Top)", fill=(52, 211, 153), font=f_title)
+    explode_specs: list[tuple[trimesh.Trimesh, tuple[int, int, int], tuple[float, float, float]]] = [
+        (bot_mesh, (56, 189, 248), (0.0, 0.0, -14.0)),
+        (pcb_mesh, (16, 185, 129), (0.0, 0.0, 0.0)),
+        (top_mesh, (245, 158, 11), (0.0, 0.0, 16.0)),
+    ]
+    if comp_combined is not None:
+        explode_specs.append((comp_combined, (251, 146, 60), (0.0, 0.0, 0.0)))
+    _render_meshes_into_box(img, draw, p2, explode_specs, yaw_deg=38.0, pitch_deg=26.0)
+
+    # Panel 3: 翻模模具开模视图 或 顶面特征俯视图
+    p3 = (16, h // 2 + 12, w // 2 - 16, h - 12)
+    if result.mold is not None:
+        draw.text((p3[0] + 6, p3[1]), f"3. Two-Part Mold Split ({result.mold.target}, Sprue + Vents + Keys)", fill=(192, 132, 252), font=f_title)
+        mb_mesh = trimesh.load(result.mold.mold_bottom_stl, force="mesh")
+        mt_mesh = trimesh.load(result.mold.mold_top_stl, force="mesh")
+        _render_meshes_into_box(
+            img,
+            draw,
+            p3,
+            [(mb_mesh, (99, 102, 241), (0.0, 0.0, -6.0)), (mt_mesh, (232, 121, 249), (0.0, 0.0, 12.0))],
+            yaw_deg=35.0,
+            pitch_deg=30.0,
+        )
+    else:
+        draw.text((p3[0] + 6, p3[1]), "3. Top Orthographic Detail (Visor / LEDs / Cutouts)", fill=(192, 132, 252), font=f_title)
+        _render_meshes_into_box(
+            img,
+            draw,
+            p3,
+            [(bot_mesh, (56, 189, 248), (0.0, 0.0, 0.0)), (top_mesh, (226, 232, 240), (0.0, 0.0, 0.0))],
+            yaw_deg=0.0,
+            pitch_deg=86.0,
+        )
+
+    # Panel 4: 工程验收门禁与参数摘要
+    p4 = (w // 2 + 16, h // 2 + 12, w - 16, h - 12)
+    draw.text((p4[0] + 6, p4[1]), "4. Form & Mold Gate Verification", fill=(248, 250, 252), font=f_title)
+    draw.rounded_rectangle([p4[0], p4[1] + 28, p4[2], p4[3]], radius=10, fill=(17, 24, 39), outline=(40, 53, 72), width=1)
+
+    lx = p4[0] + 24
+    ly = p4[1] + 48
+    step_y = 28
+    status_col = (16, 185, 129) if result.ok else (239, 68, 68)
+    lines: list[tuple[str, tuple[int, int, int]]] = [
+        (f"GATE STATUS    : {'PASS' if result.ok else 'FAIL'}", status_col),
+        (f"PROJECT        : {dut_ir.project_name} ({dut_ir.outline.width_mm:.1f} x {dut_ir.outline.height_mm:.1f} mm)", (241, 245, 249)),
+        (f"MODE / STYLE   : {result.mode} / {result.style_or_mesh} (scale={result.scale_factor:.3f}x)", (241, 245, 249)),
+        (f"OUTER EXTENTS  : {result.outer_extents_mm[0]:.1f} x {result.outer_extents_mm[1]:.1f} x {result.outer_extents_mm[2]:.1f} mm", (241, 245, 249)),
+        (f"PARTING Z      : {result.parting_z_mm:.2f} mm | PINS/HOLES: {len(result.alignment_pins_mm)}", (148, 163, 184)),
+        (f"INTERFERENCE   : {result.total_interference_volume_mm3:.4f} mm3 (target = 0.0000)", (16, 185, 129) if result.total_interference_volume_mm3 == 0.0 else (239, 68, 68)),
+        (f"PORT OPENINGS  : {', '.join(f'{p.designator}({p.edge})' for p in result.ports) or 'None'}", (56, 189, 248)),
+        (f"LED WINDOWS    : {', '.join(l.designator for l in result.leds) or 'None'}", (245, 158, 11)),
+    ]
+    for pq in result.parts:
+        lines.append(
+            (f"MESH [{pq.name:12s}] : watertight={pq.is_watertight}, vol={pq.volume_mm3:.1f} mm3, tris={pq.triangle_count}", (203, 213, 225))
+        )
+    if result.mold is not None:
+        lines.append(
+            (f"MOLD [{result.mold.target:6s}]      : bot_wt={result.mold.mold_bottom_watertight}, top_wt={result.mold.mold_top_watertight}, keys={len(result.mold.registration_keys_mm)}, vents={len(result.mold.vent_xys_mm)}", (192, 132, 252))
+        )
+
+    if result.verification:
+        vchecks = result.verification.get("checks", [])
+        n_pass = sum(1 for c in vchecks if c.get("passed"))
+        n_warn = sum(1 for c in vchecks if not c.get("passed") and c.get("severity") == "warning")
+        n_err = sum(1 for c in vchecks if not c.get("passed") and c.get("severity") != "warning")
+        vcol = (16, 185, 129) if n_err == 0 else (239, 68, 68)
+        lines.append((f"INDEP VERIFY   : {n_pass}/{len(vchecks)} PASS ({n_warn} warn, {n_err} err)", vcol))
+
+    for idx, (txt, col) in enumerate(lines):
+        draw.text((lx, ly + idx * step_y), txt, fill=col, font=f_mono if idx < 8 else f_sm)
+
+    out_path = Path(out_png)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(str(out_path))
+    return str(out_path)
+
+
+def generate_form_enclosure(
+    dut_ir: DutIR,
+    output_dir: str | Path,
+    params: FormShellParams | None = None,
+) -> FormShellResult:
+    """统一入口：生成参数化异形外壳或自定义 3D 网格外壳 + 可选两片式翻模模具 + 干涉核验 + 渲染图。"""
+    p = params or FormShellParams()
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if p.mesh_path:
+        res = build_mesh_enclosure(dut_ir, p.mesh_path, out_dir, p)
+    else:
+        res = build_parametric_form_shell(dut_ir, out_dir, p)
+
+    # 可选生成两片式硅胶/树脂翻模模具
+    if p.generate_mold:
+        target_map = {
+            "outer": res.outer_master_stl,
+            "top": res.top_shell_stl,
+            "bottom": res.bottom_shell_stl,
+        }
+        master_mesh = trimesh.load(target_map[p.mold_target], force="mesh")
+        mold_part_z = res.parting_z_mm if p.mold_target == "outer" else None
+        mold_res = build_two_part_mold(
+            master_mesh,
+            out_dir / "mold",
+            target=p.mold_target,
+            mold_wall_mm=p.mold_wall_mm,
+            parting_z_mm=mold_part_z,
+        )
+        res.mold = mold_res
+
+    parts, total_vol, clashes, warnings = verify_form_interference(
+        dut_ir, res.bottom_shell_stl, res.top_shell_stl
+    )
+    res.parts = parts
+    res.total_interference_volume_mm3 = total_vol
+    res.clashes = clashes
+    res.warnings.extend(warnings)
+
+    mold_ok = True
+    if res.mold is not None:
+        mold_ok = res.mold.mold_bottom_watertight and res.mold.mold_top_watertight
+        if not mold_ok:
+            res.warnings.append("模具上下模存在非水密网格")
+
+    report = verify_form_result(dut_ir, res, p)
+    res.verification = report.model_dump()
+    for chk in report.checks:
+        if not chk.passed and chk.detail and chk.detail not in res.warnings:
+            res.warnings.append(chk.detail)
+
+    res.ok = (
+        total_vol == 0.0
+        and all(pq.is_watertight for pq in parts)
+        and mold_ok
+        and report.passed
+    )
+
+    preview_path = render_form_preview_png(dut_ir, res, out_dir / "form_preview.png")
+    res.preview_png = preview_path
+
+    (out_dir / "form_result.json").write_text(res.model_dump_json(indent=2), encoding="utf-8")
+    return res
