@@ -474,6 +474,37 @@ def build_carrier_silkscreen_specs(
     return specs
 
 
+def prepare_carrier_pcb_args(
+    dut_ir: DutIR,
+    probe_plan: ProbePlan,
+    carrier_name: str | None = None,
+    margin_mm: float = 8.0,
+    run_autoroute: bool = True,
+    outline_mode: Literal["polygon", "rect"] = "polygon",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """计算 1:1 镜像针床底板几何并构造供嘉立创EDA原生 API 消费的 args（SSOT）。"""
+    if not probe_plan.probes:
+        raise LcedaCliError("NO_PROBES", "probe_plan 中没有任何可放置的探针。")
+
+    name = carrier_name or f"JigCarrier_{dut_ir.project_name}"
+    geom = compute_carrier_geometry(dut_ir, probe_plan, margin_mm=margin_mm, outline_mode=outline_mode)
+    silkscreen_specs = build_carrier_silkscreen_specs(dut_ir, probe_plan, geom)
+    args: dict[str, Any] = {
+        "projectUuid": dut_ir.project_uuid,
+        "carrierName": name,
+        "outlineMil": geom["outline_rect_mil"],
+        "outlinePolyFlat": geom["outline_poly_flat"] if outline_mode == "polygon" else [],
+        "dutRefMil": geom["dut_ref_rect_mil"],
+        "dutRefPolyFlat": geom["dut_ref_poly_flat"],
+        "mountingHolesMil": geom["mounting_holes_mil"],
+        "probesMil": geom["probes_mil"],
+        "headerPadsMil": geom["header_pads_mil"],
+        "silkscreenSpecs": silkscreen_specs,
+        "runAutoroute": run_autoroute,
+    }
+    return geom, args
+
+
 def generate_carrier_pcb(
     client: LcedaClient,
     session_id: str,
@@ -485,30 +516,21 @@ def generate_carrier_pcb(
     outline_mode: Literal["polygon", "rect"] = "polygon",
 ) -> CarrierPcbResult:
     """生成 1:1 镜像针床测试底板 PCB 并执行自动布线与 0-DRC 校验。"""
-    if not probe_plan.probes:
-        raise LcedaCliError("NO_PROBES", "probe_plan 中没有任何可放置的探针。")
-
-    name = carrier_name or f"JigCarrier_{dut_ir.project_name}"
-    geom = compute_carrier_geometry(dut_ir, probe_plan, margin_mm=margin_mm, outline_mode=outline_mode)
-    silkscreen_specs = build_carrier_silkscreen_specs(dut_ir, probe_plan, geom)
+    geom, eda_args = prepare_carrier_pcb_args(
+        dut_ir,
+        probe_plan,
+        carrier_name=carrier_name,
+        margin_mm=margin_mm,
+        run_autoroute=run_autoroute,
+        outline_mode=outline_mode,
+    )
+    name = str(eda_args["carrierName"])
     n_probes = len(probe_plan.probes)
 
     raw = client.invoke(
         session_id,
         _GEN_CARRIER_PCB_JS,
-        args={
-            "projectUuid": dut_ir.project_uuid,
-            "carrierName": name,
-            "outlineMil": geom["outline_rect_mil"],
-            "outlinePolyFlat": geom["outline_poly_flat"] if outline_mode == "polygon" else [],
-            "dutRefMil": geom["dut_ref_rect_mil"],
-            "dutRefPolyFlat": geom["dut_ref_poly_flat"],
-            "mountingHolesMil": geom["mounting_holes_mil"],
-            "probesMil": geom["probes_mil"],
-            "headerPadsMil": geom["header_pads_mil"],
-            "silkscreenSpecs": silkscreen_specs,
-            "runAutoroute": run_autoroute,
-        },
+        args=eda_args,
         timeout_ms=240000,
     )
 

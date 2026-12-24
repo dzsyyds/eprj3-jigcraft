@@ -13,7 +13,7 @@
 		"node": ">=20.17.0"
 	},
 	"scripts": {
-		"compile": "rimraf ./dist/ && ts-node ./config/esbuild.prod.ts",
+		"compile": "rimraf ./dist/ && ts-node ./config/esbuild.viewer3d.ts && ts-node ./config/esbuild.prod.ts",
 		"lint": "eslint",
 		"fix": "eslint --fix",
 		"build": "npm run compile && ts-node ./build/packaged.ts",
@@ -27,6 +27,7 @@
 		"@antfu/eslint-config": "^5.4.1",
 		"@jlceda/pro-api-types": "^0.4.30",
 		"@types/fs-extra": "^11.0.4",
+		"@types/three": "^0.188.0",
 		"@types/ws": "^8.5.13",
 		"esbuild": "^0.24.2",
 		"eslint": "^9.37.0",
@@ -36,6 +37,7 @@
 		"lint-staged": "^16.2.3",
 		"rimraf": "^6.0.1",
 		"simple-git-hooks": "^2.13.1",
+		"three": "^0.188.0",
 		"ts-node": "^10.9.2",
 		"typescript": "^5.7.3",
 		"ws": "^8.18.0"

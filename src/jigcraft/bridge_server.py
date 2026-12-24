@@ -7,18 +7,24 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import tempfile
+import threading
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
 from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
 from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
-from jigcraft.cad.interference import check_interference
+from jigcraft.cad.interference import _build_component_mesh, _build_dut_pcb_mesh, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
+from jigcraft.eda.carrier_pcb import prepare_carrier_pcb_args
 from jigcraft.eda.dut_audit import audit_dut
+from jigcraft.eda.dxf_sync import prepare_dxf_clone_args, sync_dxf_to_lceda
 from jigcraft.eda.extractor import extract_from_snapshot_json
 from jigcraft.eda.lceda_client import LcedaCliError
 from jigcraft.eda.native_shell import export_native_shell_epcb2
@@ -29,20 +35,29 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.5.0"
+BRIDGE_VERSION = "0.6.0"
 _ENDPOINTS = [
     "/health",
     "/ui",
     "/ui/meta",
+    "/ui/viewer3d.js",
+    "/api/viewer-mesh",
     "/api/inspect",
     "/api/audit",
     "/api/plan-jig",
+    "/api/plan-carrier-pcb",
     "/api/panel-dft",
     "/api/parse-recipe",
     "/api/gen-form",
     "/api/gen-shell",
     "/api/ai-shell",
+    "/api/sync-dxf",
 ]
+
+_VIEWER_LOCK = threading.Lock()
+_VIEWER_BUNDLES: OrderedDict[str, dict[str, Path]] = OrderedDict()
+_VIEWER_MAX_BUNDLES = 32
+_MAX_DXF_BYTES = 10 * 1024 * 1024
 
 
 def _resolve_ui_html_path() -> Path | None:
@@ -52,6 +67,75 @@ def _resolve_ui_html_path() -> Path | None:
         return p if p.exists() and p.is_file() else None
     default_path = Path(__file__).resolve().parents[2] / "eda-extension" / "iframe" / "panel.html"
     return default_path if default_path.exists() and default_path.is_file() else None
+
+
+def _resolve_viewer3d_js_path() -> Path | None:
+    override = os.environ.get("JIGCRAFT_VIEWER3D_JS", "").strip()
+    if override:
+        p = Path(override)
+        return p if p.exists() and p.is_file() else None
+    default_path = Path(__file__).resolve().parents[2] / "eda-extension" / "iframe" / "viewer3d.bundle.js"
+    return default_path if default_path.exists() and default_path.is_file() else None
+
+
+def _export_dut_pcb_preview_stl(dut: DutIR, out_dir: Path) -> Path | None:
+    try:
+        import trimesh
+
+        pcb_t = float(dut.outline.thickness_mm)
+        meshes = [_build_dut_pcb_mesh(dut)]
+        for comp in dut.components:
+            if comp.bbox_mm is None:
+                continue
+            try:
+                meshes.append(_build_component_mesh(comp.bbox_mm, comp.side, pcb_t, comp.height_mm))
+            except Exception:
+                continue
+        combined = trimesh.util.concatenate(meshes) if len(meshes) > 1 else meshes[0]
+        dst = out_dir / "dut_pcb_preview.stl"
+        combined.export(str(dst))
+        return dst if dst.exists() else None
+    except Exception:
+        return None
+
+
+def _register_viewer_bundle(
+    dut: DutIR,
+    out_dir: Path,
+    part_specs: list[tuple[str, str, str, float, str | Path | None]],
+) -> dict[str, Any] | None:
+    pcb_stl = _export_dut_pcb_preview_stl(dut, out_dir)
+    entries: list[tuple[str, str, str, float, Path]] = []
+    for key, label, color, explode_dir, raw_path in part_specs:
+        p = Path(raw_path) if raw_path else None
+        if p is not None and p.exists() and p.is_file():
+            entries.append((key, label, color, explode_dir, p.resolve()))
+    if pcb_stl is not None and pcb_stl.exists():
+        entries.append(("pcb", "PCB 板卡", "#10b981", 0.0, pcb_stl.resolve()))
+    if not entries:
+        return None
+
+    token = secrets.token_hex(12)
+    path_map = {key: p for key, _, _, _, p in entries}
+    with _VIEWER_LOCK:
+        _VIEWER_BUNDLES[token] = path_map
+        _VIEWER_BUNDLES.move_to_end(token)
+        while len(_VIEWER_BUNDLES) > _VIEWER_MAX_BUNDLES:
+            _VIEWER_BUNDLES.popitem(last=False)
+
+    return {
+        "token": token,
+        "parts": [
+            {
+                "key": key,
+                "label": label,
+                "color": color,
+                "explode_dir": explode_dir,
+                "bytes": int(p.stat().st_size),
+            }
+            for key, label, color, explode_dir, p in entries
+        ],
+    }
 _ALLOWED_MESH_EXTS = {".glb", ".gltf", ".stl", ".obj", ".3mf"}
 _ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 _MAX_UPLOAD_BYTES = 30 * 1024 * 1024
@@ -215,7 +299,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        path_only = self.path.split("?", 1)[0]
+        parsed_url = urlparse(self.path)
+        path_only = parsed_url.path
         if path_only == "/health":
             self._send_json(
                 200,
@@ -257,6 +342,53 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "X-JigCraft-UI-Hash": digest,
                 },
             )
+            return
+        if path_only == "/ui/viewer3d.js":
+            js_path = _resolve_viewer3d_js_path()
+            if js_path is None:
+                self._send_json(404, {"ok": False, "error": "viewer3d.bundle.js not found"})
+                return
+            raw = js_path.read_bytes()
+            self._send_bytes(
+                200,
+                raw,
+                "application/javascript; charset=utf-8",
+                extra_headers={"Cache-Control": "no-store"},
+            )
+            return
+        if path_only == "/api/viewer-mesh":
+            qs = parse_qs(parsed_url.query)
+            token = (qs.get("token") or [""])[0].strip()
+            part = (qs.get("part") or [""])[0].strip()
+            encoding = (qs.get("encoding") or [""])[0].strip().lower()
+            if not token or not part or "/" in part or "\\" in part or ".." in part:
+                self._send_json(404, {"ok": False, "error": "mesh token or part not found"})
+                return
+            with _VIEWER_LOCK:
+                bundle = _VIEWER_BUNDLES.get(token)
+                target = bundle.get(part) if bundle else None
+            if target is None or not target.exists() or not target.is_file():
+                self._send_json(404, {"ok": False, "error": "mesh token or part not found"})
+                return
+            raw = target.read_bytes()
+            if encoding == "base64":
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "part": part,
+                        "bytes": len(raw),
+                        "b64": base64.b64encode(raw).decode("ascii"),
+                    },
+                    extra_headers={"Cache-Control": "no-store"},
+                )
+            else:
+                self._send_bytes(
+                    200,
+                    raw,
+                    "application/octet-stream",
+                    extra_headers={"Cache-Control": "no-store"},
+                )
             return
         self._send_json(404, {"ok": False, "error": f"unknown endpoint: {self.path}"})
 
@@ -361,6 +493,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 intf_res = None
                 preview_png_path: Path | None = None
                 interference_mm3: float | None = None
+                viewer_bundle: dict[str, Any] | None = None
                 if gen_3d:
                     cad_dir = out_dir / "cad_out"
                     params = JigParams(enclosure_mode=enclosure_mode)
@@ -379,6 +512,14 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                         intf_res.model_dump_json(indent=2), encoding="utf-8"
                     )
                     interference_mm3 = float(intf_res.total_interference_volume_mm3)
+                    viewer_bundle = _register_viewer_bundle(
+                        dut,
+                        cad_dir,
+                        [
+                            ("bottom", "下托盘/底壳", "#38bdf8", -1.0, cad_res.tray_stl),
+                            ("top", "上压盖/上壳", "#f59e0b", 1.0, cad_res.lid_stl),
+                        ],
+                    )
 
                 if build_report:
                     pinout = export_pinout_json(probe_plan, out_dir / "pinout.json")
@@ -412,6 +553,80 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "overlay_svg_b64": _file_to_b64(svg_path),
                     "preview_png_b64": _file_to_b64(preview_png_path),
                     "interference_mm3": interference_mm3,
+                    "viewer_bundle": viewer_bundle,
+                    "files": _collect_artifact_files(out_dir),
+                },
+            )
+            return
+
+        if self.path == "/api/plan-carrier-pcb":
+            out_dir = self._resolve_out_dir(data, dut, "carrier_pcb")
+            raw_nets = data.get("nets")
+            if isinstance(raw_nets, str):
+                net_list = [n.strip() for n in raw_nets.split(",") if n.strip()] or None
+            elif isinstance(raw_nets, list):
+                net_list = [str(n).strip() for n in raw_nets if str(n).strip()] or None
+            else:
+                net_list = None
+            probe_type = str(data.get("probe_type", "P75")).upper()
+            if probe_type not in {"P100", "P75", "P50"}:
+                probe_type = "P75"
+            allow_vias = bool(data.get("allow_vias", False))
+            allow_downgrade = bool(data.get("allow_downgrade", True))
+            margin_mm = float(data.get("margin_mm", 8.0))
+            outline_mode = "rect" if str(data.get("outline_mode", "polygon")).lower() == "rect" else "polygon"
+            run_autoroute = bool(data.get("run_autoroute", True))
+            raw_carrier_name = data.get("carrier_name")
+            carrier_name = str(raw_carrier_name).strip() if raw_carrier_name else None
+            try:
+                probe_plan = plan_probes(
+                    dut,
+                    target_nets=net_list,
+                    probe_type=probe_type,  # type: ignore[arg-type]
+                    allow_vias=allow_vias,
+                    allow_downgrade=allow_downgrade,
+                )
+                if not probe_plan.probes:
+                    self._send_json(
+                        400,
+                        {
+                            "ok": False,
+                            "error": "未找到可放置的镜像测试探针，请先开启允许过孔/自动降级或检查底面露铜焊盘",
+                            "issues": [iss.model_dump() for iss in probe_plan.issues],
+                        },
+                    )
+                    return
+                geom, eda_args = prepare_carrier_pcb_args(
+                    dut,
+                    probe_plan,
+                    carrier_name=carrier_name,
+                    margin_mm=margin_mm,
+                    run_autoroute=run_autoroute,
+                    outline_mode=outline_mode,  # type: ignore[arg-type]
+                )
+                svg_path = out_dir / "carrier_overlay_verify.svg"
+                render_overlay_svg(dut, probe_plan, svg_path)
+                (out_dir / "carrier_plan_args.json").write_text(
+                    json.dumps(eda_args, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"plan-carrier-pcb failed: {exc}"})
+                return
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "project_name": dut.project_name,
+                    "board": board,
+                    "carrier_name": eda_args["carrierName"],
+                    "carrier_bbox_mm": geom["carrier_bbox_mm"],
+                    "outline_mode": geom["outline_mode"],
+                    "probe_count": len(probe_plan.probes),
+                    "mounting_holes_mm": geom["mh_coords_mm"],
+                    "eda_args": eda_args,
+                    "overlay_svg_b64": _file_to_b64(svg_path),
+                    "output_dir": str(out_dir.resolve()),
+                    "issues": [iss.model_dump() for iss in probe_plan.issues],
                     "files": _collect_artifact_files(out_dir),
                 },
             )
@@ -496,6 +711,14 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": f"form generation failed: {exc}"})
                 return
+            form_specs: list[tuple[str, str, str, float, str | Path | None]] = [
+                ("bottom", "下壳", "#38bdf8", -1.0, res.bottom_shell_stl),
+                ("top", "上壳", "#f59e0b", 1.0, res.top_shell_stl),
+            ]
+            if res.mold is not None:
+                form_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, res.mold.mold_bottom_stl))
+                form_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, res.mold.mold_top_stl))
+            viewer_bundle = _register_viewer_bundle(dut, out_dir, form_specs)
             self._send_json(
                 200,
                 {
@@ -513,6 +736,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "interference_mm3": res.total_interference_volume_mm3,
                     "warnings": res.warnings,
                     "dfam_orientations": res.dfam_orientations,
+                    "viewer_bundle": viewer_bundle,
                     "files": _collect_artifact_files(out_dir),
                 },
             )
@@ -674,6 +898,14 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 return
             mg = res.mesh_generation
             fr = res.form_result
+            ai_specs: list[tuple[str, str, str, float, str | Path | None]] = [
+                ("bottom", "下壳", "#38bdf8", -1.0, fr.bottom_shell_stl),
+                ("top", "上壳", "#f59e0b", 1.0, fr.top_shell_stl),
+            ]
+            if fr.mold is not None:
+                ai_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, fr.mold.mold_bottom_stl))
+                ai_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, fr.mold.mold_top_stl))
+            viewer_bundle = _register_viewer_bundle(dut, out_dir, ai_specs)
             self._send_json(
                 200,
                 {
@@ -691,6 +923,82 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "assembly_step": fr.assembly_step,
                     "output_dir": str(out_dir.resolve()),
                     "warnings": fr.warnings,
+                    "viewer_bundle": viewer_bundle,
+                    "files": _collect_artifact_files(out_dir),
+                },
+            )
+            return
+
+        if self.path == "/api/sync-dxf":
+            out_dir = self._resolve_out_dir(data, dut, "dxf_sync")
+            dxf_b64 = data.get("dxf_b64")
+            raw_dxf_name = str(data.get("dxf_filename") or "modified_layout.dxf")
+            suffix = Path(raw_dxf_name).suffix.lower()
+            if suffix != ".dxf":
+                self._send_json(400, {"ok": False, "error": f"仅支持 .dxf 文件，当前为: {suffix or '(无后缀)'}"})
+                return
+            if not dxf_b64:
+                self._send_json(400, {"ok": False, "error": "缺少 dxf_b64 文件内容"})
+                return
+            try:
+                dxf_bytes = base64.b64decode(str(dxf_b64), validate=True)
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": f"dxf_b64 解码失败: {exc}"})
+                return
+            if len(dxf_bytes) > _MAX_DXF_BYTES:
+                self._send_json(413, {"ok": False, "error": "DXF 文件超过 10MB 限制"})
+                return
+            dxf_path = out_dir / f"upload_{_safe_stem(Path(raw_dxf_name).stem)}.dxf"
+            dxf_path.write_bytes(dxf_bytes)
+            regen_3d = bool(data.get("regenerate_3d", True))
+            raw_clone = data.get("clone_name")
+            clone_name = str(raw_clone).strip() if raw_clone else None
+            try:
+                res = sync_dxf_to_lceda(
+                    None,
+                    None,
+                    dut,
+                    dxf_path,
+                    out_dir,
+                    clone_name=clone_name,
+                    regenerate_3d=regen_3d,
+                )
+                updated_ir = DutIR.model_validate_json(Path(res.updated_ir_path).read_text(encoding="utf-8")) if res.updated_ir_path else dut
+                live_apply_args = prepare_dxf_clone_args(updated_ir, clone_name=clone_name, project_uuid=dut.project_uuid)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"sync-dxf failed: {exc}"})
+                return
+
+            preview_png_path: Path | None = None
+            viewer_bundle: dict[str, Any] | None = None
+            if res.regenerated_cad_dir:
+                cad_dir = Path(res.regenerated_cad_dir)
+                p_png = cad_dir / "preview_views.png"
+                if p_png.exists():
+                    preview_png_path = p_png
+                viewer_bundle = _register_viewer_bundle(
+                    updated_ir,
+                    cad_dir,
+                    [
+                        ("bottom", "改版下托盘", "#38bdf8", -1.0, cad_dir / "tray.stl"),
+                        ("top", "改版上压盖", "#f59e0b", 1.0, cad_dir / "lid.stl"),
+                    ],
+                )
+            highlight_designators = sorted(
+                {v.designator for v in res.diff.clearance_violations if v.designator}
+            )
+            self._send_json(
+                200,
+                {
+                    "ok": bool(res.ok),
+                    "project_name": dut.project_name,
+                    "board": board,
+                    "diff": res.diff.model_dump(),
+                    "highlight_designators": highlight_designators,
+                    "live_apply_args": live_apply_args,
+                    "preview_png_b64": _file_to_b64(preview_png_path),
+                    "viewer_bundle": viewer_bundle,
+                    "output_dir": str(out_dir.resolve()),
                     "files": _collect_artifact_files(out_dir),
                 },
             )

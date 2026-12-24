@@ -86,7 +86,7 @@ def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
         st, h = _http_json(f"{base}/health")
         assert st == 200
         assert h["ok"] is True
-        assert h["version"] == "0.5.0"
+        assert h["version"] == "0.6.0"
         assert "/api/parse-recipe" in h["endpoints"]
         assert "/api/plan-jig" in h["endpoints"]
         assert "/api/panel-dft" in h["endpoints"]

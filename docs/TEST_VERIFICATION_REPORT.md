@@ -158,3 +158,13 @@ npm run build
 2. **`src/jigcraft/cad/dfam.py`**：外部网格自定义 `scale` 过小导致底壳被分型面切空（0 面片）时抛晦涩 `NoneType is not subscriptable`；已增加空网格检测与清晰中文引导报错。
 3. **`src/jigcraft/cad/form_shell.py`**：大倾角（如 `28°`）`sloped_console` 顶盖 LED 导光通孔高度余量由 `+6.0 mm` 提至 `+25.0 mm`，消除斜顶高位导光窗被遮挡。
 4. **`.github/workflows/ci.yml`**：将 `eda-extension` CI `node-version` 从 `"24"` 改为 LTS `"22"`。
+
+---
+
+## v0.6.0 路线 2（离线 Three.js 3D 视口 + 0-DRC 测试底板 + DXF 双向同步）实测验收（2026-12-24）
+
+- **测试对象**：`eda-extension` v0.6.0（内置离线 `viewer3d.bundle.js`）、`bridge_server.py` v0.6.0（15 个接口：`+ /ui/viewer3d.js`, `/api/viewer-mesh`, `/api/plan-carrier-pcb`, `/api/sync-dxf`）、`carrier_pcb.py` 与 `dxf_sync.py` SSOT 抽离。
+- **验证项**：
+  1. `eda-extension` ESLint `0 error`、esbuild 打包 `viewer3d.bundle.js`（`585 KB`）与 `eprj3-jigcraft-companion_v0.6.0.eext`（`218 KB`，内含 `iframe/viewer3d.bundle.js`）通过。
+  2. 无头 Edge SwiftShader WebGL 真实视口截图 4 张（浅色 3D 爆炸 14mm + Z 剖切 78%、深色 3D 爆炸 10mm、DXF 同步 TC-03 改版结果、480px 窄侧栏）全部视觉审阅通过；实测捕获并修复参考网格在爆炸时与底壳穿模、`[hidden]` 未覆盖 `.result-banner` 与清除按钮、`点击定位` 换行 3 处细节后复拍确认。
+  3. 后端桥接与插件契约回归测试（含路径穿越 404、空探针 400、DXF `.exe` 400 / 坏 Base64 400 / 11MB 413 负向边界）全通过。

@@ -472,6 +472,62 @@ return {
 """
 
 
+def prepare_dxf_clone_args(
+    updated_ir: DutIR,
+    clone_name: str | None = None,
+    project_uuid: str | None = None,
+) -> dict[str, Any]:
+    """构造供嘉立创EDA新建克隆 PCB 消费的 args（SSOT）。"""
+    poly_flat: list[Any] = []
+    pts = updated_ir.outline.points_mm
+    for idx, (px, py) in enumerate(pts):
+        if idx > 0:
+            poly_flat.append("L")
+        poly_flat.extend([round(px * MM_TO_MIL, 3), round(py * MM_TO_MIL, 3)])
+    if pts:
+        poly_flat.append("L")
+        poly_flat.extend([round(pts[0][0] * MM_TO_MIL, 3), round(pts[0][1] * MM_TO_MIL, 3)])
+
+    pcb_name = clone_name or f"SyncRoundtrip_{updated_ir.project_name}"
+    pads_mil = [
+        {
+            "layerId": p.layer_id if p.layer_id in (1, 2, 12) else (12 if p.side == "through" else 2),
+            "padNumber": p.pad_number or str(idx + 1),
+            "xMil": round(p.x_mm * MM_TO_MIL, 3),
+            "yMil": round(p.y_mm * MM_TO_MIL, 3),
+            "wMil": round(max(0.2, p.width_mm) * MM_TO_MIL, 3),
+            "hMil": round(max(0.2, p.height_mm) * MM_TO_MIL, 3),
+            "net": p.net,
+            "holeMil": round(p.hole_diameter_mm * MM_TO_MIL, 3) if p.hole_diameter_mm > 0 else 0.0,
+        }
+        for idx, p in enumerate(updated_ir.pads[:120])
+    ]
+    holes_mil = [
+        {
+            "id": mh.id,
+            "xMil": round(mh.x_mm * MM_TO_MIL, 3),
+            "yMil": round(mh.y_mm * MM_TO_MIL, 3),
+            "diaMil": round(mh.diameter_mm * MM_TO_MIL, 3),
+        }
+        for mh in updated_ir.mounting_holes
+    ]
+    b0, b1, b2, b3 = updated_ir.outline.bbox_mm
+    outline_rect_mil = {
+        "xLeft": round(b0 * MM_TO_MIL, 3),
+        "yTop": round(b3 * MM_TO_MIL, 3),
+        "w": round((b2 - b0) * MM_TO_MIL, 3),
+        "h": round((b3 - b1) * MM_TO_MIL, 3),
+    }
+    return {
+        "projectUuid": project_uuid if project_uuid is not None else updated_ir.project_uuid,
+        "pcbName": pcb_name,
+        "outlinePolyFlat": poly_flat,
+        "outlineRectMil": outline_rect_mil,
+        "padsMil": pads_mil,
+        "holesMil": holes_mil,
+    }
+
+
 def sync_dxf_to_lceda(
     client: LcedaClient | None,
     session_id: str | None,
@@ -498,15 +554,7 @@ def sync_dxf_to_lceda(
     drc_details: list[Any] = []
 
     if client is not None and session_id is not None:
-        # 构造闭合点数组 [x0, y0, 'L', x1, y1, ...] 供 createPolygon 使用
-        poly_flat: list[Any] = []
-        pts = updated_ir.outline.points_mm
-        for idx, (px, py) in enumerate(pts):
-            if idx > 0:
-                poly_flat.append("L")
-            poly_flat.extend([round(px * MM_TO_MIL, 3), round(py * MM_TO_MIL, 3)])
-        poly_flat.append("L")
-        poly_flat.extend([round(pts[0][0] * MM_TO_MIL, 3), round(pts[0][1] * MM_TO_MIL, 3)])
+        clone_args = prepare_dxf_clone_args(updated_ir, clone_name=clone_name, project_uuid=dut_ir.project_uuid)
 
         if target_pcb_uuid and not clone_name:
             added_holes = [
@@ -524,54 +572,16 @@ def sync_dxf_to_lceda(
                 _LIVE_SYNC_TARGET_JS,
                 args={
                     "targetPcbUuid": target_pcb_uuid,
-                    "outlinePolyFlat": poly_flat,
+                    "outlinePolyFlat": clone_args["outlinePolyFlat"],
                     "addedHolesMil": added_holes,
                 },
                 timeout_ms=60000,
             )
         else:
-            pcb_name = clone_name or f"SyncRoundtrip_{dut_ir.project_name}"
-            # 最多同步前 120 个焊盘用于快速 DRC 检验
-            pads_mil = [
-                {
-                    "layerId": p.layer_id if p.layer_id in (1, 2, 12) else (12 if p.side == "through" else 2),
-                    "padNumber": p.pad_number or str(idx + 1),
-                    "xMil": round(p.x_mm * MM_TO_MIL, 3),
-                    "yMil": round(p.y_mm * MM_TO_MIL, 3),
-                    "wMil": round(max(0.2, p.width_mm) * MM_TO_MIL, 3),
-                    "hMil": round(max(0.2, p.height_mm) * MM_TO_MIL, 3),
-                    "net": p.net,
-                    "holeMil": round(p.hole_diameter_mm * MM_TO_MIL, 3) if p.hole_diameter_mm > 0 else 0.0,
-                }
-                for idx, p in enumerate(updated_ir.pads[:120])
-            ]
-            holes_mil = [
-                {
-                    "id": mh.id,
-                    "xMil": round(mh.x_mm * MM_TO_MIL, 3),
-                    "yMil": round(mh.y_mm * MM_TO_MIL, 3),
-                    "diaMil": round(mh.diameter_mm * MM_TO_MIL, 3),
-                }
-                for mh in updated_ir.mounting_holes
-            ]
-            b0, b1, b2, b3 = updated_ir.outline.bbox_mm
-            outline_rect_mil = {
-                "xLeft": round(b0 * MM_TO_MIL, 3),
-                "yTop": round(b3 * MM_TO_MIL, 3),
-                "w": round((b2 - b0) * MM_TO_MIL, 3),
-                "h": round((b3 - b1) * MM_TO_MIL, 3),
-            }
             res = client.invoke(
                 session_id,
                 _LIVE_SYNC_CLONE_JS,
-                args={
-                    "projectUuid": dut_ir.project_uuid,
-                    "pcbName": pcb_name,
-                    "outlinePolyFlat": poly_flat,
-                    "outlineRectMil": outline_rect_mil,
-                    "padsMil": pads_mil,
-                    "holesMil": holes_mil,
-                },
+                args=clone_args,
                 timeout_ms=90000,
             )
         if isinstance(res, dict):

@@ -3,7 +3,7 @@
 [![CI](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dzsyyds/eprj3-jigcraft/blob/master/notebooks/ai_prompt_to_enclosure_colab.ipynb)
 
-> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` v0.5.0 伴侣插件 / CLI / Python SDK / 11-Tool MCP Server）
+> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` v0.6.0 伴侣插件 / 离线 Three.js 3D 视口 / CLI / Python SDK / 11-Tool MCP Server）
 
 面向 **嘉立创EDA专业版（`lceda-pro`）** 的确定性 DFT 针床测试治具与板壳机电协同编译引擎：读取任意 `.eprj3` 工程或在线会话，自动求解 Pogo-Pin 针床探针布局，一键生成 1:1 可打板测试底板 PCB（0 DRC）、可发三维猴打印与导入 SolidWorks 的 B-Rep 3D 夹具/外壳（STEP / STL / 3MF + VBA 宏 + 1:1 DXF）、独立交互式 HTML 验收报告与产测脚本模板，并支持结构改版 DXF 反向同步回 PCB。
 
@@ -71,8 +71,8 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 
 ### 3. 嘉立创 EDA 专业版伴侣插件（`eda-extension/`）
 
-提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.5.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载，并勾选「允许外部交互」），在 PCB 顶部菜单新增 **JigCraft 智治**：
-- **打开智治协同面板 (5 大工程工作台)**：通过 `eda.sys_IFrame.openIFrame` 打开内置工作台（默认浅色工程主题并支持深色切换、兼容 `≤640px` 窄侧栏），完整覆盖机械审计与画布交叉高亮定位、单板针床 (DFT)、多联拼板产测 (Panel DFT)、自由定制真 CAD 积木 (`custom`)/预设主题外壳与翻模模具 + 原生 `.epcb2` 3D 外壳，以及 AI 3D 塑壳（支持本地 `.glb/.gltf/.stl/.obj/.3mf` 网格与概念图拖拽上传、Z 轴旋转与缩放）；支持原生 `<dialog>` 高清灯箱放大预览与 `/ui` 本地热加载壳（一次导入后改 UI 无需重复导入 `.eext`）；
+提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.6.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载，并勾选「允许外部交互」），在 PCB 顶部菜单新增 **JigCraft 智治**：
+- **打开智治协同面板 (6 大工程工作台 + 离线 Three.js 3D 视口)**：通过 `eda.sys_IFrame.openIFrame` 打开内置工作台（默认浅色工程主题并支持深色切换、兼容 `≤640px` 窄侧栏），完整覆盖机械审计与画布交叉高亮定位、单板针床 (DFT) + 一键新建 1:1 镜像 0-DRC 测试底板 PCB、多联拼板产测 (Panel DFT)、自由定制真 CAD 积木 (`custom`)/预设主题外壳与翻模模具 + 原生 `.epcb2` 3D 外壳、AI 3D 塑壳（拖拽上传 `.glb/.gltf/.stl/.obj/.3mf` 与概念图、Z 轴旋转/缩放），以及 **ECAD ↔ MCAD DXF 双向同步**；内置离线打包 Three.js (`viewer3d.bundle.js`) 支持 **旋转/缩放/平移、爆炸图滑块、Z/X 实时剖切面、零件显隐与线框、全屏 3D 灯箱**，以及 `/ui` 本地热加载壳；
 - **一键机械审计 / 一键生成异形外壳 (本地桥接)**：通过 `eda.sys_ClientUrl.request` 直连本地 `jigcraft serve`（仅监听 `127.0.0.1:18765`），自动调用 `doCrossProbeSelect` 高亮风险器件并弹窗回显结论；
 - **导出 PCB 治具快照 (JSON)**：导出 `<project>_jigcraft_snapshot.json`，可直接通过 `jigcraft extract --eprj3 <snapshot>.json -o dut_ir.json` 消费；
 - **导出 3D 器件高度模型 (OBJ)**：导出 `<project>_components.obj`，搭配 `--obj-3d` 提取真实器件高度；

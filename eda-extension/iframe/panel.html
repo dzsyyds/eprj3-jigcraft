@@ -883,6 +883,130 @@
       max-height: none;
     }
 
+    /* Ensure HTML hidden attribute always wins over flex/inline-flex component styles */
+    [hidden] { display: none !important; }
+    .issue-loc { white-space: nowrap; flex-shrink: 0; }
+
+    /* Interactive 3D Viewport */
+    .viewer3d-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 100%;
+      height: 100%;
+      min-height: 280px;
+      min-width: 0;
+    }
+    .viewer3d-host {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      min-height: 250px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--bg-canvas);
+      cursor: grab;
+    }
+    .viewer3d-host:active { cursor: grabbing; }
+    .viewer3d-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+    .viewer3d-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .viewer3d-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .viewer3d-ctrl input[type="range"] {
+      width: 84px;
+      accent-color: var(--accent);
+    }
+    .viewer3d-ctrl select {
+      height: 24px;
+      font-size: 11px;
+      padding: 0 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-input, var(--bg-surface));
+      color: var(--text-primary);
+    }
+    .viewer3d-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      flex: 1;
+      min-width: 0;
+    }
+    .viewer3d-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .viewer3d-chip[aria-pressed="true"] {
+      border-color: var(--accent);
+      color: var(--text-primary);
+      background: var(--bg-subtle);
+    }
+    .viewer3d-swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .viewer3d-hint {
+      position: absolute;
+      left: 8px;
+      bottom: 8px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      background: rgba(15, 23, 42, 0.62);
+      color: #f8fafc;
+      pointer-events: none;
+    }
+    .dlg-body.has-3d {
+      padding: 12px;
+      align-items: stretch;
+      justify-content: stretch;
+      overflow: hidden;
+    }
+    .dlg-body.has-3d .viewer3d-host {
+      min-height: 62vh;
+    }
+    .dxf-diff-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+    }
+
     /* Narrow viewport (<= 640px) */
     @media (max-width: 640px) {
       .topbar { padding: 0 8px; gap: 6px; }
@@ -999,6 +1123,14 @@
           </svg>
           <span>AI 3D 塑壳</span>
         </button>
+        <button type="button" role="tab" class="rail-tab" id="tab-dxf" aria-selected="false" tabindex="-1" data-tab="dxf">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 17l6-6-6-6"/>
+            <path d="M20 7l-6 6 6 6"/>
+            <path d="M12 4v16"/>
+          </svg>
+          <span>DXF 同步</span>
+        </button>
         <div class="rail-spacer"></div>
         <div class="rail-hint">
           <div>桥接地址</div>
@@ -1095,13 +1227,36 @@
                   <div class="group-label">规划告警</div>
                   <ul class="issue-list" id="jigIssueList" style="max-height:130px;"></ul>
                 </div>
+
+                <div class="field-group">
+                  <div class="group-label">1:1 镜像测试底板 PCB (0-DRC)</div>
+                  <div class="form-grid">
+                    <label class="field">底板外扩 (mm)
+                      <input type="number" id="carrierMargin" min="4" max="20" step="1" value="8" />
+                    </label>
+                    <label class="field">板框模式
+                      <select id="carrierOutlineMode">
+                        <option value="polygon" selected>异形外扩 (polygon)</option>
+                        <option value="rect">圆角矩形 (rect)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="checks" style="margin-top:6px;">
+                    <label class="check"><input type="checkbox" id="carrierAutoroute" checked />新建后自动布线并执行 DRC 校验</label>
+                  </div>
+                  <div class="btn-row" style="margin-top:8px;">
+                    <button type="button" class="btn full" id="btnGenCarrierPcb">生成 1:1 镜像测试底板 PCB</button>
+                  </div>
+                  <div id="carrierBanner" class="result-banner" hidden></div>
+                </div>
               </div>
 
               <div class="surface">
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="针床预览视图">
-                    <button type="button" data-jig-view="svg" aria-pressed="true">2D 镜像核验 SVG</button>
-                    <button type="button" data-jig-view="cad" aria-pressed="false">3D 治具预览</button>
+                    <button type="button" data-jig-view="svg" aria-pressed="true">2D 镜像 SVG</button>
+                    <button type="button" data-jig-view="cad" aria-pressed="false">4 视图 PNG</button>
+                    <button type="button" data-jig-view="3d" aria-pressed="false">3D 交互</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomJig" disabled>放大查看</button>
                 </div>
@@ -1351,8 +1506,9 @@
               <div class="surface">
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="外壳预览图层">
-                    <button type="button" data-shell-view="preview" aria-pressed="true">4 视图装配预览</button>
-                    <button type="button" data-shell-view="draft" aria-pressed="false">拔模角热力图</button>
+                    <button type="button" data-shell-view="preview" aria-pressed="true">4 视图装配</button>
+                    <button type="button" data-shell-view="draft" aria-pressed="false">拔模热力图</button>
+                    <button type="button" data-shell-view="3d" aria-pressed="false">3D 交互</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomShell" disabled>放大查看</button>
                 </div>
@@ -1464,8 +1620,9 @@
               <div class="surface">
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="AI 外壳预览图层">
-                    <button type="button" data-ai-view="preview" aria-pressed="true">4 视图装配预览</button>
-                    <button type="button" data-ai-view="draft" aria-pressed="false">拔模角热力图</button>
+                    <button type="button" data-ai-view="preview" aria-pressed="true">4 视图装配</button>
+                    <button type="button" data-ai-view="draft" aria-pressed="false">拔模热力图</button>
+                    <button type="button" data-ai-view="3d" aria-pressed="false">3D 交互</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomAi" disabled>放大查看</button>
                 </div>
@@ -1485,6 +1642,79 @@
             </div>
           </div>
         </section>
+
+        <!-- 6. ECAD <-> MCAD DXF Roundtrip Sync -->
+        <section role="tabpanel" class="tabpanel" id="pane-dxf" aria-labelledby="tab-dxf" hidden>
+          <div class="tabpanel-inner">
+            <div class="pane-head">
+              <div>
+                <h2>ECAD ↔ MCAD DXF 双向同步</h2>
+                <p class="pane-desc">上传结构工程师改版后的 1:1 DXF，自动校验板框与安装孔变更、净距违规并可一键高亮定位或写入新建克隆 PCB。</p>
+              </div>
+            </div>
+
+            <div class="split">
+              <div class="surface">
+                <div class="surface-title"><h3>导入改版 DXF</h3></div>
+                <label class="dropzone" id="dxfDrop">
+                  <input type="file" id="dxfFile" accept=".dxf" hidden />
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span id="dxfDropLabel">点击选择或拖入改版 .dxf 文件（最大 10MB）</span>
+                  <button type="button" class="btn sm" id="btnClearDxf" hidden>清除</button>
+                </label>
+                <div class="form-grid" style="margin-top:8px;">
+                  <label class="field full">克隆 PCB 名称（可选）
+                    <input type="text" id="dxfCloneName" placeholder="留空自动命名 SyncRoundtrip_<板名>" />
+                  </label>
+                </div>
+                <div class="checks">
+                  <label class="check"><input type="checkbox" id="dxfRegen3d" checked />校验后同步重生成 3D 夹具并开启交互预览</label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn primary full" id="btnRunDxfSync">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                    <span>执行 DXF 净距校验</span>
+                  </button>
+                </div>
+                <div class="btn-row" style="margin-top:8px;">
+                  <button type="button" class="btn full" id="btnApplyDxfClone" disabled>写入新建克隆 PCB 并跑 DRC</button>
+                </div>
+                <div id="dxfApplyBanner" class="result-banner" hidden></div>
+
+                <div style="margin-top:10px;">
+                  <div class="group-label">净距违规与孔位变更（点击器件可定位）</div>
+                  <ul class="issue-list" id="dxfIssueList" style="max-height:190px;">
+                    <li class="empty" style="padding:14px 8px;">
+                      <p>上传 DXF 并运行校验后，将在此列出 ΔW/ΔH、安装孔增删移及焊盘净距违规。</p>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <div class="surface">
+                <div class="stage-toolbar">
+                  <div class="seg" role="group" aria-label="DXF 改版预览">
+                    <button type="button" data-dxf-view="cad" aria-pressed="true">4 视图预览</button>
+                    <button type="button" data-dxf-view="3d" aria-pressed="false">3D 交互</button>
+                  </div>
+                  <button type="button" class="btn sm" id="btnZoomDxf" disabled>放大查看</button>
+                </div>
+                <div class="stage" id="dxfStage">
+                  <div class="empty">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17l6-6-6-6"/><path d="M20 7l-6 6 6 6"/><path d="M12 4v16"/></svg>
+                    <p>勾选重生成 3D 夹具后，可在此拖拽旋转、爆炸与剖切检视改版后的装配净距。</p>
+                  </div>
+                </div>
+                <div class="kpis" style="margin-top:10px;">
+                  <div class="kpi"><div class="kpi-label">板宽变化 ΔW</div><div class="kpi-val mono" id="kpiDxfDw">--</div></div>
+                  <div class="kpi"><div class="kpi-label">板高变化 ΔH</div><div class="kpi-val mono" id="kpiDxfDh">--</div></div>
+                  <div class="kpi"><div class="kpi-label">安装孔变更</div><div class="kpi-val mono" id="kpiDxfHoles">--</div></div>
+                  <div class="kpi"><div class="kpi-label">净距违规</div><div class="kpi-val mono" id="kpiDxfViolations">--</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -1496,7 +1726,7 @@
       </div>
       <div class="status-line">
         <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
-        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.5.0</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.6.0</span>
       </div>
     </footer>
   </div>
@@ -1515,6 +1745,7 @@
     <div class="dlg-body" id="lightboxBody"></div>
   </dialog>
 
+  <script defer src="./viewer3d.bundle.js"></script>
   <script id="jigcraft-app">
   (() => {
     const BRIDGE_BASE = 'http://127.0.0.1:18765';
@@ -1524,19 +1755,32 @@
       auditIssues: [],
       jigView: 'svg',
       jigAssets: { svg: '', cad: '' },
+      jigViewerBundle: null,
       panelAssets: { svg: '' },
       shellView: 'preview',
       shellAssets: { preview: '', draft: '' },
+      shellViewerBundle: null,
       aiView: 'preview',
       aiAssets: { preview: '', draft: '' },
+      aiViewerBundle: null,
       aiUploadMeshB64: '',
       aiUploadMeshName: '',
       aiUploadImgB64: '',
       aiUploadImgName: '',
+      dxfView: 'cad',
+      dxfAssets: { cad: '' },
+      dxfViewerBundle: null,
+      dxfUploadB64: '',
+      dxfUploadName: '',
+      dxfApplyArgs: null,
       lastOutputDir: '',
       lightboxZoomActual: false,
     };
     const state = window.state;
+    const activeViewers = new Map();
+    const viewerMeshCache = new Map();
+    let lightboxViewerHandle = null;
+    let viewer3dLoadingPromise = null;
 
     const $ = id => document.getElementById(id);
 
@@ -1559,6 +1803,14 @@
         icon.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
       }
       try { localStorage.setItem('jigcraft_theme', theme); } catch {}
+      activeViewers.forEach(entry => {
+        if (entry && entry.ctrl && typeof entry.ctrl.setTheme === 'function') {
+          entry.ctrl.setTheme(theme === 'dark' ? 'dark' : 'light');
+        }
+      });
+      if (lightboxViewerHandle && typeof lightboxViewerHandle.setTheme === 'function') {
+        lightboxViewerHandle.setTheme(theme === 'dark' ? 'dark' : 'light');
+      }
     }
 
     function initTheme() {
@@ -1812,14 +2064,235 @@
       });
     });
 
+    /* Interactive 3D Viewer loader & reusable stage */
+    async function fetchRemoteText(path) {
+      const api = getEda();
+      const url = `${BRIDGE_BASE}${path}`;
+      if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
+        const resp = await api.sys_ClientUrl.request(url, 'GET');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return await resp.text();
+      }
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.text();
+    }
+
+    async function ensureViewer3DLoaded() {
+      if (window.JigCraftViewer3D && typeof window.JigCraftViewer3D.createViewer === 'function') {
+        return window.JigCraftViewer3D;
+      }
+      if (!viewer3dLoadingPromise) {
+        viewer3dLoadingPromise = (async () => {
+          const code = await fetchRemoteText(`/ui/viewer3d.js?t=${Date.now()}`);
+          const fn = new Function(code);
+          fn();
+          if (!window.JigCraftViewer3D) {
+            throw new Error('viewer3d.bundle.js 加载后未注册 JigCraftViewer3D');
+          }
+          return window.JigCraftViewer3D;
+        })().catch(err => {
+          viewer3dLoadingPromise = null;
+          throw err;
+        });
+      }
+      return viewer3dLoadingPromise;
+    }
+
+    function base64ToArrayBuffer(b64) {
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i += 1) bytes[i] = bin.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    async function fetchBundleParts(bundle) {
+      if (!bundle || !bundle.token || !Array.isArray(bundle.parts)) return [];
+      const out = [];
+      for (const p of bundle.parts) {
+        const cacheKey = `${bundle.token}:${p.key}`;
+        let buf = viewerMeshCache.get(cacheKey);
+        if (!buf) {
+          const data = await requestBridge(`/api/viewer-mesh?token=${encodeURIComponent(bundle.token)}&part=${encodeURIComponent(p.key)}&encoding=base64`, 'GET');
+          buf = base64ToArrayBuffer(data.b64 || '');
+          viewerMeshCache.set(cacheKey, buf);
+        }
+        out.push({
+          key: p.key,
+          label: p.label,
+          color: p.color,
+          explodeDir: Number(p.explode_dir || 0),
+          opacity: p.key === 'mold_top' ? 0.72 : 1,
+          buffer: buf.slice(0),
+        });
+      }
+      return out;
+    }
+
+    function disposeStageViewer(stageEl) {
+      if (!stageEl || !stageEl.id) return;
+      const prev = activeViewers.get(stageEl.id);
+      if (prev && prev.ctrl && typeof prev.ctrl.dispose === 'function') {
+        prev.ctrl.dispose();
+      }
+      activeViewers.delete(stageEl.id);
+    }
+
+    async function mountViewerBundle(stageEl, zoomBtn, bundle, title, fallbackImg) {
+      if (!stageEl) return null;
+      disposeStageViewer(stageEl);
+      if (!bundle || !bundle.token || !bundle.parts || bundle.parts.length === 0) {
+        stageEl.classList.remove('has-image');
+        stageEl.onclick = null;
+        if (zoomBtn) zoomBtn.disabled = true;
+        stageEl.innerHTML = '<div class="empty"><p>当前结果暂未包含 3D 网格，请先生成 3D 夹具或外壳。</p></div>';
+        return null;
+      }
+      stageEl.classList.remove('has-image');
+      stageEl.onclick = null;
+      stageEl.innerHTML = '<div class="skeleton" aria-label="正在加载 3D 交互模型"></div>';
+
+      try {
+        const lib = await ensureViewer3DLoaded();
+        if (!lib.isWebGLAvailable()) {
+          if (fallbackImg) {
+            renderStageImage(stageEl, zoomBtn, fallbackImg, title);
+            setStatus('当前渲染环境不支持 WebGL，已自动回退显示 4 视图工程图');
+          } else {
+            stageEl.innerHTML = '<div class="empty"><p>当前环境不支持 WebGL，无法启动 3D 交互视口。</p></div>';
+          }
+          return null;
+        }
+        const loadedParts = await fetchBundleParts(bundle);
+        const wrap = document.createElement('div');
+        wrap.className = 'viewer3d-wrap';
+        const host = document.createElement('div');
+        host.className = 'viewer3d-host';
+        const bar = document.createElement('div');
+        bar.className = 'viewer3d-bar';
+
+        const row1 = document.createElement('div');
+        row1.className = 'viewer3d-row';
+        row1.innerHTML = `
+          <label class="viewer3d-ctrl"><span>爆炸</span><input type="range" min="0" max="24" step="1" value="0" data-v3d="explode" /><span class="mono" data-v3d="explodeVal">0mm</span></label>
+          <label class="viewer3d-ctrl"><span>剖切</span><select data-v3d="clipAxis"><option value="none">关闭</option><option value="z">Z 水平</option><option value="x">X 纵向</option></select><input type="range" min="0" max="100" step="1" value="100" data-v3d="clipPos" disabled /></label>
+          <button type="button" class="btn sm" data-v3d="wire" aria-pressed="false">线框</button>
+          <button type="button" class="btn sm" data-v3d="reset">复位</button>
+        `;
+        const row2 = document.createElement('div');
+        row2.className = 'viewer3d-row';
+        const chipsWrap = document.createElement('div');
+        chipsWrap.className = 'viewer3d-chips';
+        row2.appendChild(chipsWrap);
+        bar.appendChild(row1);
+        bar.appendChild(row2);
+
+        wrap.appendChild(host);
+        wrap.appendChild(bar);
+        stageEl.innerHTML = '';
+        stageEl.appendChild(wrap);
+
+        const hint = document.createElement('span');
+        hint.className = 'viewer3d-hint';
+        hint.textContent = '左键旋转 · 滚轮缩放 · 右键平移';
+        host.appendChild(hint);
+
+        const curTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        const ctrl = lib.createViewer(host, { theme: curTheme });
+        host.appendChild(hint);
+        ctrl.loadParts(loadedParts);
+
+        for (const p of loadedParts) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'viewer3d-chip';
+          chip.setAttribute('aria-pressed', 'true');
+          chip.innerHTML = `<span class="viewer3d-swatch" style="background:${escapeHtml(p.color)};"></span><span>${escapeHtml(p.label)}</span>`;
+          chip.addEventListener('click', () => {
+            const next = chip.getAttribute('aria-pressed') !== 'true';
+            chip.setAttribute('aria-pressed', String(next));
+            ctrl.setPartVisible(p.key, next);
+          });
+          chipsWrap.appendChild(chip);
+        }
+
+        const explodeEl = row1.querySelector('[data-v3d="explode"]');
+        const explodeVal = row1.querySelector('[data-v3d="explodeVal"]');
+        const clipAxisEl = row1.querySelector('[data-v3d="clipAxis"]');
+        const clipPosEl = row1.querySelector('[data-v3d="clipPos"]');
+        const wireBtn = row1.querySelector('[data-v3d="wire"]');
+        const resetBtn = row1.querySelector('[data-v3d="reset"]');
+
+        explodeEl.addEventListener('input', () => {
+          const v = Number(explodeEl.value || 0);
+          explodeVal.textContent = `${v}mm`;
+          ctrl.setExplode(v);
+        });
+        const updateClip = () => {
+          const axis = clipAxisEl.value;
+          clipPosEl.disabled = axis === 'none';
+          ctrl.setClip(axis, Number(clipPosEl.value || 100) / 100);
+        };
+        clipAxisEl.addEventListener('change', updateClip);
+        clipPosEl.addEventListener('input', updateClip);
+        wireBtn.addEventListener('click', () => {
+          const next = wireBtn.getAttribute('aria-pressed') !== 'true';
+          wireBtn.setAttribute('aria-pressed', String(next));
+          ctrl.setWireframe(next);
+        });
+        resetBtn.addEventListener('click', () => ctrl.resetCamera());
+
+        const handle = { ctrl, bundle, explodeEl, explodeVal, clipAxisEl, clipPosEl, wireBtn };
+        if (stageEl.id) activeViewers.set(stageEl.id, handle);
+        if (zoomBtn) {
+          zoomBtn.disabled = false;
+          zoomBtn.onclick = () => open3DLightbox(bundle, title);
+        }
+        return handle;
+      } catch (err) {
+        if (fallbackImg) {
+          renderStageImage(stageEl, zoomBtn, fallbackImg, title);
+          setStatus(`3D 视口加载失败，已回退 2D 工程图: ${err && err.message ? err.message : String(err)}`, 'err');
+        } else {
+          stageEl.innerHTML = `<div class="empty"><p>3D 视口加载失败: ${escapeHtml(err && err.message ? err.message : String(err))}</p></div>`;
+        }
+        return null;
+      }
+    }
+
+    async function open3DLightbox(bundle, title) {
+      if (!bundle) return;
+      if (lightboxViewerHandle && typeof lightboxViewerHandle.dispose === 'function') {
+        lightboxViewerHandle.dispose();
+        lightboxViewerHandle = null;
+      }
+      $('lightboxTitle').textContent = title || '3D 交互高清预览';
+      $('btnToggleZoom').hidden = true;
+      const body = $('lightboxBody');
+      body.classList.remove('zoom-actual');
+      body.classList.add('has-3d');
+      body.innerHTML = '';
+      const dlgStage = document.createElement('div');
+      dlgStage.style.width = '100%';
+      dlgStage.style.height = '100%';
+      dlgStage.style.display = 'flex';
+      body.appendChild(dlgStage);
+      lightbox.showModal();
+      const handle = await mountViewerBundle(dlgStage, null, bundle, title, '');
+      lightboxViewerHandle = handle ? handle.ctrl : null;
+    }
+
     /* Stage rendering & Lightbox */
     function setStageLoading(stageEl) {
+      disposeStageViewer(stageEl);
       stageEl.classList.remove('has-image');
       stageEl.onclick = null;
       stageEl.innerHTML = '<div class="skeleton" aria-label="正在生成预览"></div>';
     }
 
     function renderStageImage(stageEl, zoomBtn, dataUri, title) {
+      disposeStageViewer(stageEl);
       if (!dataUri) {
         stageEl.classList.remove('has-image');
         stageEl.onclick = null;
@@ -1846,12 +2319,25 @@
     }
 
     const lightbox = $('lightboxDialog');
+    lightbox.addEventListener('close', () => {
+      if (lightboxViewerHandle && typeof lightboxViewerHandle.dispose === 'function') {
+        lightboxViewerHandle.dispose();
+        lightboxViewerHandle = null;
+      }
+      $('lightboxBody').classList.remove('has-3d');
+      $('btnToggleZoom').hidden = false;
+    });
     function openLightbox(src, title) {
       if (!src) return;
+      if (lightboxViewerHandle && typeof lightboxViewerHandle.dispose === 'function') {
+        lightboxViewerHandle.dispose();
+        lightboxViewerHandle = null;
+      }
       state.lightboxZoomActual = false;
+      $('btnToggleZoom').hidden = false;
       $('lightboxTitle').textContent = title || '工程图高清预览';
       const body = $('lightboxBody');
-      body.classList.remove('zoom-actual');
+      body.classList.remove('zoom-actual', 'has-3d');
       body.innerHTML = '';
       const img = document.createElement('img');
       img.src = src;
@@ -1952,13 +2438,31 @@
       });
     });
 
+    document.querySelectorAll('[data-jig-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.jigView = btn.dataset.jigView;
+        document.querySelectorAll('[data-jig-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        if (state.jigView === '3d') {
+          mountViewerBundle($('jigStage'), $('btnZoomJig'), state.jigViewerBundle, '单板针床 3D 交互预览', state.jigAssets.cad);
+        } else {
+          const src = state.jigAssets[state.jigView];
+          const title = state.jigView === 'svg' ? '单板针床 2D 镜像核验 SVG' : '单板针床 4 视图预览';
+          if (src) renderStageImage($('jigStage'), $('btnZoomJig'), src, title);
+        }
+      });
+    });
+
     document.querySelectorAll('[data-shell-view]').forEach(btn => {
       btn.addEventListener('click', () => {
         state.shellView = btn.dataset.shellView;
         document.querySelectorAll('[data-shell-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-        const src = state.shellAssets[state.shellView];
-        const title = state.shellView === 'preview' ? '外壳与装配 4 视图预览' : '拔模角与倒扣热力图';
-        if (src) renderStageImage($('shellStage'), $('btnZoomShell'), src, title);
+        if (state.shellView === '3d') {
+          mountViewerBundle($('shellStage'), $('btnZoomShell'), state.shellViewerBundle, '异形外壳 3D 交互预览', state.shellAssets.preview);
+        } else {
+          const src = state.shellAssets[state.shellView];
+          const title = state.shellView === 'preview' ? '外壳与装配 4 视图预览' : '拔模角与倒扣热力图';
+          if (src) renderStageImage($('shellStage'), $('btnZoomShell'), src, title);
+        }
       });
     });
 
@@ -1966,9 +2470,25 @@
       btn.addEventListener('click', () => {
         state.aiView = btn.dataset.aiView;
         document.querySelectorAll('[data-ai-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-        const src = state.aiAssets[state.aiView];
-        const title = state.aiView === 'preview' ? 'AI 3D 塑壳 4 视图预览' : 'AI 3D 塑壳拔模热力图';
-        if (src) renderStageImage($('aiStage'), $('btnZoomAi'), src, title);
+        if (state.aiView === '3d') {
+          mountViewerBundle($('aiStage'), $('btnZoomAi'), state.aiViewerBundle, 'AI 3D 塑壳交互预览', state.aiAssets.preview);
+        } else {
+          const src = state.aiAssets[state.aiView];
+          const title = state.aiView === 'preview' ? 'AI 3D 塑壳 4 视图预览' : 'AI 3D 塑壳拔模热力图';
+          if (src) renderStageImage($('aiStage'), $('btnZoomAi'), src, title);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-dxf-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.dxfView = btn.dataset.dxfView;
+        document.querySelectorAll('[data-dxf-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        if (state.dxfView === '3d') {
+          mountViewerBundle($('dxfStage'), $('btnZoomDxf'), state.dxfViewerBundle, 'DXF 改版 3D 夹具交互预览', state.dxfAssets.cad);
+        } else if (state.dxfAssets.cad) {
+          renderStageImage($('dxfStage'), $('btnZoomDxf'), state.dxfAssets.cad, 'DXF 改版 4 视图预览');
+        }
       });
     });
 
@@ -2030,9 +2550,14 @@
       updateTelemetry(data.board);
       state.jigAssets.svg = data.overlay_svg_b64 ? `data:image/svg+xml;base64,${data.overlay_svg_b64}` : '';
       state.jigAssets.cad = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
-      state.jigView = state.jigAssets[state.jigView] ? state.jigView : (state.jigAssets.svg ? 'svg' : 'cad');
-      document.querySelectorAll('[data-jig-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.jigView === state.jigView)));
-      renderStageImage($('jigStage'), $('btnZoomJig'), state.jigAssets[state.jigView], state.jigView === 'svg' ? '单板针床 2D 镜像核验 SVG' : '单板针床 3D 治具预览');
+      state.jigViewerBundle = data.viewer_bundle || null;
+      if (state.jigView === '3d' && state.jigViewerBundle) {
+        mountViewerBundle($('jigStage'), $('btnZoomJig'), state.jigViewerBundle, '单板针床 3D 交互预览', state.jigAssets.cad);
+      } else {
+        state.jigView = state.jigAssets[state.jigView] ? state.jigView : (state.jigAssets.svg ? 'svg' : 'cad');
+        document.querySelectorAll('[data-jig-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.jigView === state.jigView)));
+        renderStageImage($('jigStage'), $('btnZoomJig'), state.jigAssets[state.jigView], state.jigView === 'svg' ? '单板针床 2D 镜像核验 SVG' : '单板针床 4 视图预览');
+      }
 
       $('kpiJigProbes').textContent = `${data.probe_count} / ${data.target_net_count}`;
       $('kpiJigCov').textContent = `${Math.round(Number(data.coverage_ratio || 0) * 100)}%`;
@@ -2056,6 +2581,109 @@
       }
       setDeliverables(data.output_dir, data.files);
       setStatus(`针床规划完成: 命中 ${data.probe_count}/${data.target_net_count} (${Math.round(Number(data.coverage_ratio || 0) * 100)}%)`, data.ok ? 'ok' : 'err');
+    }));
+
+    /* Non-destructive 1:1 mirrored carrier PCB creator in JLCEDA */
+    async function createCarrierPcbInEda(api, args) {
+      let curProj = null;
+      try { curProj = await api.dmt_Project.getCurrentProjectInfo(); } catch {}
+      const projectUuid = args.projectUuid || (curProj && curProj.uuid) || '';
+      const carrierName = args.carrierName;
+      const existingPcbs = await api.dmt_Pcb.getAllPcbsInfo();
+      for (const p of existingPcbs || []) {
+        if (p.name === carrierName) {
+          await api.dmt_Pcb.deletePcb(p.uuid);
+          if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
+        }
+      }
+      const pcbUuid = await api.dmt_Pcb.createPcb();
+      if (!pcbUuid) throw new Error('dmt_Pcb.createPcb() 返回空');
+      if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
+      await api.dmt_Pcb.modifyPcbName(pcbUuid, carrierName);
+      if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
+      const tabId = await api.dmt_EditorControl.openDocument(pcbUuid);
+      if (tabId) await api.dmt_EditorControl.waitForDocumentReady(tabId, 60000);
+
+      const ob = args.outlineMil;
+      let outlinePoly = (args.outlinePolyFlat && args.outlinePolyFlat.length >= 8)
+        ? api.pcb_MathPolygon.createPolygon(args.outlinePolyFlat)
+        : null;
+      if (!outlinePoly) outlinePoly = api.pcb_MathPolygon.createPolygon(['R', ob.xLeft, ob.yTop, ob.w, ob.h, 0, ob.r]);
+      await api.pcb_PrimitivePolyline.create('', 11, outlinePoly, 10, false);
+
+      const db = args.dutRefMil;
+      let dutRefPoly = (args.dutRefPolyFlat && args.dutRefPolyFlat.length >= 8)
+        ? api.pcb_MathPolygon.createPolygon(args.dutRefPolyFlat)
+        : null;
+      if (!dutRefPoly) dutRefPoly = api.pcb_MathPolygon.createPolygon(['R', db.xLeft, db.yTop, db.w, db.h, 0, db.r]);
+      await api.pcb_PrimitivePolyline.create('', 3, dutRefPoly, 8, false);
+
+      for (const mh of args.mountingHolesMil || []) {
+        await api.pcb_PrimitivePad.create(12, mh.label, mh.x, mh.y, 0, ['ELLIPSE', 197, 197], '', ['ROUND', 126], 0, 0, 0, false, 0);
+      }
+      for (const pr of args.probesMil || []) {
+        await api.pcb_PrimitivePad.create(12, pr.padNumber, pr.x, pr.y, 0, ['ELLIPSE', pr.padDiaMil, pr.padDiaMil], pr.net, ['ROUND', pr.drillDiaMil], 0, 0, 0, true, 0);
+      }
+      for (const hp of args.headerPadsMil || []) {
+        await api.pcb_PrimitivePad.create(12, hp.padNumber, hp.x, hp.y, 0, ['RECT', 67, 67], hp.net, ['ROUND', 39.4], 0, 0, 0, true, 0);
+      }
+      for (const sp of args.silkscreenSpecs || []) {
+        try {
+          await api.pcb_PrimitiveString.create(3, sp.xMil, sp.yMil, sp.text, 'default', sp.fontSize, sp.lineWidth, sp.alignMode, sp.rotation, false, 0, false, false);
+        } catch {}
+      }
+      try { await api.dmt_Project.saveProject(); } catch {}
+      let routeNote = '未自动布线';
+      if (args.runAutoroute && api.pcb_Autoroute && typeof api.pcb_Autoroute.start === 'function') {
+        try {
+          const rr = await api.pcb_Autoroute.start();
+          routeNote = rr ? `布通 ${rr.successNetsCount ?? '?'}/${rr.totalNetsCount ?? '?'}` : '已触发自动布线';
+        } catch (re) {
+          routeNote = `自动布线跳过 (${re && re.message ? re.message : re})`;
+        }
+      }
+      const drcOk = await api.pcb_Drc.check(true, false, false);
+      const drcRaw = await api.pcb_Drc.check(true, false, true);
+      const drcViolations = Array.isArray(drcRaw) ? drcRaw.length : 0;
+      try { await api.dmt_Project.saveProject(); } catch {}
+      return { pcbUuid, carrierName, drcOk: Boolean(drcOk), drcViolations, routeNote };
+    }
+
+    $('btnGenCarrierPcb').addEventListener('click', () => runWithBusy($('btnGenCarrierPcb'), '生成底板中...', async () => {
+      setStatus('正在计算 1:1 镜像测试底板几何与丝印...');
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/plan-carrier-pcb', 'POST', {
+        snapshot,
+        probe_type: $('jigProbeType').value,
+        nets: $('jigNets').value.trim() || null,
+        allow_vias: $('jigAllowVias').checked,
+        allow_downgrade: $('jigAllowDowngrade').checked,
+        margin_mm: Number($('carrierMargin').value || 8),
+        outline_mode: $('carrierOutlineMode').value,
+        run_autoroute: $('carrierAutoroute').checked,
+      });
+      updateTelemetry(data.board);
+      if (data.overlay_svg_b64) {
+        state.jigAssets.svg = `data:image/svg+xml;base64,${data.overlay_svg_b64}`;
+        if (state.jigView === 'svg') {
+          renderStageImage($('jigStage'), $('btnZoomJig'), state.jigAssets.svg, '测试底板 2D 镜像核验 SVG');
+        }
+      }
+      setDeliverables(data.output_dir, data.files);
+      const banner = $('carrierBanner');
+      banner.hidden = false;
+      const api = getEda();
+      if (api && api.dmt_Pcb && typeof api.dmt_Pcb.createPcb === 'function') {
+        setStatus(`正在嘉立创EDA新建测试底板 ${data.carrier_name}...`);
+        const live = await createCarrierPcbInEda(api, data.eda_args);
+        banner.className = 'result-banner ' + (live.drcOk ? 'ok' : 'warn');
+        banner.textContent = `已新建 ${live.carrierName} | ${data.probe_count} 针 · ${live.routeNote} · DRC=${live.drcOk ? '0 违规通过' : `${live.drcViolations} 项违规`}`;
+        setStatus(`测试底板已写入嘉立创EDA: ${live.carrierName}`, live.drcOk ? 'ok' : 'err');
+      } else {
+        banner.className = 'result-banner ok';
+        banner.textContent = `已就绪 ${data.carrier_name}（${data.probe_count} 针 · ${data.outline_mode}）— 在嘉立创EDA内打开即可一键建板`;
+        setStatus(`测试底板规划完成（独立预览模式）: ${data.carrier_name}`, 'ok');
+      }
     }));
 
     $('btnRunPanel').addEventListener('click', () => runWithBusy($('btnRunPanel'), '展开拼板中...', async () => {
@@ -2245,12 +2873,17 @@
       updateTelemetry(data.board);
       state.shellAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
       state.shellAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';
-      renderStageImage(
-        $('shellStage'),
-        $('btnZoomShell'),
-        state.shellAssets[state.shellView] || state.shellAssets.preview,
-        state.shellView === 'draft' ? '拔模角与倒扣热力图' : '外壳与装配 4 视图预览',
-      );
+      state.shellViewerBundle = data.viewer_bundle || null;
+      if (state.shellView === '3d' && state.shellViewerBundle) {
+        mountViewerBundle($('shellStage'), $('btnZoomShell'), state.shellViewerBundle, '异形外壳 3D 交互预览', state.shellAssets.preview);
+      } else {
+        renderStageImage(
+          $('shellStage'),
+          $('btnZoomShell'),
+          state.shellAssets[state.shellView] || state.shellAssets.preview,
+          state.shellView === 'draft' ? '拔模角与倒扣热力图' : '外壳与装配 4 视图预览',
+        );
+      }
       const okEl = $('kpiShellOk');
       okEl.textContent = data.ok ? 'PASS' : 'FAIL';
       okEl.className = 'kpi-val ' + (data.ok ? 'ok' : 'err');
@@ -2312,12 +2945,17 @@
       updateTelemetry(data.board);
       state.aiAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
       state.aiAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';
-      renderStageImage(
-        $('aiStage'),
-        $('btnZoomAi'),
-        state.aiAssets[state.aiView] || state.aiAssets.preview,
-        state.aiView === 'draft' ? 'AI 3D 塑壳拔模热力图' : 'AI 3D 塑壳 4 视图预览',
-      );
+      state.aiViewerBundle = data.viewer_bundle || null;
+      if (state.aiView === '3d' && state.aiViewerBundle) {
+        mountViewerBundle($('aiStage'), $('btnZoomAi'), state.aiViewerBundle, 'AI 3D 塑壳交互预览', state.aiAssets.preview);
+      } else {
+        renderStageImage(
+          $('aiStage'),
+          $('btnZoomAi'),
+          state.aiAssets[state.aiView] || state.aiAssets.preview,
+          state.aiView === 'draft' ? 'AI 3D 塑壳拔模热力图' : 'AI 3D 塑壳 4 视图预览',
+        );
+      }
       $('kpiAiFaces').textContent = String(data.faces_raw ?? '--');
       const wtEl = $('kpiAiWatertight');
       wtEl.textContent = data.raw_watertight ? '水密' : '已自动修补';
@@ -2327,6 +2965,174 @@
       $('kpiAiUndercut').textContent = dr.undercut_area_ratio != null ? `${(Number(dr.undercut_area_ratio) * 100).toFixed(2)}%` : '--';
       setDeliverables(data.output_dir, data.files);
       setStatus(`AI 3D 塑壳编译完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉 ${Number(data.interference_mm3 ?? 0).toFixed(4)} mm³`, data.ok ? 'ok' : 'err');
+    }));
+
+    /* DXF Roundtrip Sync */
+    async function handleDxfFile(file) {
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.dxf')) {
+        setStatus('仅支持 .dxf 文件', 'err');
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        setStatus('DXF 文件超过 10MB 限制', 'err');
+        return;
+      }
+      const b64 = await readFileAsBase64(file);
+      state.dxfUploadB64 = b64;
+      state.dxfUploadName = file.name;
+      $('dxfDropLabel').textContent = `已选: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+      $('btnClearDxf').hidden = false;
+      setStatus(`已载入改版 DXF: ${file.name}`, 'ok');
+    }
+    $('dxfFile').addEventListener('change', e => handleDxfFile(e.target.files && e.target.files[0]));
+    $('btnClearDxf').addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      state.dxfUploadB64 = '';
+      state.dxfUploadName = '';
+      $('dxfFile').value = '';
+      $('dxfDropLabel').textContent = '点击选择或拖入改版 .dxf 文件（最大 10MB）';
+      $('btnClearDxf').hidden = true;
+    });
+    const dxfDrop = $('dxfDrop');
+    dxfDrop.addEventListener('dragover', e => { e.preventDefault(); dxfDrop.classList.add('dragover'); });
+    dxfDrop.addEventListener('dragleave', () => dxfDrop.classList.remove('dragover'));
+    dxfDrop.addEventListener('drop', e => {
+      e.preventDefault();
+      dxfDrop.classList.remove('dragover');
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleDxfFile(f);
+    });
+
+    function renderDxfIssues(diff) {
+      const list = $('dxfIssueList');
+      list.innerHTML = '';
+      const holes = (diff && diff.hole_changes) || [];
+      const viols = (diff && diff.clearance_violations) || [];
+      if (holes.length === 0 && viols.length === 0) {
+        list.innerHTML = '<li class="empty" style="padding:14px 8px;"><p>几何 diff 与净距校验全部通过，无安装孔变更或违规项。</p></li>';
+        return;
+      }
+      for (const v of viols) {
+        const li = document.createElement('li');
+        li.className = 'issue-item';
+        const des = v.designator || '';
+        li.innerHTML = `<div class="issue-main"><span class="badge error">${escapeHtml(des || v.net || v.kind)}</span><span class="issue-text">${escapeHtml(v.message)}</span></div><span class="issue-loc">${des ? '点击定位' : `${Number(v.distance_mm || 0).toFixed(2)}mm`}</span>`;
+        if (des) li.addEventListener('click', () => locateDesignator(des));
+        list.appendChild(li);
+      }
+      for (const h of holes) {
+        const li = document.createElement('li');
+        li.className = 'issue-item';
+        li.style.cursor = 'default';
+        const dTxt = h.delta_mm ? ` Δ(${Number(h.delta_mm[0]).toFixed(2)}, ${Number(h.delta_mm[1]).toFixed(2)})mm` : '';
+        li.innerHTML = `<div class="issue-main"><span class="badge warning">${escapeHtml(h.kind)}</span><span class="issue-text">安装孔 ${escapeHtml(h.hole_id)} Ø${Number(h.diameter_mm || 0).toFixed(2)}mm${escapeHtml(dTxt)}</span></div>`;
+        list.appendChild(li);
+      }
+    }
+
+    function applyDxfResult(data) {
+      const diff = data.diff || {};
+      const dw = Number(diff.delta_width_mm || 0);
+      const dh = Number(diff.delta_height_mm || 0);
+      const holeCount = (diff.hole_changes || []).length;
+      const vCount = (diff.clearance_violations || []).length;
+      $('kpiDxfDw').textContent = `${dw >= 0 ? '+' : ''}${dw.toFixed(2)} mm`;
+      $('kpiDxfDh').textContent = `${dh >= 0 ? '+' : ''}${dh.toFixed(2)} mm`;
+      $('kpiDxfHoles').textContent = String(holeCount);
+      const vEl = $('kpiDxfViolations');
+      vEl.textContent = String(vCount);
+      vEl.className = 'kpi-val mono ' + (vCount > 0 ? 'err' : 'ok');
+      renderDxfIssues(diff);
+
+      state.dxfApplyArgs = data.live_apply_args || null;
+      $('btnApplyDxfClone').disabled = !state.dxfApplyArgs;
+      state.dxfAssets.cad = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
+      state.dxfViewerBundle = data.viewer_bundle || null;
+      if (state.dxfView === '3d' && state.dxfViewerBundle) {
+        mountViewerBundle($('dxfStage'), $('btnZoomDxf'), state.dxfViewerBundle, 'DXF 改版 3D 夹具交互预览', state.dxfAssets.cad);
+      } else if (state.dxfAssets.cad) {
+        renderStageImage($('dxfStage'), $('btnZoomDxf'), state.dxfAssets.cad, 'DXF 改版 4 视图预览');
+      }
+      setDeliverables(data.output_dir, data.files);
+    }
+
+    $('btnRunDxfSync').addEventListener('click', () => runWithBusy($('btnRunDxfSync'), '校验 DXF 中...', async () => {
+      if (!state.dxfUploadB64) {
+        setStatus('请先拖入或选择改版后的 .dxf 文件', 'err');
+        return;
+      }
+      setStatus('正在解析改版 DXF、执行净距校验并按需重生成 3D...');
+      if ($('dxfRegen3d').checked) setStageLoading($('dxfStage'));
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/sync-dxf', 'POST', {
+        snapshot,
+        dxf_b64: state.dxfUploadB64,
+        dxf_filename: state.dxfUploadName || 'modified_layout.dxf',
+        regenerate_3d: $('dxfRegen3d').checked,
+        clone_name: $('dxfCloneName').value.trim() || null,
+      });
+      updateTelemetry(data.board);
+      applyDxfResult(data);
+      const api = getEda();
+      if (api && data.highlight_designators && data.highlight_designators.length > 0) {
+        try {
+          await api.pcb_SelectControl.doCrossProbeSelect(data.highlight_designators, [], [], true, true);
+        } catch {}
+      }
+      const vLen = (data.diff && data.diff.clearance_violations ? data.diff.clearance_violations.length : 0);
+      setStatus(`DXF 校验完成: ${data.ok ? 'PASS' : `发现 ${vLen} 项净距违规`}`, data.ok ? 'ok' : 'err');
+    }));
+
+    $('btnApplyDxfClone').addEventListener('click', () => runWithBusy($('btnApplyDxfClone'), '写入克隆板...', async () => {
+      const args = state.dxfApplyArgs;
+      if (!args) {
+        setStatus('请先执行 DXF 净距校验', 'err');
+        return;
+      }
+      const api = getEda();
+      const banner = $('dxfApplyBanner');
+      banner.hidden = false;
+      if (!api || !api.dmt_Pcb || typeof api.dmt_Pcb.createPcb !== 'function') {
+        banner.className = 'result-banner ok';
+        banner.textContent = `克隆 PCB 数据已就绪（${args.pcbName}），请在嘉立创EDA内打开面板一键写入`;
+        setStatus('当前为独立预览模式，未连接嘉立创EDA画布');
+        return;
+      }
+      let curProj = null;
+      try { curProj = await api.dmt_Project.getCurrentProjectInfo(); } catch {}
+      const projectUuid = args.projectUuid || (curProj && curProj.uuid) || '';
+      const existing = await api.dmt_Pcb.getAllPcbsInfo();
+      for (const p of existing || []) {
+        if (p.name === args.pcbName) {
+          await api.dmt_Pcb.deletePcb(p.uuid);
+          if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
+        }
+      }
+      const pcbUuid = await api.dmt_Pcb.createPcb();
+      if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
+      await api.dmt_Pcb.modifyPcbName(pcbUuid, args.pcbName);
+      if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
+      const tabId = await api.dmt_EditorControl.openDocument(pcbUuid);
+      if (tabId) await api.dmt_EditorControl.waitForDocumentReady(tabId, 60000);
+      let poly = api.pcb_MathPolygon.createPolygon(args.outlinePolyFlat);
+      if (!poly) poly = api.pcb_MathPolygon.createPolygon(['R', args.outlineRectMil.xLeft, args.outlineRectMil.yTop, args.outlineRectMil.w, args.outlineRectMil.h, 0, 0]);
+      await api.pcb_PrimitivePolyline.create('', 11, poly, 10, false);
+      for (const pad of args.padsMil || []) {
+        const layer = pad.holeMil > 0 ? 12 : (pad.layerId === 1 ? 1 : 2);
+        await api.pcb_PrimitivePad.create(layer, pad.padNumber, pad.xMil, pad.yMil, 0, ['ELLIPSE', pad.wMil, pad.hMil], pad.net, pad.holeMil > 0 ? ['ROUND', pad.holeMil] : undefined, 0, 0, 0, true, 0);
+      }
+      for (const mh of args.holesMil || []) {
+        await api.pcb_PrimitivePad.create(12, mh.id, mh.xMil, mh.yMil, 0, ['ELLIPSE', mh.diaMil, mh.diaMil], '', ['ROUND', mh.diaMil], 0, 0, 0, false, 0);
+      }
+      try { await api.dmt_Project.saveProject(); } catch {}
+      const drcOk = await api.pcb_Drc.check(true, false, false);
+      const drcRaw = await api.pcb_Drc.check(true, false, true);
+      const viols = Array.isArray(drcRaw) ? drcRaw.length : 0;
+      banner.className = 'result-banner ' + (drcOk ? 'ok' : 'warn');
+      banner.textContent = `已写入克隆板 ${args.pcbName} | DRC=${drcOk ? '0 违规通过' : `${viols} 项违规`}`;
+      setStatus(`克隆 PCB 已新建: ${args.pcbName}`, drcOk ? 'ok' : 'err');
     }));
 
     $('btnCheckBridge').addEventListener('click', refreshTelemetry);
@@ -2343,6 +3149,8 @@
       updateTelemetry,
       renderStageImage,
       openLightbox,
+      mountViewerBundle,
+      applyDxfResult,
       setDeliverables,
       setStatus,
       applyTheme,
