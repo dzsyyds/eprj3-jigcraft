@@ -383,18 +383,23 @@
       const api = getEda();
       const url = `${base}${path}`;
       const bodyStr = JSON.stringify(bodyObj);
+      let resp;
       if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
-        const resp = await api.sys_ClientUrl.request(url, 'POST', bodyStr, {
+        resp = await api.sys_ClientUrl.request(url, 'POST', bodyStr, {
           headers: { 'Content-Type': 'application/json' },
         });
-        return JSON.parse(await resp.text());
+      } else {
+        resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr,
+        });
       }
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: bodyStr,
-      });
-      return await resp.json();
+      const data = JSON.parse(await resp.text());
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      return data;
     }
 
     async function locateDesignator(designator) {

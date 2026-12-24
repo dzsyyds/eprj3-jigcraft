@@ -105,3 +105,52 @@ def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
         srv.shutdown()
         srv.server_close()
         t.join(timeout=3)
+
+
+def test_bridge_server_chunked_transfer_encoding() -> None:
+    """回归测试：嘉立创EDA V4 (Electron 41) 使用 Transfer-Encoding: chunked 无 Content-Length 发送 POST。"""
+    import socket
+
+    srv = create_bridge_server("127.0.0.1", 0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        payload = json.dumps({"snapshot": _sample_snapshot()}).encode("utf-8")
+        # 分两段 chunk 发送
+        mid = len(payload) // 2
+        c1, c2 = payload[:mid], payload[mid:]
+        chunked_body = (
+            f"{len(c1):x}\r\n".encode("ascii")
+            + c1
+            + b"\r\n"
+            + f"{len(c2):x}\r\n".encode("ascii")
+            + c2
+            + b"\r\n0\r\n\r\n"
+        )
+        req = (
+            b"POST /api/audit HTTP/1.1\r\n"
+            + f"Host: 127.0.0.1:{port}\r\n".encode("ascii")
+            + b"Content-Type: application/json\r\n"
+            + b"Transfer-Encoding: chunked\r\n"
+            + b"Connection: close\r\n\r\n"
+            + chunked_body
+        )
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            sock.sendall(req)
+            chunks: list[bytes] = []
+            while True:
+                buf = sock.recv(4096)
+                if not buf:
+                    break
+                chunks.append(buf)
+        raw = b"".join(chunks).decode("utf-8")
+        head, _, body = raw.partition("\r\n\r\n")
+        assert "200 OK" in head
+        data = json.loads(body)
+        assert data["ok"] is True
+        assert data["project_name"] == "BridgeTestBoard"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=3)

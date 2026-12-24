@@ -194,12 +194,20 @@ export async function runLocalAudit(): Promise<void> {
 		);
 		const data = JSON.parse(await resp.text()) as {
 			ok: boolean;
-			project_name: string;
-			error_count: number;
-			warning_count: number;
+			error?: string;
+			project_name?: string;
+			error_count?: number;
+			warning_count?: number;
 			highlight_designators?: string[];
-			issues: Array<{ severity: string; designator?: string; message: string }>;
+			issues?: Array<{ severity: string; designator?: string; message: string }>;
 		};
+		if (!resp.ok || data.error) {
+			eda.sys_Dialog.showInformationMessage(
+				`审计服务返回错误 (HTTP ${resp.status}):\n${data.error || '未知错误'}`,
+				'JigCraft 智治 · 审计失败',
+			);
+			return;
+		}
 		const designators = (data.highlight_designators && data.highlight_designators.length > 0)
 			? data.highlight_designators
 			: Array.from(new Set((data.issues || []).map(i => i.designator || '').filter(Boolean)));
@@ -215,8 +223,8 @@ export async function runLocalAudit(): Promise<void> {
 		const topIssues = (data.issues || []).slice(0, 5).map(i => `[${i.severity}] ${i.message}`);
 		eda.sys_Dialog.showInformationMessage(
 			[
-				`工程: ${data.project_name}`,
-				`审计结论: ${data.ok ? 'PASS' : 'FAIL'} (错误=${data.error_count}, 警告=${data.warning_count})`,
+				`工程: ${data.project_name || collected.fileStem}`,
+				`审计结论: ${data.ok ? 'PASS' : 'FAIL'} (错误=${data.error_count ?? 0}, 警告=${data.warning_count ?? 0})`,
 				...(designators.length > 0 ? [`已在画布高亮定位: ${designators.join(', ')}`] : []),
 				...(topIssues.length > 0 ? ['', ...topIssues] : ['', '无机械或接口朝向异常。']),
 			].join('\n'),
@@ -245,17 +253,25 @@ export async function runLocalFormShell(): Promise<void> {
 		);
 		const data = JSON.parse(await resp.text()) as {
 			ok: boolean;
-			project_name: string;
-			output_dir: string;
+			error?: string;
+			project_name?: string;
+			output_dir?: string;
 			preview_png?: string;
-			interference_mm3: number;
+			interference_mm3?: number;
 			warnings?: string[];
 		};
+		if (!resp.ok || data.error) {
+			eda.sys_Dialog.showInformationMessage(
+				`生成外壳失败 (HTTP ${resp.status}):\n${data.error || '未知错误'}`,
+				'JigCraft 智治 · 生成失败',
+			);
+			return;
+		}
 		eda.sys_Dialog.showInformationMessage(
 			[
-				`工程: ${data.project_name}`,
-				`门禁结论: ${data.ok ? 'PASS' : 'FAIL'} | 3D干涉=${data.interference_mm3.toFixed(4)} mm3`,
-				`输出目录: ${data.output_dir}`,
+				`工程: ${data.project_name || collected.fileStem}`,
+				`门禁结论: ${data.ok ? 'PASS' : 'FAIL'} | 3D干涉=${Number(data.interference_mm3 ?? 0).toFixed(4)} mm3`,
+				`输出目录: ${data.output_dir || ''}`,
 				...(data.preview_png ? [`预览图: ${data.preview_png}`] : []),
 				...(data.warnings && data.warnings.length > 0 ? ['', ...data.warnings.slice(0, 4)] : []),
 			].join('\n'),

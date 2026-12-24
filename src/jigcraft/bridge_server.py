@@ -36,12 +36,40 @@ class _BridgeHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
 
+    def _read_request_body(self) -> bytes:
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            chunks: list[bytes] = []
+            while True:
+                line = self.rfile.readline()
+                if not line:
+                    break
+                size_str = line.split(b";", 1)[0].strip()
+                if not size_str:
+                    continue
+                size = int(size_str, 16)
+                if size == 0:
+                    while True:
+                        trailer = self.rfile.readline()
+                        if not trailer or trailer in (b"\r\n", b"\n"):
+                            break
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.readline()
+            return b"".join(chunks)
+        cl = self.headers.get("Content-Length")
+        if cl is not None:
+            length = int(cl or "0")
+            return self.rfile.read(length) if length > 0 else b"{}"
+        return b"{}"
+
     def _send_json(self, code: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -49,7 +77,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, j-trace-id, *")
+        self.send_header("Connection", "close")
         self.end_headers()
 
     def do_GET(self) -> None:
@@ -60,9 +89,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         try:
-            length = int(self.headers.get("Content-Length", "0") or "0")
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            data = json.loads(raw.decode("utf-8"))
+            raw = self._read_request_body()
+            data = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception as exc:
             self._send_json(400, {"ok": False, "error": f"invalid JSON body: {exc}"})
             return
@@ -79,7 +107,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/audit":
-            report = audit_dut(dut)
+            try:
+                report = audit_dut(dut)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"audit failed: {exc}"})
+                return
             highlight_designators = sorted({f.designator for f in report.findings if f.designator})
             self._send_json(
                 200,
@@ -111,7 +143,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 auto_parting_z=bool(data.get("auto_parting_z", False)),
                 export_hybrid_step=bool(data.get("export_hybrid_step", False)),
             )
-            res = generate_form_enclosure(dut, out_dir, params)
+            try:
+                res = generate_form_enclosure(dut, out_dir, params)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"form generation failed: {exc}"})
+                return
             preview_b64 = ""
             if res.preview_png and Path(res.preview_png).exists():
                 preview_b64 = base64.b64encode(Path(res.preview_png).read_bytes()).decode("ascii")
