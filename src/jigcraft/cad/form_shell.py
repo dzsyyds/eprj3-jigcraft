@@ -31,6 +31,7 @@ from build123d import (
 from PIL import Image, ImageDraw, ImageFont
 
 from jigcraft.cad.dfam import optimize_print_orientation
+from jigcraft.cad.draft_analysis import analyze_mesh_draft, render_draft_heatmap_png
 from jigcraft.cad.form_verify import verify_form_result
 from jigcraft.cad.interference import (
     ClashRecord,
@@ -40,6 +41,7 @@ from jigcraft.cad.interference import (
     _build_dut_pcb_mesh,
 )
 from jigcraft.cad.mold_engine import (
+    FastenerSpec,
     FormShellParams,
     FormShellResult,
     PcbFeatureSummary,
@@ -383,26 +385,125 @@ def build_parametric_form_shell(
                     )
             top_part = top_part - lw.part
 
+    # 语义开窗与悬臂按压键帽（display 视窗 / button U 型悬臂槽 + 下伸按压柱）
+    if params.semantic_cutouts and feat.semantic_features:
+        for sf in feat.semantic_features:
+            if sf.kind == "display":
+                top_part = top_part - _extrude_rect_rounded(
+                    sf.x_mm, sf.y_mm, sf.width_mm + 0.6, sf.height_mm + 0.6, 0.8, z_ceil - 0.3, z_top + 2.0
+                )
+            elif sf.kind == "button":
+                bw = max(4.2, sf.width_mm + 0.8)
+                bh = max(4.2, sf.height_mm + 0.8)
+                slot_w = 0.8
+                # 切左、右、下三条边，保留 +Y 悬臂铰链桥
+                top_part = top_part - _extrude_rect(
+                    sf.x_mm - bw * 0.5, sf.y_mm, slot_w, bh, z_ceil - 0.3, z_top + 2.0
+                )
+                top_part = top_part - _extrude_rect(
+                    sf.x_mm + bw * 0.5, sf.y_mm, slot_w, bh, z_ceil - 0.3, z_top + 2.0
+                )
+                top_part = top_part - _extrude_rect(
+                    sf.x_mm, sf.y_mm - bh * 0.5, bw + slot_w, slot_w, z_ceil - 0.3, z_top + 2.0
+                )
+                nub_z0 = sf.z_top_mm + params.clearance_mm + 0.15
+                if z_ceil - nub_z0 > 0.25:
+                    with BuildPart() as nub:
+                        with Locations((sf.x_mm, sf.y_mm, nub_z0)):
+                            Cylinder(
+                                radius=1.4,
+                                height=(z_ceil - nub_z0) + 0.4,
+                                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                            )
+                    top_part = top_part + nub.part
+
+    # 顶部散热栅格（3 条平行圆角长槽）
+    if params.vent_grille:
+        vent_len = min(14.0, max(6.0, feat.width_mm * 0.35))
+        vx, vy = cx, cy
+        if any(
+            abs(sf.x_mm - vx) < vent_len * 0.6 and abs(sf.y_mm - vy) < 6.0
+            for sf in feat.semantic_features
+        ):
+            vy = cy + min(10.0, feat.height_mm * 0.28)
+        for i in (-1, 0, 1):
+            top_part = top_part - _extrude_rect_rounded(
+                vx, vy + i * 3.6, vent_len, 1.6, 0.7, z_ceil - 0.3, z_top + 2.0
+            )
+
     # 侧插接口开孔隧道（最后扣除，保证外部耳罩/装饰件绝不挡住 Type-C / 开关）
     for tunnel in _build_port_tunnel_parts(feat, cut_span):
         top_part = top_part - tunnel
         bot_part = bot_part - tunnel
 
-    # 四角 M3 锁紧通孔与上盖沉头孔
-    for hx, hy in corner_holes:
-        with BuildPart() as hole:
-            with Locations((hx, hy, z_bot - 1.0)):
-                Cylinder(
-                    radius=1.55,
-                    height=(z_top - z_bot) + 3.0,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                )
-        bot_part = bot_part - hole.part
-        top_part = top_part - hole.part
-        with BuildPart() as cb:
-            with Locations((hx, hy, z_top - 1.4)):
-                Cylinder(radius=2.8, height=2.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        top_part = top_part - cb.part
+    # 四角紧固结构（pin / m2_insert / m3_screw / snap_fit）
+    fk = params.fastener_type
+    fastener_spec: FastenerSpec
+    if fk == "m2_insert":
+        bot_depth = min(4.8, max(2.2, (z_split - z_bot) - 1.2))
+        for hx, hy in corner_holes:
+            with BuildPart() as p_hole:
+                with Locations((hx, hy, z_split - bot_depth)):
+                    Cylinder(radius=1.6, height=bot_depth + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            with BuildPart() as ch:
+                with Locations((hx, hy, z_split - 0.5)):
+                    Cylinder(radius=1.85, height=0.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            bot_part = bot_part - p_hole.part - ch.part
+            with BuildPart() as t_hole:
+                with Locations((hx, hy, z_split - 0.2)):
+                    Cylinder(radius=1.15, height=(z_top - z_split) + 1.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            with BuildPart() as cb:
+                with Locations((hx, hy, z_top - 1.6)):
+                    Cylinder(radius=2.1, height=2.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            top_part = top_part - t_hole.part - cb.part
+        fastener_spec = FastenerSpec(
+            kind="m2_insert", locations_mm=corner_holes, hole_diameter_mm=3.2, boss_outer_diameter_mm=5.6, depth_mm=round(bot_depth, 2)
+        )
+    elif fk == "m3_screw":
+        bot_depth = min(5.5, max(2.5, (z_split - z_bot) - 1.2))
+        for hx, hy in corner_holes:
+            with BuildPart() as p_hole:
+                with Locations((hx, hy, z_split - bot_depth)):
+                    Cylinder(radius=2.0, height=bot_depth + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            bot_part = bot_part - p_hole.part
+            with BuildPart() as t_hole:
+                with Locations((hx, hy, z_split - 0.2)):
+                    Cylinder(radius=1.65, height=(z_top - z_split) + 1.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            with BuildPart() as cb:
+                with Locations((hx, hy, z_top - 2.0)):
+                    Cylinder(radius=2.9, height=2.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            top_part = top_part - t_hole.part - cb.part
+        fastener_spec = FastenerSpec(
+            kind="m3_screw", locations_mm=corner_holes, hole_diameter_mm=4.0, boss_outer_diameter_mm=6.6, depth_mm=round(bot_depth, 2)
+        )
+    elif fk == "snap_fit":
+        for hx, hy in corner_holes:
+            tab = _extrude_rect(hx, hy, 3.6, 1.2, z_split - 0.2, z_split + 3.0)
+            lip = _extrude_rect(hx, hy + 0.25, 3.6, 1.65, z_split + 2.1, z_split + 2.9)
+            bot_part = (bot_part + tab + lip) - keepout
+            pocket = _extrude_rect(hx, hy + 0.1, 4.1, 2.2, z_split - 0.2, z_split + 3.4)
+            top_part = (top_part - pocket) - keepout
+        fastener_spec = FastenerSpec(
+            kind="snap_fit", locations_mm=corner_holes, hole_diameter_mm=2.2, boss_outer_diameter_mm=3.6, depth_mm=3.2
+        )
+    else:
+        for hx, hy in corner_holes:
+            with BuildPart() as hole:
+                with Locations((hx, hy, z_bot - 1.0)):
+                    Cylinder(
+                        radius=1.55,
+                        height=(z_top - z_bot) + 3.0,
+                        align=(Align.CENTER, Align.CENTER, Align.MIN),
+                    )
+            bot_part = bot_part - hole.part
+            top_part = top_part - hole.part
+            with BuildPart() as cb:
+                with Locations((hx, hy, z_top - 1.4)):
+                    Cylinder(radius=2.8, height=2.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            top_part = top_part - cb.part
+        fastener_spec = FastenerSpec(
+            kind="pin", locations_mm=corner_holes, hole_diameter_mm=3.1, boss_outer_diameter_mm=5.6, depth_mm=round(z_top - z_bot, 2)
+        )
 
     bot_step = out_dir / "bottom_shell.step"
     top_step = out_dir / "top_shell.step"
@@ -447,6 +548,8 @@ def build_parametric_form_shell(
         assembly_step=str(asm_step),
         ports=feat.ports,
         leds=feat.leds if params.led_windows else [],
+        semantic_features=feat.semantic_features if params.semantic_cutouts else [],
+        fasteners=fastener_spec,
         alignment_pins_mm=corner_holes,
         warnings=list(feat.port_issues),
     )
@@ -783,6 +886,35 @@ def generate_form_enclosure(
     else:
         res = build_parametric_form_shell(dut_ir, out_dir, p)
 
+    if p.export_hybrid_step and res.mode == "custom_mesh":
+        from jigcraft.cad.hybrid_step import export_hybrid_assembly_step
+
+        hybrid_info = export_hybrid_assembly_step(
+            dut_ir,
+            res.bottom_shell_stl,
+            res.top_shell_stl,
+            out_dir / "assembly_hybrid.step",
+        )
+        res.assembly_step = hybrid_info["step_path"]
+        res.hybrid_step_info = hybrid_info
+
+    if p.draft_analysis:
+        outer_master_mesh = trimesh.load(res.outer_master_stl, force="mesh")
+        draft_rep = analyze_mesh_draft(
+            outer_master_mesh,
+            parting_z_mm=None if p.auto_parting_z else res.parting_z_mm,
+            min_draft_deg=p.min_draft_deg,
+        )
+        draft_png = render_draft_heatmap_png(
+            outer_master_mesh, draft_rep, out_dir / "draft_heatmap.png"
+        )
+        draft_rep.heatmap_png = draft_png
+        (out_dir / "draft_report.json").write_text(
+            draft_rep.model_dump_json(indent=2), encoding="utf-8"
+        )
+        res.draft_report = draft_rep.model_dump()
+        res.draft_heatmap_png = draft_png
+
     # 可选生成两片式硅胶/树脂翻模模具
     if p.generate_mold:
         target_map = {
@@ -791,7 +923,14 @@ def generate_form_enclosure(
             "bottom": res.bottom_shell_stl,
         }
         master_mesh = trimesh.load(target_map[p.mold_target], force="mesh")
-        mold_part_z = res.parting_z_mm if p.mold_target == "outer" else None
+        if p.mold_target == "outer":
+            mold_part_z = (
+                float(res.draft_report["recommended_parting_z_mm"])
+                if p.auto_parting_z and res.draft_report is not None
+                else res.parting_z_mm
+            )
+        else:
+            mold_part_z = None
         mold_res = build_two_part_mold(
             master_mesh,
             out_dir / "mold",

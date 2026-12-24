@@ -3,7 +3,7 @@
 	"uuid": "7398e28f8ef946bdb5849025b93ad03a",
 	"displayName": "JigCraft 智治 · 针床治具与板壳协同",
 	"description": "一键导出当前 PCB 的 JigCraft 治具快照 JSON 与 3D 器件 OBJ 高度模型，生成 CLI/MCP 编译命令（#嘉立创EDA AI生态热身赛）",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"publisher": "dzsyyds",
 	"engines": {
 		"eda": "^3.2.0"
@@ -53,6 +53,11 @@
 				"id": "jigcraftPcbMenu",
 				"title": "JigCraft 智治",
 				"menuItems": [
+					{
+						"id": "openWorkbench",
+						"title": "打开智治协同面板 (预览与定位)",
+						"registerFn": "openWorkbench"
+					},
 					{
 						"id": "exportPcbSnapshot",
 						"title": "导出 PCB 治具快照 (JSON)",

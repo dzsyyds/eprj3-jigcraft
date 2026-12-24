@@ -357,6 +357,10 @@ def generate_form_shell_tool(
     mold_type: str = "silicone",
     allow_misaligned_ports: bool = False,
     optimize_print_orientation: bool = True,
+    fastener_type: str = "pin",
+    vent_grille: bool = False,
+    auto_parting_z: bool = False,
+    export_hybrid_step: bool = False,
 ) -> dict[str, Any]:
     """生成参数化主题外壳 (robot/handheld/puck) 或任意外部 3D 网格壳，及可选两片式翻模模具并执行 3D 干涉校验。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
@@ -375,6 +379,10 @@ def generate_form_shell_tool(
         mold_type=mold_type.lower(),  # type: ignore[arg-type]
         allow_misaligned_ports=allow_misaligned_ports,
         optimize_print_orientation=optimize_print_orientation,
+        fastener_type=fastener_type.lower(),  # type: ignore[arg-type]
+        vent_grille=vent_grille,
+        auto_parting_z=auto_parting_z,
+        export_hybrid_step=export_hybrid_step,
     )
     with contextlib.redirect_stdout(sys.stderr):
         res = generate_form_enclosure(dut, output_dir, params)
@@ -400,6 +408,10 @@ def generate_ai_shell_tool(
     mold_type: str = "silicone",
     allow_misaligned_ports: bool = False,
     optimize_print_orientation: bool = True,
+    fastener_type: str = "pin",
+    vent_grille: bool = False,
+    auto_parting_z: bool = False,
+    export_hybrid_step: bool = False,
 ) -> dict[str, Any]:
     """AI 自然语言/概念图 -> 外部 3D 网格 -> 工程化外壳与模具一键端到端编译。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
@@ -421,9 +433,44 @@ def generate_ai_shell_tool(
         mold_type=mold_type.lower(),  # type: ignore[arg-type]
         allow_misaligned_ports=allow_misaligned_ports,
         optimize_print_orientation=optimize_print_orientation,
+        fastener_type=fastener_type.lower(),  # type: ignore[arg-type]
+        vent_grille=vent_grille,
+        auto_parting_z=auto_parting_z,
+        export_hybrid_step=export_hybrid_step,
     )
     with contextlib.redirect_stdout(sys.stderr):
         res = run_ai_prompt_to_enclosure(dut, output_dir, req, params)
+    return res.model_dump()
+
+
+@mcp.tool()
+def generate_panel_dft_tool(
+    dut_ir_path: str,
+    output_dir: str,
+    cols: int = 2,
+    rows: int = 2,
+    gap_x_mm: float = 3.0,
+    gap_y_mm: float = 3.0,
+    rail_y_mm: float = 5.0,
+    probe_type: str = "P75",
+    generate_3d: bool = False,
+) -> dict[str, Any]:
+    """多联拼板 (Panelized) DFT 针床规划、镜像 SVG、分槽产测脚本与可选一体式 3D 治具。"""
+    from jigcraft.solver.panel_dft import build_panel_dft_bundle
+
+    dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    with contextlib.redirect_stdout(sys.stderr):
+        res = build_panel_dft_bundle(
+            dut,
+            output_dir,
+            cols=cols,
+            rows=rows,
+            gap_x_mm=gap_x_mm,
+            gap_y_mm=gap_y_mm,
+            rail_y_mm=rail_y_mm,
+            probe_type=probe_type.upper(),  # type: ignore[arg-type]
+            generate_3d=generate_3d,
+        )
     return res.model_dump()
 
 

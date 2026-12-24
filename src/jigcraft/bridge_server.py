@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import tempfile
@@ -30,7 +31,7 @@ def _safe_stem(name: str) -> str:
 
 
 class _BridgeHandler(BaseHTTPRequestHandler):
-    server_version = "JigCraftBridge/0.2.0"
+    server_version = "JigCraftBridge/0.3.0"
 
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -53,7 +54,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health":
-            self._send_json(200, {"ok": True, "service": "eprj3-jigcraft", "version": "0.2.0"})
+            self._send_json(200, {"ok": True, "service": "eprj3-jigcraft", "version": "0.3.0"})
             return
         self._send_json(404, {"ok": False, "error": f"unknown endpoint: {self.path}"})
 
@@ -79,6 +80,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/audit":
             report = audit_dut(dut)
+            highlight_designators = sorted({f.designator for f in report.findings if f.designator})
             self._send_json(
                 200,
                 {
@@ -86,6 +88,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "project_name": report.project_name,
                     "error_count": report.error_count,
                     "warning_count": report.warning_count,
+                    "highlight_designators": highlight_designators,
                     "issues": [f.model_dump() for f in report.findings],
                 },
             )
@@ -103,8 +106,18 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
                 allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
                 optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+                fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+                vent_grille=bool(data.get("vent_grille", False)),
+                auto_parting_z=bool(data.get("auto_parting_z", False)),
+                export_hybrid_step=bool(data.get("export_hybrid_step", False)),
             )
             res = generate_form_enclosure(dut, out_dir, params)
+            preview_b64 = ""
+            if res.preview_png and Path(res.preview_png).exists():
+                preview_b64 = base64.b64encode(Path(res.preview_png).read_bytes()).decode("ascii")
+            draft_b64 = ""
+            if res.draft_heatmap_png and Path(res.draft_heatmap_png).exists():
+                draft_b64 = base64.b64encode(Path(res.draft_heatmap_png).read_bytes()).decode("ascii")
             self._send_json(
                 200,
                 {
@@ -112,6 +125,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "project_name": dut.project_name,
                     "output_dir": str(out_dir.resolve()),
                     "preview_png": res.preview_png,
+                    "preview_png_b64": preview_b64,
+                    "draft_heatmap_png": res.draft_heatmap_png,
+                    "draft_heatmap_b64": draft_b64,
+                    "draft_report": res.draft_report,
+                    "assembly_step": res.assembly_step,
                     "interference_mm3": res.total_interference_volume_mm3,
                     "warnings": res.warnings,
                     "dfam_orientations": res.dfam_orientations,

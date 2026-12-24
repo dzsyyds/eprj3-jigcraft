@@ -3,7 +3,7 @@
 [![CI](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dzsyyds/eprj3-jigcraft/blob/master/notebooks/ai_prompt_to_enclosure_colab.ipynb)
 
-> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` 伴侣插件 / CLI / Python SDK / 9-Tool MCP Server）
+> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` v0.3.0 伴侣插件 / CLI / Python SDK / 10-Tool MCP Server）
 
 面向 **嘉立创EDA专业版（`lceda-pro`）** 的确定性 DFT 针床测试治具与板壳机电协同编译引擎：读取任意 `.eprj3` 工程或在线会话，自动求解 Pogo-Pin 针床探针布局，一键生成 1:1 可打板测试底板 PCB（0 DRC）、可发三维猴打印与导入 SolidWorks 的 B-Rep 3D 夹具/外壳（STEP / STL / 3MF + VBA 宏 + 1:1 DXF）、独立交互式 HTML 验收报告与产测脚本模板，并支持结构改版 DXF 反向同步回 PCB。
 
@@ -56,8 +56,10 @@ jigcraft extract --project-uuid <UUID> -o dut_ir.json
 jigcraft plan dut_ir.json -o probe_plan.json --svg overlay.svg --probe-type P75
 jigcraft gen-pcb dut_ir.json probe_plan.json -o carrier_report.json
 jigcraft gen-3d dut_ir.json probe_plan.json -o cad_out --enclosure-mode
-jigcraft gen-form dut_ir.json -o form_out --style robot --mold --mold-target top --mold-mode hollow
-jigcraft ai-shell dut_ir.json --provider replay --mesh examples/tc06_ai_prompt_enclosure/raw_ai_shell.glb --mesh-up-axis y --auto-repair-mesh --mold -o ai_shell_out
+jigcraft gen-form dut_ir.json -o form_out --style robot --fastener m2_insert --vent-grille --auto-parting-z --mold --mold-target top --mold-mode hollow
+jigcraft draft-check examples/tc06_ai_prompt_enclosure/raw_ai_shell.glb -o draft_out
+jigcraft ai-shell dut_ir.json --provider replay --mesh examples/tc06_ai_prompt_enclosure/raw_ai_shell.glb --mesh-up-axis y --auto-repair-mesh --fastener snap_fit --hybrid-step --mold -o ai_shell_out
+jigcraft panel-dft dut_ir.json --cols 2 --rows 2 -o panel_out
 jigcraft serve --port 18765
 jigcraft gen-shell dut_ir.json --probe-plan probe_plan.json -o native_shell.epcb2 --validate
 jigcraft report dut_ir.json probe_plan.json -o report_out --carrier-report carrier_report.json --cad-dir cad_out --overlay-svg overlay.svg
@@ -68,8 +70,9 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 
 ### 3. 嘉立创 EDA 专业版伴侣插件（`eda-extension/`）
 
-提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.2.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载，并勾选「允许外部交互」），在 PCB 顶部菜单新增 **JigCraft 智治**：
-- **一键机械审计 / 一键生成异形外壳 (本地桥接)**：通过 `eda.sys_ClientUrl.request` 直连本地 `jigcraft serve`（仅监听 `127.0.0.1:18765`），在 EDA 内弹窗回显机械审计结论与异形壳生成结果；
+提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.3.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载，并勾选「允许外部交互」），在 PCB 顶部菜单新增 **JigCraft 智治**：
+- **打开智治协同面板 (预览与定位)**：通过 `eda.sys_IFrame.openIFrame` 打开内置暗色工作台（支持外观风格/紧固类型/散热栅格/模具模式切换，直接内联渲染 4 视图外壳与拔模角热力图），点击审计条目即可在 PCB 画布**交叉高亮并缩放定位**问题器件；
+- **一键机械审计 / 一键生成异形外壳 (本地桥接)**：通过 `eda.sys_ClientUrl.request` 直连本地 `jigcraft serve`（仅监听 `127.0.0.1:18765`），自动调用 `doCrossProbeSelect` 高亮风险器件并弹窗回显结论；
 - **导出 PCB 治具快照 (JSON)**：导出 `<project>_jigcraft_snapshot.json`，可直接通过 `jigcraft extract --eprj3 <snapshot>.json -o dut_ir.json` 消费；
 - **导出 3D 器件高度模型 (OBJ)**：导出 `<project>_components.obj`，搭配 `--obj-3d` 提取真实器件高度；
 - **产线测试脚本多后端**：`report` 生成的 `test_runner.py` 支持 `--backend dry-run`（含 `--inject-fault short|voltage`）、`--backend serial --port COMx` 与 `--backend pyvisa --visa-resource USB0::...`。
@@ -87,7 +90,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 }
 ```
 
-暴露 9 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`generate_native_shell_tool`、`generate_form_shell_tool`、`generate_ai_shell_tool`、`sync_dxf_tool`、`build_report_tool`（双 MCP / Colab T4 工作流详见 [docs/MCP_AI_MESH_WORKFLOW.md](./docs/MCP_AI_MESH_WORKFLOW.md)）。
+暴露 10 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`generate_native_shell_tool`、`generate_form_shell_tool`、`generate_ai_shell_tool`、`generate_panel_dft_tool`、`sync_dxf_tool`、`build_report_tool`（双 MCP / Colab T4 工作流详见 [docs/MCP_AI_MESH_WORKFLOW.md](./docs/MCP_AI_MESH_WORKFLOW.md)）。
 
 ---
 
@@ -100,7 +103,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **G3** | 1:1 针床测试底板 PCB 自动生成 | 25% | 镜像误差 `< 0.01 mm`、布通率 `100%`、`PCB_Drc` 违规数 `0` | 已通过 |
 | **G4** | 参数化 3D 夹具与外壳 B-Rep 生成 | 20% | `build123d` 输出标准 STEP / 水密 STL / 3MF，3D 布尔干涉体积 `0.00 mm³` | 已通过 |
 | **G5** | ECAD↔MCAD 反向同步与产测验收包 | 10% | DXF 反向更新 + 净距校验 + HTML 验收报告 + SolidWorks 包 + 产测脚本 | 已通过 |
-| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 6 个完整用例（4 正常 + 2 异常）全通过 + `pytest` **90/90** 通过 + **16 块** GitHub/OSHWHub 开源硬件 5 层压测 + 异形外壳/空心模具 L1–L6（DFAM 摆盘、`.glb`/自动修复、OCP 174 STEP + PrusaSlicer 30/30 切片 + 云端 CI `slicer-check`）+ TC-06 Colab T4 `Hunyuan3D-2mini` 实测（PrusaSlicer `4/4 PASS`）全通 | 已通过 |
+| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 6 个完整用例（4 正常 + 2 异常）全通过 + `pytest` **102/102** 通过（P0+P1 套餐 1 全量落地：语义开窗/紧固柱、拔模热力图、`.eext` v0.3.0 IFrame、混合 STEP、多联拼板 DFT）+ **16 块** GitHub/OSHWHub 开源硬件 5 层压测 + TC-06 Colab T4 `Hunyuan3D-2mini` 实测（PrusaSlicer `4/4 PASS` + Wave A `8/8 PASS`）全通 | 已通过 |
 
 ## 效果演示与交互工作台
 
@@ -124,6 +127,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **外部网格抽壳 + 两片式模具** | ![外部网格与模具预览](./demo/form_mesh_mold_preview.png) | ![PrusaSlicer 外部网格切片](./demo/prusaslicer_gcode_mesh.png) |
 | **刚性两片式模具（含浇口/排气孔）** | — | ![PrusaSlicer 两片式模具切片](./demo/prusaslicer_gcode_mold.png) |
 | **TC-06 Colab T4 `Hunyuan3D-2mini` AI 壳 + 硅胶模具** | ![TC-06 AI 外壳预览](./demo/ai_prompt_enclosure_preview.png) | ![PrusaSlicer AI 外壳切片](./demo/prusaslicer_gcode_ai_shell.png) |
+| **P0-1 / P1-1：M2 热熔螺母 + 散热栅格 & 拔模角热力图** | ![M2 热熔螺母与散热栅格外壳](./demo/form_robot_m2_preview.png) | ![TC-06 拔模角与倒扣热力图](./demo/draft_heatmap_ai_shell.png) |
 
 ## 测试案例矩阵（6 个完整用例）
 

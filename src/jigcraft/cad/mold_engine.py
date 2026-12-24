@@ -19,6 +19,8 @@ from jigcraft.eda.dut_audit import classify_connector, infer_connector_outward_n
 from jigcraft.ir.models import DutIR
 
 _LED_RE = re.compile(r"LED|WS2812|SK6812|RGB|APA102", re.I)
+_BUTTON_RE = re.compile(r"\b(SW|KEY|BTN|BUTTON|TACT|BOOT|RST|RESET)\b|TACT|SWITCH", re.I)
+_DISPLAY_RE = re.compile(r"OLED|LCD|TFT|DISP|SCREEN|SSD1306|ST7789", re.I)
 
 _EDGE_NORMALS: dict[str, tuple[float, float]] = {
     "left": (-1.0, 0.0),
@@ -54,6 +56,29 @@ class LedFeature(BaseModel):
     radius_mm: float = 1.8
 
 
+class SemanticFeature(BaseModel):
+    """语义机电开窗/按键特征（显示屏视窗、轻触按键悬臂柱等）。"""
+
+    designator: str
+    kind: Literal["display", "button", "vent_grille"]
+    action: Literal["window", "cantilever_key", "slot_array"]
+    x_mm: float
+    y_mm: float
+    width_mm: float
+    height_mm: float
+    z_top_mm: float
+
+
+class FastenerSpec(BaseModel):
+    """上下壳紧固结构参数与位置记录。"""
+
+    kind: Literal["pin", "m2_insert", "m3_screw", "snap_fit"]
+    locations_mm: list[tuple[float, float]] = Field(default_factory=list)
+    hole_diameter_mm: float = 0.0
+    boss_outer_diameter_mm: float = 0.0
+    depth_mm: float = 0.0
+
+
 class PcbFeatureSummary(BaseModel):
     """从 DutIR 提取的板级机电特征摘要。"""
 
@@ -67,6 +92,7 @@ class PcbFeatureSummary(BaseModel):
     max_bot_h_mm: float
     ports: list[PortOpening] = Field(default_factory=list)
     leds: list[LedFeature] = Field(default_factory=list)
+    semantic_features: list[SemanticFeature] = Field(default_factory=list)
     mounting_hole_count: int = 0
     port_issues: list[str] = Field(default_factory=list)
 
@@ -110,6 +136,13 @@ class FormShellParams(BaseModel):
     led_windows: bool = True
     allow_misaligned_ports: bool = False
     optimize_print_orientation: bool = True
+    fastener_type: Literal["pin", "m2_insert", "m3_screw", "snap_fit"] = "pin"
+    semantic_cutouts: bool = True
+    vent_grille: bool = False
+    auto_parting_z: bool = False
+    draft_analysis: bool = True
+    min_draft_deg: float = 2.0
+    export_hybrid_step: bool = False
 
 
 class FormShellResult(BaseModel):
@@ -133,6 +166,8 @@ class FormShellResult(BaseModel):
     preview_png: str | None = None
     ports: list[PortOpening] = Field(default_factory=list)
     leds: list[LedFeature] = Field(default_factory=list)
+    semantic_features: list[SemanticFeature] = Field(default_factory=list)
+    fasteners: FastenerSpec | None = None
     alignment_pins_mm: list[tuple[float, float]] = Field(default_factory=list)
     parts: list[MeshQuality] = Field(default_factory=list)
     total_interference_volume_mm3: float = 0.0
@@ -140,6 +175,9 @@ class FormShellResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     mold: MoldBuildResult | None = None
     dfam_orientations: list[dict] = Field(default_factory=list)
+    draft_report: dict | None = None
+    draft_heatmap_png: str | None = None
+    hybrid_step_info: dict | None = None
     verification: dict | None = None
 
 
@@ -346,6 +384,48 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
             )
         )
 
+    port_designators = {p.designator for p in ports}
+    semantic_features: list[SemanticFeature] = []
+    for comp in dut_ir.components:
+        if comp.side != "top" or comp.designator in port_designators:
+            continue
+        text = f"{comp.designator} {comp.footprint} {comp.name}".strip()
+        if comp.bbox_mm is not None:
+            bx0, by0, bx1, by1 = comp.bbox_mm
+            sw = max(2.4, float(bx1 - bx0))
+            sh = max(2.4, float(by1 - by0))
+            sx = (bx0 + bx1) * 0.5
+            sy = (by0 + by1) * 0.5
+        else:
+            sw, sh = 6.0, 6.0
+            sx, sy = float(comp.x_mm), float(comp.y_mm)
+        if _DISPLAY_RE.search(text):
+            semantic_features.append(
+                SemanticFeature(
+                    designator=comp.designator or f"DISP{len(semantic_features) + 1}",
+                    kind="display",
+                    action="window",
+                    x_mm=round(sx, 4),
+                    y_mm=round(sy, 4),
+                    width_mm=round(sw, 3),
+                    height_mm=round(sh, 3),
+                    z_top_mm=round(pcb_t + float(comp.height_mm), 4),
+                )
+            )
+        elif _BUTTON_RE.search(text):
+            semantic_features.append(
+                SemanticFeature(
+                    designator=comp.designator or f"BTN{len(semantic_features) + 1}",
+                    kind="button",
+                    action="cantilever_key",
+                    x_mm=round(sx, 4),
+                    y_mm=round(sy, 4),
+                    width_mm=round(min(sw, 9.0), 3),
+                    height_mm=round(min(sh, 9.0), 3),
+                    z_top_mm=round(pcb_t + float(comp.height_mm), 4),
+                )
+            )
+
     return PcbFeatureSummary(
         cx=round(cx, 4),
         cy=round(cy, 4),
@@ -357,6 +437,7 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
         max_bot_h_mm=round(max_bot_h, 4),
         ports=ports,
         leds=leds,
+        semantic_features=semantic_features,
         mounting_hole_count=len(dut_ir.mounting_holes),
         port_issues=port_issues,
     )
@@ -809,6 +890,47 @@ def build_mesh_enclosure(
                 ).translate([led.x_mm, led.y_mm, feat.thickness_mm + 0.2])
             )
 
+    if params.semantic_cutouts and feat.semantic_features:
+        top_cut_h = max(4.0, (omax_z + 10.0) - (feat.thickness_mm + 0.5))
+        for sf in feat.semantic_features:
+            if sf.kind == "display":
+                cutouts.append(
+                    manifold3d.Manifold.cube(
+                        [sf.width_mm + 0.6, sf.height_mm + 0.6, top_cut_h], center=False
+                    ).translate(
+                        [
+                            sf.x_mm - (sf.width_mm + 0.6) * 0.5,
+                            sf.y_mm - (sf.height_mm + 0.6) * 0.5,
+                            feat.thickness_mm + 0.5,
+                        ]
+                    )
+                )
+            elif sf.kind == "button":
+                br = max(2.2, min(sf.width_mm, sf.height_mm) * 0.45)
+                cutouts.append(
+                    manifold3d.Manifold.cylinder(top_cut_h, br, br, 24).translate(
+                        [sf.x_mm, sf.y_mm, feat.thickness_mm + 0.5]
+                    )
+                )
+
+    if params.vent_grille:
+        vent_len = min(14.0, max(6.0, feat.width_mm * 0.35))
+        vent_w = 1.6
+        vent_pitch = 3.6
+        vx, vy = feat.cx, feat.cy
+        if any(
+            abs(sf.x_mm - vx) < vent_len * 0.6 and abs(sf.y_mm - vy) < 6.0
+            for sf in feat.semantic_features
+        ):
+            vy = feat.cy + min(10.0, feat.height_mm * 0.28)
+        top_cut_h = max(4.0, (omax_z + 10.0) - (feat.thickness_mm + 0.5))
+        for i in (-1, 0, 1):
+            cutouts.append(
+                manifold3d.Manifold.cube([vent_len, vent_w, top_cut_h], center=False).translate(
+                    [vx - vent_len * 0.5, vy + i * vent_pitch - vent_w * 0.5, feat.thickness_mm + 0.5]
+                )
+            )
+
     if cutouts:
         shell_mf = shell_mf - manifold3d.Manifold.batch_boolean(cutouts, manifold3d.OpType.Add)
 
@@ -825,23 +947,104 @@ def build_mesh_enclosure(
     bottom_mf = shell_mf ^ bot_half
     top_mf = shell_mf ^ top_half
 
-    # 在壳壁分型面采样位置添加合模定位销（下壳凸柱、上壳插孔）
+    # 在壳壁分型面采样位置添加紧固结构（pin / m2_insert / m3_screw / snap_fit）
     pins, pin_r = _compute_wall_pins(bottom_mf, top_mf, z_split, max_pins=4)
+    fastener_spec: FastenerSpec | None = None
     if pins:
-        pin_adds = [
-            manifold3d.Manifold.cylinder(1.8, pin_r, pin_r * 0.9, 20).translate(
-                [px, py, z_split - 0.1]
+        fk = params.fastener_type
+        if fk == "m2_insert":
+            boss_r, pilot_r, pilot_d, clr_r = 2.8, 1.6, 4.8, 1.15
+            bot_bosses = manifold3d.Manifold.batch_boolean(
+                [manifold3d.Manifold.cylinder(6.0, boss_r, boss_r, 24).translate([px, py, z_split - 6.0]) for px, py in pins],
+                manifold3d.OpType.Add,
+            ) ^ outer_mf
+            top_bosses = manifold3d.Manifold.batch_boolean(
+                [manifold3d.Manifold.cylinder(4.5, boss_r, boss_r, 24).translate([px, py, z_split]) for px, py in pins],
+                manifold3d.OpType.Add,
+            ) ^ outer_mf
+            bot_holes = [
+                manifold3d.Manifold.cylinder(pilot_d + 0.1, pilot_r, pilot_r, 24).translate([px, py, z_split - pilot_d])
+                for px, py in pins
+            ] + [
+                manifold3d.Manifold.cylinder(0.6, pilot_r, pilot_r + 0.25, 24).translate([px, py, z_split - 0.5])
+                for px, py in pins
+            ]
+            top_holes = [
+                manifold3d.Manifold.cylinder(odz + 20.0, clr_r, clr_r, 24).translate([px, py, z_split - 0.5])
+                for px, py in pins
+            ]
+            bottom_mf = (bottom_mf + bot_bosses) - manifold3d.Manifold.batch_boolean(bot_holes, manifold3d.OpType.Add) - keepout_mf
+            top_mf = (top_mf + top_bosses) - manifold3d.Manifold.batch_boolean(top_holes, manifold3d.OpType.Add) - keepout_mf
+            fastener_spec = FastenerSpec(
+                kind="m2_insert", locations_mm=pins, hole_diameter_mm=3.2, boss_outer_diameter_mm=5.6, depth_mm=pilot_d
             )
-            for px, py in pins
-        ]
-        pin_subs = [
-            manifold3d.Manifold.cylinder(2.2, pin_r + 0.22, pin_r + 0.22, 20).translate(
-                [px, py, z_split - 0.1]
+        elif fk == "m3_screw":
+            boss_r, pilot_r, pilot_d, clr_r = 3.3, 2.0, 5.5, 1.65
+            bot_bosses = manifold3d.Manifold.batch_boolean(
+                [manifold3d.Manifold.cylinder(6.6, boss_r, boss_r, 24).translate([px, py, z_split - 6.6]) for px, py in pins],
+                manifold3d.OpType.Add,
+            ) ^ outer_mf
+            top_bosses = manifold3d.Manifold.batch_boolean(
+                [manifold3d.Manifold.cylinder(4.8, boss_r, boss_r, 24).translate([px, py, z_split]) for px, py in pins],
+                manifold3d.OpType.Add,
+            ) ^ outer_mf
+            bot_holes = [
+                manifold3d.Manifold.cylinder(pilot_d + 0.1, pilot_r, pilot_r, 24).translate([px, py, z_split - pilot_d])
+                for px, py in pins
+            ]
+            top_holes = [
+                manifold3d.Manifold.cylinder(odz + 20.0, clr_r, clr_r, 24).translate([px, py, z_split - 0.5])
+                for px, py in pins
+            ]
+            bottom_mf = (bottom_mf + bot_bosses) - manifold3d.Manifold.batch_boolean(bot_holes, manifold3d.OpType.Add) - keepout_mf
+            top_mf = (top_mf + top_bosses) - manifold3d.Manifold.batch_boolean(top_holes, manifold3d.OpType.Add) - keepout_mf
+            fastener_spec = FastenerSpec(
+                kind="m3_screw", locations_mm=pins, hole_diameter_mm=4.0, boss_outer_diameter_mm=6.6, depth_mm=pilot_d
             )
-            for px, py in pins
-        ]
-        bottom_mf = (bottom_mf + manifold3d.Manifold.batch_boolean(pin_adds, manifold3d.OpType.Add)) - keepout_mf
-        top_mf = (top_mf - manifold3d.Manifold.batch_boolean(pin_subs, manifold3d.OpType.Add)) - keepout_mf
+        elif fk == "snap_fit":
+            tab_adds: list[manifold3d.Manifold] = []
+            tab_subs: list[manifold3d.Manifold] = []
+            for px, py in pins:
+                tab = manifold3d.Manifold.cube([2.8, 1.2, 3.2], center=False).translate(
+                    [px - 1.4, py - 0.6, z_split - 0.1]
+                )
+                ridge = manifold3d.Manifold.cube([2.8, 1.65, 0.8], center=False).translate(
+                    [px - 1.4, py - 0.6, z_split + 2.2]
+                )
+                tab_adds.append(tab + ridge)
+                tab_subs.append(
+                    manifold3d.Manifold.cube([3.4, 2.25, 3.6], center=False).translate(
+                        [px - 1.7, py - 0.9, z_split - 0.1]
+                    )
+                )
+            tab_union = manifold3d.Manifold.batch_boolean(tab_adds, manifold3d.OpType.Add) ^ outer_mf
+            bottom_mf = (bottom_mf + tab_union) - keepout_mf
+            top_mf = (top_mf - manifold3d.Manifold.batch_boolean(tab_subs, manifold3d.OpType.Add)) - keepout_mf
+            fastener_spec = FastenerSpec(
+                kind="snap_fit", locations_mm=pins, hole_diameter_mm=2.25, boss_outer_diameter_mm=2.8, depth_mm=3.2
+            )
+        else:
+            pin_adds = [
+                manifold3d.Manifold.cylinder(1.8, pin_r, pin_r * 0.9, 20).translate(
+                    [px, py, z_split - 0.1]
+                )
+                for px, py in pins
+            ]
+            pin_subs = [
+                manifold3d.Manifold.cylinder(2.2, pin_r + 0.22, pin_r + 0.22, 20).translate(
+                    [px, py, z_split - 0.1]
+                )
+                for px, py in pins
+            ]
+            bottom_mf = (bottom_mf + manifold3d.Manifold.batch_boolean(pin_adds, manifold3d.OpType.Add)) - keepout_mf
+            top_mf = (top_mf - manifold3d.Manifold.batch_boolean(pin_subs, manifold3d.OpType.Add)) - keepout_mf
+            fastener_spec = FastenerSpec(
+                kind="pin",
+                locations_mm=pins,
+                hole_diameter_mm=round((pin_r + 0.22) * 2.0, 2),
+                boss_outer_diameter_mm=round(pin_r * 2.0, 2),
+                depth_mm=1.8,
+            )
 
     warnings = mesh_warnings + list(feat.port_issues)
     if len(pins) < 2:
@@ -880,6 +1083,8 @@ def build_mesh_enclosure(
         outer_master_stl=str(outer_master_stl),
         ports=feat.ports,
         leds=feat.leds if params.led_windows else [],
+        semantic_features=feat.semantic_features if params.semantic_cutouts else [],
+        fasteners=fastener_spec,
         alignment_pins_mm=pins,
         warnings=warnings,
     )

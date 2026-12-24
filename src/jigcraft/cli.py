@@ -672,6 +672,10 @@ def gen_shell(
 @click.option("--led-windows/--no-led-windows", default=True, show_default=True, help="是否为板载 LED 自动打通导光窗")
 @click.option("--allow-misaligned-ports", is_flag=True, default=False, help="允许侧插接口与板边朝向不一致时仅警告而非阻断")
 @click.option("--optimize-print-orientation/--no-optimize-print-orientation", default=True, show_default=True, help="是否导出 DFAM 最小悬垂打印摆盘 STL (*_printable.stl)")
+@click.option("--fastener", type=click.Choice(["pin", "m2_insert", "m3_screw", "snap_fit"], case_sensitive=False), default="pin", show_default=True, help="上下壳紧固类型")
+@click.option("--vent-grille/--no-vent-grille", default=False, show_default=True, help="是否在上壳顶部生成散热栅格")
+@click.option("--auto-parting-z/--no-auto-parting-z", default=False, show_default=True, help="是否自动搜索最小倒扣分型面高度 Z")
+@click.option("--hybrid-step/--no-hybrid-step", default=False, show_default=True, help="为自定义网格外壳导出混合 B-Rep STEP (assembly_hybrid.step)")
 def gen_form(
     dut_ir_path: str,
     output_dir: str,
@@ -689,6 +693,10 @@ def gen_form(
     led_windows: bool,
     allow_misaligned_ports: bool,
     optimize_print_orientation: bool,
+    fastener: str,
+    vent_grille: bool,
+    auto_parting_z: bool,
+    hybrid_step: bool,
 ) -> None:
     """根据 DutIR 生成主题异形外壳（机器人/掌机/圆饼）或任意外部 3D 网格壳，及可选两片式翻模模具。"""
     dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
@@ -707,6 +715,10 @@ def gen_form(
         led_windows=led_windows,
         allow_misaligned_ports=allow_misaligned_ports,
         optimize_print_orientation=optimize_print_orientation,
+        fastener_type=fastener.lower(),  # type: ignore[arg-type]
+        vent_grille=vent_grille,
+        auto_parting_z=auto_parting_z,
+        export_hybrid_step=hybrid_step,
     )
     res = generate_form_enclosure(dut_ir, output_dir, params)
     wt_str = ", ".join(f"{pq.name}:{'水密' if pq.is_watertight else '破损'}" for pq in res.parts)
@@ -755,6 +767,10 @@ def gen_form(
 @click.option("--mold-type", type=click.Choice(["silicone", "rigid"], case_sensitive=False), default="silicone", show_default=True)
 @click.option("--allow-misaligned-ports", is_flag=True, default=False)
 @click.option("--optimize-print-orientation/--no-optimize-print-orientation", default=True, show_default=True)
+@click.option("--fastener", type=click.Choice(["pin", "m2_insert", "m3_screw", "snap_fit"], case_sensitive=False), default="pin", show_default=True, help="上下壳紧固类型")
+@click.option("--vent-grille/--no-vent-grille", default=False, show_default=True, help="是否在上壳顶部生成散热栅格")
+@click.option("--auto-parting-z/--no-auto-parting-z", default=False, show_default=True, help="是否自动搜索最小倒扣分型面高度 Z")
+@click.option("--hybrid-step/--no-hybrid-step", default=False, show_default=True, help="为 AI 网格外壳导出混合 B-Rep STEP (assembly_hybrid.step)")
 def ai_shell_cmd(
     dut_ir_path: str,
     prompt: str,
@@ -773,6 +789,10 @@ def ai_shell_cmd(
     mold_type: str,
     allow_misaligned_ports: bool,
     optimize_print_orientation: bool,
+    fastener: str,
+    vent_grille: bool,
+    auto_parting_z: bool,
+    hybrid_step: bool,
 ) -> None:
     """AI 自然语言/概念图 -> 外部 3D 网格 -> 可制造工程外壳与模具一键端到端编译。"""
     from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
@@ -796,6 +816,10 @@ def ai_shell_cmd(
         mold_type=mold_type.lower(),  # type: ignore[arg-type]
         allow_misaligned_ports=allow_misaligned_ports,
         optimize_print_orientation=optimize_print_orientation,
+        fastener_type=fastener.lower(),  # type: ignore[arg-type]
+        vent_grille=vent_grille,
+        auto_parting_z=auto_parting_z,
+        export_hybrid_step=hybrid_step,
     )
     res = run_ai_prompt_to_enclosure(dut_ir, output_dir, req, form_params)
     mg = res.mesh_generation
@@ -805,6 +829,81 @@ def ai_shell_cmd(
         f"ok={fr.ok} interf={fr.total_interference_volume_mm3:.4f}mm3 summary={res.summary_json}"
     )
     if not fr.ok:
+        sys.exit(2)
+
+
+@main.command("draft-check")
+@click.argument("mesh_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--parting-z", type=float, default=None, help="指定分型面高度 Z (mm)；留空自动搜索最优 Z")
+@click.option("--min-draft-deg", type=float, default=2.0, show_default=True, help="最小安全拔模角阈值 (deg)")
+@click.option("-o", "--output-dir", default="draft_out", show_default=True, help="报告与热力图输出目录")
+def draft_check_cmd(
+    mesh_path: str,
+    parting_z: float | None,
+    min_draft_deg: float,
+    output_dir: str,
+) -> None:
+    """分析任意 STL/GLB/OBJ 网格的拔模角、倒扣面积与推荐分型面高度，并渲染热力图 PNG。"""
+    import trimesh
+
+    from jigcraft.cad.draft_analysis import analyze_mesh_draft, render_draft_heatmap_png
+
+    loaded = trimesh.load(mesh_path, force="mesh")
+    rep = analyze_mesh_draft(loaded, parting_z_mm=parting_z, min_draft_deg=min_draft_deg)
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    png_path = render_draft_heatmap_png(loaded, rep, out_dir / "draft_heatmap.png")
+    rep.heatmap_png = png_path
+    (out_dir / "draft_report.json").write_text(rep.model_dump_json(indent=2), encoding="utf-8")
+    click.echo(
+        f"[draft-check] severity={rep.severity} parting_z={rep.parting_z_mm:.2f}mm "
+        f"rec_z={rep.recommended_parting_z_mm:.2f}mm undercut={rep.undercut_area_ratio*100:.2f}% "
+        f"mold={rep.recommended_mold_type} heatmap={png_path}"
+    )
+
+
+@main.command("panel-dft")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--cols", type=int, default=2, show_default=True, help="拼板列数")
+@click.option("--rows", type=int, default=2, show_default=True, help="拼板行数")
+@click.option("--gap-x", type=float, default=3.0, show_default=True, help="X 方向子板间距 (mm)")
+@click.option("--gap-y", type=float, default=3.0, show_default=True, help="Y 方向子板间距 (mm)")
+@click.option("--rail-y", type=float, default=5.0, show_default=True, help="上下工艺边宽度 (mm)")
+@click.option("--probe-type", type=click.Choice(["P100", "P75", "P50"], case_sensitive=False), default="P75", show_default=True)
+@click.option("--generate-3d/--no-generate-3d", default=False, show_default=True, help="是否生成一体式多联板 3D 针床治具")
+@click.option("-o", "--output-dir", default="panel_out", show_default=True, help="拼板 DFT 产物输出目录")
+def panel_dft_cmd(
+    dut_ir_path: str,
+    cols: int,
+    rows: int,
+    gap_x: float,
+    gap_y: float,
+    rail_y: float,
+    probe_type: str,
+    generate_3d: bool,
+    output_dir: str,
+) -> None:
+    """多联拼板（Panelized）DFT 针床规划、镜像 SVG 与分槽测试脚本生成。"""
+    from jigcraft.solver.panel_dft import build_panel_dft_bundle
+
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    res = build_panel_dft_bundle(
+        dut_ir,
+        output_dir,
+        cols=cols,
+        rows=rows,
+        gap_x_mm=gap_x,
+        gap_y_mm=gap_y,
+        rail_y_mm=rail_y,
+        probe_type=probe_type.upper(),  # type: ignore[arg-type]
+        generate_3d=generate_3d,
+    )
+    click.echo(
+        f"[panel-dft] {res.cols}x{res.rows} ({res.slot_count} slots) "
+        f"{res.panel_width_mm:.1f}x{res.panel_height_mm:.1f}mm "
+        f"probes={res.total_probes} ({res.probes_per_slot}/slot) ok={res.ok} -> {output_dir}"
+    )
+    if not res.ok:
         sys.exit(2)
 
 

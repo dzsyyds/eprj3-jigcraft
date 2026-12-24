@@ -167,6 +167,20 @@ export async function exportPcbSnapshot(): Promise<void> {
 	}
 }
 
+export async function openWorkbench(): Promise<void> {
+	try {
+		await eda.sys_IFrame.openIFrame('/iframe/panel.html', 860, 660, 'jigcraft-panel', {
+			title: 'JigCraft 智治 v0.3.0 · 板壳与针床协同面板',
+			maximizeButton: true,
+			minimizeButton: true,
+		});
+	}
+	catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		eda.sys_Dialog.showInformationMessage(`打开协同面板失败: ${msg}`, 'JigCraft 智治 · 错误');
+	}
+}
+
 export async function runLocalAudit(): Promise<void> {
 	try {
 		const collected = await collectPcbSnapshotPayload();
@@ -183,13 +197,27 @@ export async function runLocalAudit(): Promise<void> {
 			project_name: string;
 			error_count: number;
 			warning_count: number;
-			issues: Array<{ severity: string; message: string }>;
+			highlight_designators?: string[];
+			issues: Array<{ severity: string; designator?: string; message: string }>;
 		};
+		const designators = (data.highlight_designators && data.highlight_designators.length > 0)
+			? data.highlight_designators
+			: Array.from(new Set((data.issues || []).map(i => i.designator || '').filter(Boolean)));
+		if (designators.length > 0) {
+			try {
+				await eda.pcb_SelectControl.doCrossProbeSelect(designators, [], [], true, true);
+				await eda.dmt_EditorControl.zoomToSelectedPrimitives();
+			}
+			catch {
+				// 画布交叉高亮仅作增强，不阻断弹窗报告
+			}
+		}
 		const topIssues = (data.issues || []).slice(0, 5).map(i => `[${i.severity}] ${i.message}`);
 		eda.sys_Dialog.showInformationMessage(
 			[
 				`工程: ${data.project_name}`,
 				`审计结论: ${data.ok ? 'PASS' : 'FAIL'} (错误=${data.error_count}, 警告=${data.warning_count})`,
+				...(designators.length > 0 ? [`已在画布高亮定位: ${designators.join(', ')}`] : []),
 				...(topIssues.length > 0 ? ['', ...topIssues] : ['', '无机械或接口朝向异常。']),
 			].join('\n'),
 			'JigCraft 智治 · 一键机械审计',
@@ -299,7 +327,7 @@ export function about(): void {
 		[
 			`${extensionConfig.displayName} v${extensionConfig.version}`,
 			'赛道: 嘉立创EDA AI驱动硬件开发工具生态热身赛 (#嘉立创EDA AI生态热身赛)',
-			'能力栈: .eext 伴侣插件(本地桥接) + CLI + 8-Tool MCP Server + 原生 .epcb2 + 异形外壳/翻模模具',
+			'能力栈: .eext 伴侣插件(v0.3.0 IFrame 协同面板与画布高亮定位) + CLI + 10-Tool MCP Server + 原生 .epcb2 + 异形外壳/翻模模具',
 			`仓库: ${extensionConfig.homepage}`,
 		].join('\n'),
 		'关于 JigCraft 智治',

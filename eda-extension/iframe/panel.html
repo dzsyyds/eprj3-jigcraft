@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>JigCraft 智治 v0.3.0 · 板壳与针床协同面板</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hdr-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    .checks {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      grid-column: 1 / -1;
+      padding-top: 4px;
+      color: var(--text);
+      font-size: 12px;
+    }
+    .checks label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+    .actions { display: flex; gap: 8px; grid-column: 1 / -1; margin-top: 4px; }
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 7px 14px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
+    button:hover { filter: brightness(1.08); }
+    .status {
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-bottom: 10px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      min-height: 150px;
+    }
+    .card h3 {
+      margin: 0 0 8px 0;
+      font-size: 12px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .card img {
+      width: 100%;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #020617;
+      display: block;
+    }
+    .placeholder {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 28px 8px;
+      text-align: center;
+      border: 1px dashed var(--border);
+      border-radius: 6px;
+    }
+    .issues {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .issue {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .issue:hover { border-color: var(--accent); }
+    .sev-error { color: var(--red); font-weight: 600; }
+    .sev-warning { color: var(--amber); font-weight: 600; }
+    .sev-info { color: var(--accent); font-weight: 600; }
+    .locate-tag {
+      font-size: 11px;
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 4px;
+      padding: 2px 6px;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="hdr-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2">
+        <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+        <path d="M12 22V12M3 7l9 5 9-5"/>
+      </svg>
+      <span>JigCraft 智治 · 板壳与针床协同面板</span>
+    </div>
+    <span class="badge">v0.3.0 · 127.0.0.1:18765</span>
+  </div>
+
+  <div class="controls">
+    <label class="field">外观风格
+      <select id="selStyle">
+        <option value="robot">robot (桌面机器人)</option>
+        <option value="handheld">handheld (掌机握把)</option>
+        <option value="puck">puck (圆饼传感器)</option>
+      </select>
+    </label>
+    <label class="field">紧固结构
+      <select id="selFastener">
+        <option value="pin">pin (默认定位孔)</option>
+        <option value="m2_insert">m2_insert (M2 热熔螺母)</option>
+        <option value="m3_screw">m3_screw (M3 沉头螺钉)</option>
+        <option value="snap_fit">snap_fit (悬臂卡扣)</option>
+      </select>
+    </label>
+    <label class="field">模具模式
+      <select id="selMoldMode">
+        <option value="solid">solid (外型母模)</option>
+        <option value="hollow">hollow (型腔+型芯)</option>
+      </select>
+    </label>
+    <label class="field">本地桥接地址
+      <select id="selBridge">
+        <option value="http://127.0.0.1:18765">127.0.0.1:18765</option>
+      </select>
+    </label>
+    <div class="checks">
+      <label><input type="checkbox" id="chkMold" /> 生成两片式模具</label>
+      <label><input type="checkbox" id="chkAutoParting" checked /> 自动优化分型 Z</label>
+      <label><input type="checkbox" id="chkVentGrille" /> 顶部散热栅格</label>
+    </div>
+    <div class="actions">
+      <button id="btnAudit">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+        运行机械审计
+      </button>
+      <button id="btnGen" class="primary">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+        生成外壳并预览
+      </button>
+    </div>
+  </div>
+
+  <div class="status" id="statusBar">就绪：请先在终端启动 jigcraft serve，然后在上方点击操作按钮。</div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>4 视图外壳与装配预览</h3>
+      <div id="previewBox" class="placeholder">点击「生成外壳并预览」加载渲染图</div>
+    </div>
+    <div class="card">
+      <h3>拔模角与倒扣热力图 (P1-1)</h3>
+      <div id="draftBox" class="placeholder">点击「生成外壳并预览」加载拔模热力图</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>机械审计发现项（点击条目在 PCB 画布高亮并缩放定位）</h3>
+    <ul id="issuesList" class="issues">
+      <li class="placeholder">尚无审计结果</li>
+    </ul>
+  </div>
+
+  <script>
+    const statusBar = document.getElementById('statusBar');
+    const previewBox = document.getElementById('previewBox');
+    const draftBox = document.getElementById('draftBox');
+    const issuesList = document.getElementById('issuesList');
+
+    function setStatus(msg) {
+      statusBar.textContent = msg;
+    }
+
+    function getEda() {
+      return window.eda || (window.parent && window.parent.eda) || null;
+    }
+
+    async function collectSnapshot() {
+      const api = getEda();
+      if (!api) throw new Error('未检测到嘉立创 EDA 扩展上下文 (window.eda)');
+      const projInfo = await api.dmt_Project.getCurrentProjectInfo();
+      if (!projInfo) throw new Error('请先打开一个包含 PCB 文档的工程');
+
+      const allPolylines = await api.pcb_PrimitivePolyline.getAll();
+      const outlines = [];
+      for (const line of allPolylines || []) {
+        if (Number(line.getState_Layer()) !== 11) continue;
+        const poly = line.getState_Polygon();
+        if (poly && typeof poly.getSource === 'function') outlines.push(poly.getSource());
+      }
+
+      const rawComps = await api.pcb_PrimitiveComponent.getAll();
+      const components = [];
+      const pads = [];
+      const seenPadIds = new Set();
+
+      for (const comp of rawComps || []) {
+        const cid = comp.getState_PrimitiveId();
+        const designator = comp.getState_Designator() || '';
+        const fpVal = comp.getState_Footprint();
+        const fpName = typeof fpVal === 'string'
+          ? fpVal
+          : ((fpVal && (fpVal.name || fpVal.title || fpVal.uuid)) || '');
+        components.push({
+          primitiveId: cid,
+          designator,
+          name: comp.getState_Name() || '',
+          footprint: String(fpName || ''),
+          layer: Number(comp.getState_Layer()),
+          x: comp.getState_X(),
+          y: comp.getState_Y(),
+          rotation: comp.getState_Rotation(),
+          model3D: Boolean(comp.getState_Model3D()),
+          supplierId: comp.getState_SupplierId() || '',
+        });
+        const pins = await api.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(cid);
+        for (const p of pins || []) {
+          const pid = p.getState_PrimitiveId();
+          if (seenPadIds.has(pid)) continue;
+          seenPadIds.add(pid);
+          pads.push({
+            primitiveId: pid,
+            componentId: cid,
+            designator,
+            padNumber: p.getState_PadNumber(),
+            net: p.getState_Net() || '',
+            layer: Number(p.getState_Layer()),
+            x: p.getState_X(),
+            y: p.getState_Y(),
+            rotation: p.getState_Rotation(),
+            pad: p.getState_Pad(),
+            hole: p.getState_Hole(),
+            metallization: Boolean(p.getState_Metallization()),
+            padType: Number(p.getState_PadType()),
+          });
+        }
+      }
+
+      const rawVias = await api.pcb_PrimitiveVia.getAll();
+      const vias = (rawVias || []).map(v => ({
+        primitiveId: v.getState_PrimitiveId(),
+        net: v.getState_Net() || '',
+        x: v.getState_X(),
+        y: v.getState_Y(),
+        diameter: v.getState_Diameter(),
+        holeDiameter: v.getState_HoleDiameter(),
+        tentedBottom: true,
+      }));
+
+      return {
+        schemaVersion: '1.0.0',
+        sourceExtension: 'eprj3-jigcraft-companion@0.3.0',
+        projectName: projInfo.friendlyName || projInfo.name || 'dut_pcb',
+        projectUuid: projInfo.uuid,
+        outlines,
+        components,
+        pads,
+        vias,
+        warnings: [],
+      };
+    }
+
+    async function postBridge(path, bodyObj) {
+      const base = document.getElementById('selBridge').value;
+      const api = getEda();
+      const url = `${base}${path}`;
+      const bodyStr = JSON.stringify(bodyObj);
+      if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
+        const resp = await api.sys_ClientUrl.request(url, 'POST', bodyStr, {
+          headers: { 'Content-Type': 'application/json' },
+        });
+        return JSON.parse(await resp.text());
+      }
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyStr,
+      });
+      return await resp.json();
+    }
+
+    async function locateDesignator(designator) {
+      if (!designator) return;
+      const api = getEda();
+      if (!api) return;
+      try {
+        await api.pcb_SelectControl.doCrossProbeSelect([designator], [], [], true, true);
+        if (api.dmt_EditorControl && typeof api.dmt_EditorControl.zoomToSelectedPrimitives === 'function') {
+          await api.dmt_EditorControl.zoomToSelectedPrimitives();
+        }
+        setStatus(`已在 PCB 画布高亮并缩放定位器件: ${designator}`);
+      } catch (err) {
+        setStatus(`画布定位失败 (${designator}): ${err && err.message ? err.message : String(err)}`);
+      }
+    }
+
+    function renderIssues(issues) {
+      issuesList.innerHTML = '';
+      if (!issues || issues.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'placeholder';
+        li.textContent = '未发现机械或接口朝向异常。';
+        issuesList.appendChild(li);
+        return;
+      }
+      for (const item of issues) {
+        const li = document.createElement('li');
+        li.className = 'issue';
+        const left = document.createElement('div');
+        const sev = document.createElement('span');
+        sev.className = `sev-${item.severity || 'info'}`;
+        sev.textContent = `[${String(item.severity || 'info').toUpperCase()}] `;
+        const txt = document.createElement('span');
+        txt.textContent = item.message || '';
+        left.appendChild(sev);
+        left.appendChild(txt);
+        li.appendChild(left);
+        if (item.designator) {
+          const tag = document.createElement('span');
+          tag.className = 'locate-tag';
+          tag.textContent = `定位 ${item.designator}`;
+          li.appendChild(tag);
+          li.addEventListener('click', () => locateDesignator(item.designator));
+        }
+        issuesList.appendChild(li);
+      }
+    }
+
+    document.getElementById('btnAudit').addEventListener('click', async () => {
+      try {
+        setStatus('正在采集 PCB 快照并请求本地机械审计...');
+        const snapshot = await collectSnapshot();
+        const data = await postBridge('/api/audit', { snapshot });
+        renderIssues(data.issues || []);
+        setStatus(`审计完成: ${data.ok ? 'PASS' : 'FAIL'} (错误=${data.error_count}, 警告=${data.warning_count})`);
+      } catch (err) {
+        setStatus(`审计失败: ${err && err.message ? err.message : String(err)}`);
+      }
+    });
+
+    document.getElementById('btnGen').addEventListener('click', async () => {
+      try {
+        setStatus('正在采集 PCB 快照并生成外壳与拔模热力图...');
+        const snapshot = await collectSnapshot();
+        const data = await postBridge('/api/gen-form', {
+          snapshot,
+          style: document.getElementById('selStyle').value,
+          fastener_type: document.getElementById('selFastener').value,
+          mold: document.getElementById('chkMold').checked,
+          mold_mode: document.getElementById('selMoldMode').value,
+          auto_parting_z: document.getElementById('chkAutoParting').checked,
+          vent_grille: document.getElementById('chkVentGrille').checked,
+        });
+        if (data.preview_png_b64) {
+          previewBox.className = '';
+          previewBox.innerHTML = `<img src="data:image/png;base64,${data.preview_png_b64}" alt="4-View Shell Preview" />`;
+        }
+        if (data.draft_heatmap_b64) {
+          draftBox.className = '';
+          draftBox.innerHTML = `<img src="data:image/png;base64,${data.draft_heatmap_b64}" alt="Draft Heatmap" />`;
+        }
+        const interf = Number(data.interference_mm3 || 0).toFixed(4);
+        setStatus(`生成完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉=${interf} mm3 | 输出=${data.output_dir || ''}`);
+      } catch (err) {
+        setStatus(`生成失败: ${err && err.message ? err.message : String(err)}`);
+      }
+    });
+  </script>
+</body>
+</html>
