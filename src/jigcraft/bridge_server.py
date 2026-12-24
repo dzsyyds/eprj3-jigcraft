@@ -12,6 +12,7 @@ from typing import Any
 
 from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
 from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
+from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
@@ -26,17 +27,21 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.4.0"
+BRIDGE_VERSION = "0.5.0"
 _ENDPOINTS = [
     "/health",
     "/api/inspect",
     "/api/audit",
     "/api/plan-jig",
     "/api/panel-dft",
+    "/api/parse-recipe",
     "/api/gen-form",
     "/api/gen-shell",
     "/api/ai-shell",
 ]
+_ALLOWED_MESH_EXTS = {".glb", ".gltf", ".stl", ".obj", ".3mf"}
+_ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_MAX_UPLOAD_BYTES = 30 * 1024 * 1024
 _ARTIFACT_EXTS = {".stl", ".step", ".stp", ".epcb2", ".svg", ".png", ".json", ".py", ".html", ".3mf"}
 
 
@@ -199,6 +204,27 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             data = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception as exc:
             self._send_json(400, {"ok": False, "error": f"invalid JSON body: {exc}"})
+            return
+
+        if self.path == "/api/parse-recipe":
+            prompt = str(data.get("prompt", "")) if isinstance(data, dict) else ""
+            try:
+                parsed = parse_prompt_to_recipe(prompt)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"parse-recipe failed: {exc}"})
+                return
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "recipe": parsed.recipe.model_dump(),
+                    "fastener_type": parsed.fastener_type,
+                    "vent_grille": parsed.vent_grille,
+                    "generate_mold": parsed.generate_mold,
+                    "source": parsed.source,
+                    "matched_notes": parsed.matched_notes,
+                },
+            )
             return
 
         snapshot = data.get("snapshot") if isinstance(data, dict) and "snapshot" in data else data
@@ -378,8 +404,17 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/gen-form":
             out_dir = self._resolve_out_dir(data, dut, "form_shell")
+            custom_recipe_obj = None
+            raw_recipe = data.get("custom_recipe")
+            if isinstance(raw_recipe, dict):
+                try:
+                    custom_recipe_obj = CustomShellRecipe.model_validate(raw_recipe)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": f"invalid custom_recipe: {exc}"})
+                    return
             params = FormShellParams(
                 style=str(data.get("style", "robot")).lower(),  # type: ignore[arg-type]
+                custom_recipe=custom_recipe_obj,
                 wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
                 clearance_mm=float(data.get("clearance_mm", 0.6)),
                 led_windows=bool(data.get("led_windows", True)),
@@ -404,6 +439,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 {
                     "ok": res.ok,
                     "project_name": dut.project_name,
+                    "style_or_mesh": res.style_or_mesh,
                     "board": board,
                     "output_dir": str(out_dir.resolve()),
                     "preview_png": res.preview_png,
@@ -503,11 +539,52 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             out_dir = self._resolve_out_dir(data, dut, "ai_shell")
             provider = str(data.get("provider", "replay")).lower()
             mesh_path_raw = data.get("mesh_path")
+            mesh_path_final = str(mesh_path_raw).strip() if mesh_path_raw else None
+            image_path_final: str | None = None
+
+            mesh_b64 = data.get("mesh_file_b64")
+            if mesh_b64:
+                raw_name = str(data.get("mesh_filename") or "uploaded.glb")
+                suffix = Path(raw_name).suffix.lower()
+                if suffix not in _ALLOWED_MESH_EXTS:
+                    self._send_json(400, {"ok": False, "error": f"unsupported mesh extension: {suffix}"})
+                    return
+                try:
+                    raw_bytes = base64.b64decode(str(mesh_b64), validate=False)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": f"invalid mesh base64: {exc}"})
+                    return
+                if len(raw_bytes) > _MAX_UPLOAD_BYTES:
+                    self._send_json(413, {"ok": False, "error": "mesh file exceeds 30MB limit"})
+                    return
+                safe_name = f"upload_{_safe_stem(Path(raw_name).stem)}{suffix}"
+                upload_path = out_dir / safe_name
+                upload_path.write_bytes(raw_bytes)
+                mesh_path_final = str(upload_path.resolve())
+                provider = "file"
+
+            img_b64 = data.get("image_b64")
+            if img_b64:
+                raw_img_name = str(data.get("image_filename") or "concept.png")
+                img_suffix = Path(raw_img_name).suffix.lower()
+                if img_suffix in _ALLOWED_IMG_EXTS:
+                    try:
+                        img_bytes = base64.b64decode(str(img_b64), validate=False)
+                        if len(img_bytes) <= _MAX_UPLOAD_BYTES:
+                            img_path = out_dir / f"concept_{_safe_stem(Path(raw_img_name).stem)}{img_suffix}"
+                            img_path.write_bytes(img_bytes)
+                            image_path_final = str(img_path.resolve())
+                    except Exception:
+                        pass
+
+            raw_scale = data.get("scale")
+            scale_val = float(raw_scale) if raw_scale not in (None, "", 0, "0") else None
             endpoint_raw = data.get("endpoint_url")
             req = MeshGenerationRequest(
                 provider=provider,  # type: ignore[arg-type]
                 prompt=str(data.get("prompt") or "极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽"),
-                mesh_path=str(mesh_path_raw).strip() if mesh_path_raw else None,
+                image_path=image_path_final,
+                mesh_path=mesh_path_final,
                 endpoint_url=str(endpoint_raw).strip() if endpoint_raw else None,
                 up_axis="z" if str(data.get("up_axis", "y")).lower() == "z" else "y",
             )
@@ -515,6 +592,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 auto_repair_mesh=bool(data.get("auto_repair_mesh", True)),
                 wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
                 clearance_mm=float(data.get("clearance_mm", 0.6)),
+                scale=scale_val,
+                mesh_rotate_z_deg=float(data.get("rotate_z_deg", 0.0)),
                 generate_mold=bool(data.get("mold", False)),
                 mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
                 mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]

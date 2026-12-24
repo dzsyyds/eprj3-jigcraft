@@ -1,4 +1,4 @@
-# Design System — JigCraft 智治 v0.4.0 协同工作台
+# Design System — JigCraft 智治 v0.5.0 协同工作台
 
 ## Surface Mode & Visual Thesis
 - **Mode**: `Operate`（嵌入嘉立创EDA专业版 V4 桌面的工程协同与产测工作台）。
@@ -31,4 +31,5 @@
 - **Tabs**: 左侧导航采用语义化 `role="tablist"` / `role="tab"` / `aria-selected` + roving tabindex 键盘导航，面板使用 `role="tabpanel"` 与 `hidden`。
 - **Responsive Layout**: 主工作区声明 `container-type: inline-size`；`≥650px` 双栏并排，`≤640px` 切换单栏与横向可滚 Tab 条，全层级带 `min-width: 0` 防止水平溢出。
 - **Lightbox Modal**: 点击 4 视图预览、拔模热力图、2D/拼板镜像 SVG 触发原生 `<dialog id="lightboxDialog" closedby="any">`，支持「适配窗口 / 原始大小 (100%)」切换、`Esc` 与点外部轻退（含不支持 `closedby` 时的 `pointerdown/pointerup` 回退）。
+- **Custom Recipe & Upload Controls (v0.5.0)**: 「外壳与翻模」内嵌一句话解析条（`.recipe-bar`）与按需展开的自由积木表单（`.custom-section`）；「AI 3D 塑壳」提供统一虚线拖拽上传框（`.dropzone`）支持本地 3D 模型与概念图直传。
 - **Verification**: `impeccable detect --json eda-extension/iframe/panel.html` 返回 `[]`（0 告警）；5 视口无头 Edge 实测截图已审阅归档。

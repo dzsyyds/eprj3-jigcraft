@@ -1,9 +1,9 @@
 {
 	"name": "eprj3-jigcraft-companion",
 	"uuid": "7398e28f8ef946bdb5849025b93ad03a",
-	"displayName": "JigCraft 智治 · 机电协同与产测",
-	"description": "嘉立创EDA专业版协同工作台：机械审计高亮定位、单板/拼板 DFT 针床、参数化外壳与翻模模具、原生 .epcb2 3D 外壳及 AI 3D 塑壳编译（#嘉立创EDA AI生态热身赛）",
-	"version": "0.4.0",
+	"displayName": "JigCraft 智治 · 机电协同与自由定制",
+	"description": "嘉立创EDA专业版协同工作台：机械审计定位、单板/拼板 DFT 针床、自由定制参数化外壳(一句话解析/积木/刻字/斜面)、翻模模具、原生 .epcb2 外壳及拖拽 3D 模型塑壳（#嘉立创EDA AI生态热身赛）",
+	"version": "0.5.0",
 	"publisher": "dzsyyds",
 	"engines": {
 		"eda": "^3.2.0"

@@ -170,7 +170,7 @@ export async function exportPcbSnapshot(): Promise<void> {
 export async function openWorkbench(): Promise<void> {
 	try {
 		await eda.sys_IFrame.openIFrame('/iframe/panel.html', 980, 720, 'jigcraft-panel', {
-			title: 'JigCraft 智治 v0.4.0 · 机电协同与产测工作台',
+			title: 'JigCraft 智治 v0.5.0 · 机电协同与自由定制工作台',
 			maximizeButton: true,
 			minimizeButton: true,
 		});
@@ -344,7 +344,7 @@ export function about(): void {
 		[
 			`${extensionConfig.displayName} v${extensionConfig.version}`,
 			'赛道: 嘉立创EDA AI驱动硬件开发工具生态热身赛 (#嘉立创EDA AI生态热身赛)',
-			'能力栈: .eext 伴侣插件(v0.4.0 浅/深色 5 大模块协同工作台 + 灯箱预览与画布高亮定位) + CLI + 10-Tool MCP Server + 原生 .epcb2 + 异形外壳/翻模模具',
+			'能力栈: .eext 伴侣插件(v0.5.0 双引擎自由定制外壳 + 拖拽上传 3D 模型 + 浅/深色 5 大模块协同工作台) + CLI + 10-Tool MCP Server + 原生 .epcb2 + 翻模模具',
 			`仓库: ${extensionConfig.homepage}`,
 		].join('\n'),
 		'关于 JigCraft 智治',

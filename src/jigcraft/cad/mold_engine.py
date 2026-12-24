@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from shapely.geometry import MultiPolygon, Point, Polygon as ShapelyPolygon, box as sbox
 from shapely.ops import polylabel, unary_union
 
+from jigcraft.cad.custom_recipe import CustomShellRecipe
 from jigcraft.cad.interference import ClashRecord, MeshQuality
 from jigcraft.eda.dut_audit import classify_connector, infer_connector_outward_normal
 from jigcraft.ir.models import DutIR
@@ -120,9 +121,11 @@ class MoldBuildResult(BaseModel):
 class FormShellParams(BaseModel):
     """异形外壳与翻模模具生成参数配置。"""
 
-    style: Literal["robot", "handheld", "puck"] = "robot"
+    style: Literal["robot", "handheld", "puck", "custom"] = "robot"
+    custom_recipe: CustomShellRecipe | None = None
     mesh_path: str | None = None
     mesh_up_axis: Literal["z", "y"] = "z"
+    mesh_rotate_z_deg: float = 0.0
     auto_repair_mesh: bool = False
     wall_thickness_mm: float = 2.2
     clearance_mm: float = 0.6
@@ -762,6 +765,8 @@ def build_mesh_enclosure(
         auto_repair=params.auto_repair_mesh,
     )
     mf = trimesh_to_manifold(raw_mesh)
+    if abs(float(params.mesh_rotate_z_deg)) > 1e-3:
+        mf = mf.rotate([0.0, 0.0, float(params.mesh_rotate_z_deg)])
 
     bmin_x, bmin_y, bmin_z, bmax_x, bmax_y, bmax_z = mf.bounding_box()
     raw_dx = max(1e-3, bmax_x - bmin_x)

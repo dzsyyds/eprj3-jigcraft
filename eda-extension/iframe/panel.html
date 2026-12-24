@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>JigCraft 智治 v0.4.0 · 机电协同与产测工作台</title>
+  <title>JigCraft 智治 v0.5.0 · 机电协同与自由定制工作台</title>
   <style>
     :root,
     [data-theme="light"] {
@@ -692,7 +692,68 @@
     .result-banner.warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn); }
     .result-banner.err { background: var(--err-soft); border-color: var(--err-border); color: var(--err); }
 
-    /* Bottom deliverable strip */
+    /* Drop zone & custom recipe box */
+    .recipe-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .recipe-bar input[type="text"] {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text);
+      font-size: 12px;
+    }
+    .recipe-notes {
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+      line-height: 1.4;
+    }
+    .dropzone {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px dashed var(--border-strong);
+      border-radius: 7px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .dropzone:hover,
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--text);
+    }
+    .dropzone-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dropzone input[type="file"] { display: none; }
+    .custom-section[hidden] { display: none; }
+    .inline-clear {
+      border: 0;
+      background: transparent;
+      color: var(--err);
+      font-size: 11px;
+      cursor: pointer;
+      padding: 2px 4px;
+      flex-shrink: 0;
+    }
+
+    /* Footer & status */
     .footer {
       background: var(--bg-surface);
       border-top: 1px solid var(--border);
@@ -1144,12 +1205,18 @@
             <div class="split">
               <div class="surface">
                 <div class="surface-title"><h3>外壳与结构参数</h3></div>
+                <div class="recipe-bar">
+                  <input type="text" id="recipePrompt" placeholder="一句话定制：如 八角形桌面盒，20度斜面，壁挂耳，刻字 LED" />
+                  <button type="button" class="btn sm" id="btnParseRecipe">解析填表</button>
+                </div>
+                <div class="recipe-notes" id="recipeNotes" hidden></div>
                 <div class="form-grid">
                   <label class="field">外观风格
                     <select id="shellStyle">
-                      <option value="robot" selected>robot 机器人</option>
-                      <option value="handheld">handheld 掌机</option>
-                      <option value="puck">puck 圆饼</option>
+                      <option value="custom" selected>自由定制</option>
+                      <option value="robot">机器人</option>
+                      <option value="handheld">掌机</option>
+                      <option value="puck">圆饼</option>
                     </select>
                   </label>
                   <label class="field">紧固结构
@@ -1166,6 +1233,69 @@
                   <label class="field">安全间隙 (mm)
                     <input type="number" id="shellClearance" min="0.2" max="4.0" step="0.1" value="0.6" />
                   </label>
+                </div>
+                <div id="customRecipeBox" class="field-group custom-section">
+                  <div class="group-label">自由积木外观定制（真 CAD STEP）</div>
+                  <div class="form-grid">
+                    <label class="field">基体形状
+                      <select id="recShape">
+                        <option value="rounded_rect" selected>圆角方盒</option>
+                        <option value="capsule">跑道胶囊</option>
+                        <option value="octagon">八角工业盒</option>
+                        <option value="circle">圆饼</option>
+                        <option value="sloped_console">斜面桌面台</option>
+                      </select>
+                    </label>
+                    <label class="field">挂载附件
+                      <select id="recMount">
+                        <option value="none" selected>无</option>
+                        <option value="wall_ears">左右壁挂耳</option>
+                        <option value="lanyard_loop">挂绳孔耳</option>
+                        <option value="desk_feet">四角脚垫</option>
+                      </select>
+                    </label>
+                    <label class="field">装饰积木
+                      <select id="recOrnament">
+                        <option value="none" selected>无</option>
+                        <option value="robot_ears">机器人天线</option>
+                        <option value="cat_ears">双猫耳</option>
+                        <option value="handheld_grips">两侧握把</option>
+                        <option value="ribbed_sides">防滑竖肋</option>
+                      </select>
+                    </label>
+                    <label class="field">圆角 / 倾角
+                      <div style="display:flex;gap:4px;">
+                        <input type="number" id="recRadius" min="0.5" max="20" step="0.5" value="5.0" title="圆角半径 mm" />
+                        <input type="number" id="recSlope" min="0" max="35" step="1" value="0" title="斜面倾角 deg" />
+                      </div>
+                    </label>
+                    <label class="field full">顶盖凹刻文字（可选，如 555-LED）
+                      <input type="text" id="recEngrave" maxlength="20" placeholder="留空不刻字" />
+                    </label>
+                  </div>
+                  <div class="checks row" style="margin-top:6px;">
+                    <label class="check"><input type="checkbox" id="recCutoutOn" />添加顶盖屏幕开窗</label>
+                  </div>
+                  <div class="form-grid" id="recCutoutFields" style="margin-top:6px;" hidden>
+                    <label class="field">窗形
+                      <select id="recCutoutShape">
+                        <option value="rect" selected>矩形</option>
+                        <option value="circle">圆形</option>
+                      </select>
+                    </label>
+                    <label class="field">宽 × 高 (mm)
+                      <div style="display:flex;gap:4px;">
+                        <input type="number" id="recCutoutW" min="2" max="120" step="1" value="20" />
+                        <input type="number" id="recCutoutH" min="2" max="120" step="1" value="12" />
+                      </div>
+                    </label>
+                    <label class="field">偏移 X (mm)
+                      <input type="number" id="recCutoutX" step="1" value="0" />
+                    </label>
+                    <label class="field">偏移 Y (mm)
+                      <input type="number" id="recCutoutY" step="1" value="0" />
+                    </label>
+                  </div>
                 </div>
                 <div class="checks row">
                   <label class="check"><input type="checkbox" id="shellVent" />散热栅格</label>
@@ -1259,27 +1389,52 @@
                 <div class="form-grid">
                   <label class="field">网格来源
                     <select id="aiProvider">
-                      <option value="replay" selected>replay (内置实测样本)</option>
-                      <option value="file">file (本地 GLB/STL/OBJ)</option>
-                      <option value="hunyuan_http">hunyuan_http (Colab 端点)</option>
-                      <option value="tripo">tripo (API)</option>
-                      <option value="meshy">meshy (API)</option>
+                      <option value="replay" selected>内置样本</option>
+                      <option value="file">本地模型</option>
+                      <option value="hunyuan_http">Colab 端点</option>
+                      <option value="tripo">Tripo API</option>
+                      <option value="meshy">Meshy API</option>
                     </select>
                   </label>
                   <label class="field">朝上轴
                     <select id="aiUpAxis">
-                      <option value="y" selected>Y 轴朝上 (glTF 常见)</option>
-                      <option value="z">Z 轴朝上 (CAD 常见)</option>
+                      <option value="y" selected>Y 轴朝上</option>
+                      <option value="z">Z 轴朝上</option>
                     </select>
                   </label>
                   <label class="field full">自然语言描述 (Prompt)
                     <textarea id="aiPrompt">极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽</textarea>
                   </label>
-                  <label class="field full" id="aiMeshPathField" hidden>本地网格路径
+                  <label class="field full">本地 3D 模型拖拽上传（.glb / .stl / .obj / .3mf）
+                    <label class="dropzone" id="aiMeshDrop">
+                      <span class="dropzone-name" id="aiMeshDropLabel">点击选择或拖入任意 3D 模型文件</span>
+                      <button type="button" class="inline-clear" id="btnClearMesh" hidden>清除</button>
+                      <input type="file" id="aiMeshFile" accept=".glb,.gltf,.stl,.obj,.3mf" />
+                    </label>
+                  </label>
+                  <label class="field full">参考概念图（可选 .png / .jpg / .webp）
+                    <label class="dropzone" id="aiImgDrop">
+                      <span class="dropzone-name" id="aiImgDropLabel">点击选择参考概念图</span>
+                      <button type="button" class="inline-clear" id="btnClearImg" hidden>清除</button>
+                      <input type="file" id="aiImgFile" accept=".png,.jpg,.jpeg,.webp" />
+                    </label>
+                  </label>
+                  <label class="field full" id="aiMeshPathField" hidden>或手动填本地网格路径
                     <input type="text" id="aiMeshPath" placeholder="C:\path\to\model.glb" />
                   </label>
                   <label class="field full" id="aiEndpointField" hidden>HTTP 推理端点 URL
                     <input type="text" id="aiEndpoint" placeholder="https://xxxx.trycloudflare.com" />
+                  </label>
+                  <label class="field">Z 轴旋转
+                    <select id="aiRotateZ">
+                      <option value="0" selected>0°</option>
+                      <option value="90">90°</option>
+                      <option value="180">180°</option>
+                      <option value="270">270°</option>
+                    </select>
+                  </label>
+                  <label class="field">缩放倍率（留空自动）
+                    <input type="number" id="aiScale" min="0.05" step="0.1" placeholder="自动" />
                   </label>
                   <label class="field">紧固结构
                     <select id="aiFastener">
@@ -1341,7 +1496,7 @@
       </div>
       <div class="status-line">
         <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
-        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.4.0</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.5.0</span>
       </div>
     </footer>
   </div>
@@ -1373,6 +1528,10 @@
       shellAssets: { preview: '', draft: '' },
       aiView: 'preview',
       aiAssets: { preview: '', draft: '' },
+      aiUploadMeshB64: '',
+      aiUploadMeshName: '',
+      aiUploadImgB64: '',
+      aiUploadImgName: '',
       lastOutputDir: '',
       lightboxZoomActual: false,
     };
@@ -1596,7 +1755,7 @@
       }));
       return {
         schemaVersion: '1.0.0',
-        sourceExtension: 'eprj3-jigcraft-companion@0.4.0',
+        sourceExtension: 'eprj3-jigcraft-companion@0.5.0',
         projectName: projInfo.friendlyName || projInfo.name || 'dut_pcb',
         projectUuid: projInfo.uuid,
         outlines,
@@ -1923,13 +2082,151 @@
       setStatus(`拼板 DFT 完成: ${data.cols}×${data.rows} 共 ${data.total_probes} 探针`, data.ok ? 'ok' : 'err');
     }));
 
+    /* Custom recipe & drag-drop upload helpers */
+    function syncCustomRecipeVisibility() {
+      $('customRecipeBox').hidden = $('shellStyle').value !== 'custom';
+      $('recCutoutFields').hidden = !$('recCutoutOn').checked;
+    }
+    $('shellStyle').addEventListener('change', syncCustomRecipeVisibility);
+    $('recCutoutOn').addEventListener('change', syncCustomRecipeVisibility);
+    syncCustomRecipeVisibility();
+
+    function buildCustomRecipePayload() {
+      const cutouts = [];
+      if ($('recCutoutOn').checked) {
+        cutouts.push({
+          shape: $('recCutoutShape').value,
+          offset_x_mm: Number($('recCutoutX').value || 0),
+          offset_y_mm: Number($('recCutoutY').value || 0),
+          width_mm: Number($('recCutoutW').value || 20),
+          height_mm: Number($('recCutoutH').value || 12),
+        });
+      }
+      return {
+        body_shape: $('recShape').value,
+        corner_radius_mm: Number($('recRadius').value || 5.0),
+        extra_margin_mm: 0.0,
+        slope_deg: Number($('recSlope').value || 0.0),
+        mount_feature: $('recMount').value,
+        ornament: $('recOrnament').value,
+        top_engrave_text: $('recEngrave').value.trim(),
+        top_cutouts: cutouts,
+      };
+    }
+
+    $('btnParseRecipe').addEventListener('click', () => runWithBusy($('btnParseRecipe'), '解析中...', async () => {
+      const prompt = $('recipePrompt').value.trim();
+      if (!prompt) {
+        setStatus('请先输入一句话外观描述，例如：八角形桌面盒，壁挂耳，刻字 LED', 'err');
+        return;
+      }
+      const data = await requestBridge('/api/parse-recipe', 'POST', { prompt });
+      const rec = data.recipe || {};
+      $('shellStyle').value = 'custom';
+      $('recShape').value = rec.body_shape || 'rounded_rect';
+      $('recRadius').value = String(rec.corner_radius_mm ?? 5.0);
+      $('recSlope').value = String(rec.slope_deg ?? 0);
+      $('recMount').value = rec.mount_feature || 'none';
+      $('recOrnament').value = rec.ornament || 'none';
+      $('recEngrave').value = rec.top_engrave_text || '';
+      if (rec.top_cutouts && rec.top_cutouts.length > 0) {
+        const co = rec.top_cutouts[0];
+        $('recCutoutOn').checked = true;
+        $('recCutoutShape').value = co.shape || 'rect';
+        $('recCutoutW').value = String(co.width_mm ?? 20);
+        $('recCutoutH').value = String(co.height_mm ?? 12);
+        $('recCutoutX').value = String(co.offset_x_mm ?? 0);
+        $('recCutoutY').value = String(co.offset_y_mm ?? 0);
+      } else {
+        $('recCutoutOn').checked = false;
+      }
+      if (data.fastener_type) $('shellFastener').value = data.fastener_type;
+      if (data.vent_grille === true) $('shellVent').checked = true;
+      if (data.generate_mold === true) $('shellMold').checked = true;
+      syncCustomRecipeVisibility();
+      const notesEl = $('recipeNotes');
+      notesEl.hidden = false;
+      notesEl.textContent = (data.matched_notes || []).join(' · ');
+      setStatus(`已解析外观配方 (${data.source || 'rules'})，点击「生成异形外壳与预览」编译真 CAD`, 'ok');
+    }));
+
+    function readFileAsBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const s = String(reader.result || '');
+          const idx = s.indexOf(',');
+          resolve(idx >= 0 ? s.slice(idx + 1) : s);
+        };
+        reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleMeshFile(file) {
+      if (!file) return;
+      if (file.size > 30 * 1024 * 1024) {
+        setStatus('3D 模型文件超过 30MB 限制，请先减面后上传', 'err');
+        return;
+      }
+      const b64 = await readFileAsBase64(file);
+      state.aiUploadMeshB64 = b64;
+      state.aiUploadMeshName = file.name;
+      $('aiMeshDropLabel').textContent = `已选: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+      $('btnClearMesh').hidden = false;
+      $('aiProvider').value = 'file';
+      $('aiMeshPathField').hidden = false;
+      setStatus(`已载入本地 3D 模型: ${file.name}`, 'ok');
+    }
+
+    async function handleImgFile(file) {
+      if (!file) return;
+      const b64 = await readFileAsBase64(file);
+      state.aiUploadImgB64 = b64;
+      state.aiUploadImgName = file.name;
+      $('aiImgDropLabel').textContent = `已选: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+      $('btnClearImg').hidden = false;
+      setStatus(`已载入概念图: ${file.name}`, 'ok');
+    }
+
+    $('aiMeshFile').addEventListener('change', e => handleMeshFile(e.target.files && e.target.files[0]));
+    $('aiImgFile').addEventListener('change', e => handleImgFile(e.target.files && e.target.files[0]));
+    $('btnClearMesh').addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      state.aiUploadMeshB64 = '';
+      state.aiUploadMeshName = '';
+      $('aiMeshFile').value = '';
+      $('aiMeshDropLabel').textContent = '点击选择或拖入任意 3D 模型文件';
+      $('btnClearMesh').hidden = true;
+    });
+    $('btnClearImg').addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      state.aiUploadImgB64 = '';
+      state.aiUploadImgName = '';
+      $('aiImgFile').value = '';
+      $('aiImgDropLabel').textContent = '点击选择参考概念图';
+      $('btnClearImg').hidden = true;
+    });
+    const meshDrop = $('aiMeshDrop');
+    meshDrop.addEventListener('dragover', e => { e.preventDefault(); meshDrop.classList.add('dragover'); });
+    meshDrop.addEventListener('dragleave', () => meshDrop.classList.remove('dragover'));
+    meshDrop.addEventListener('drop', e => {
+      e.preventDefault();
+      meshDrop.classList.remove('dragover');
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleMeshFile(f);
+    });
+
     $('btnRunShell').addEventListener('click', () => runWithBusy($('btnRunShell'), '编译外壳中...', async () => {
       setStatus('正在编译参数化异形外壳与拔模角分析...');
       setStageLoading($('shellStage'));
       const snapshot = await collectSnapshot();
-      const data = await requestBridge('/api/gen-form', 'POST', {
+      const style = $('shellStyle').value;
+      const body = {
         snapshot,
-        style: $('shellStyle').value,
+        style,
         fastener_type: $('shellFastener').value,
         wall_thickness_mm: Number($('shellWall').value || 2.2),
         clearance_mm: Number($('shellClearance').value || 0.6),
@@ -1939,7 +2236,11 @@
         mold: $('shellMold').checked,
         mold_mode: $('shellMoldMode').value,
         mold_type: $('shellMoldType').value,
-      });
+      };
+      if (style === 'custom') {
+        body.custom_recipe = buildCustomRecipePayload();
+      }
+      const data = await requestBridge('/api/gen-form', 'POST', body);
       updateTelemetry(data.board);
       state.shellAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
       state.shellAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';
@@ -1983,19 +2284,30 @@
       setStatus('正在执行 AI 3D 网格修补、掏空分壳与干涉门禁...');
       setStageLoading($('aiStage'));
       const snapshot = await collectSnapshot();
-      const data = await requestBridge('/api/ai-shell', 'POST', {
+      const payload = {
         snapshot,
-        provider: $('aiProvider').value,
+        provider: state.aiUploadMeshB64 ? 'file' : $('aiProvider').value,
         up_axis: $('aiUpAxis').value,
         prompt: $('aiPrompt').value,
         mesh_path: $('aiMeshPath').value.trim() || null,
         endpoint_url: $('aiEndpoint').value.trim() || null,
+        rotate_z_deg: Number($('aiRotateZ').value || 0),
+        scale: $('aiScale').value ? Number($('aiScale').value) : null,
         fastener_type: $('aiFastener').value,
         wall_thickness_mm: Number($('aiWall').value || 2.2),
         auto_repair_mesh: $('aiRepair').checked,
         auto_parting_z: $('aiAutoParting').checked,
         export_hybrid_step: $('aiHybridStep').checked,
-      });
+      };
+      if (state.aiUploadMeshB64) {
+        payload.mesh_file_b64 = state.aiUploadMeshB64;
+        payload.mesh_filename = state.aiUploadMeshName || 'upload.glb';
+      }
+      if (state.aiUploadImgB64) {
+        payload.image_b64 = state.aiUploadImgB64;
+        payload.image_filename = state.aiUploadImgName || 'concept.png';
+      }
+      const data = await requestBridge('/api/ai-shell', 'POST', payload);
       updateTelemetry(data.board);
       state.aiAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
       state.aiAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';

@@ -30,8 +30,8 @@ web
   1. **机械审计**：板框、包络重叠、接口朝向、定位孔检查，严重度筛选与画布交叉高亮定位。
   2. **单板针床 (DFT)**：P100/P75/P50 探针规划、2D 镜像核验 SVG 预览、可选 3D 针床夹具 / SolidWorks 包 / `pinout.json` / `test_runner.py` / `report.html`。
   3. **拼板产测 (Panel DFT)**：可配行列数、间距与工艺边宽，生成拼板镜像 SVG、全局探针总数与分槽产测包。
-  4. **外壳与翻模 + 原生 `.epcb2`**：robot/handheld/puck 外观、紧固结构（pin/m2_insert/m3_screw/snap_fit）、散热栅格、LED 导光窗、两片式模具（solid/hollow、silicone/rigid）、自动优化分型 Z、拔模角热力图，以及嘉立创原生 `.epcb2` 3D 外壳（T&B / DRAWER）生成与真机校验。
-  5. **AI 3D 塑壳**：replay / 本地 GLB·STL·OBJ / Hunyuan HTTP·Tripo·Meshy 接入、自动修补水密、导出混合 B-Rep STEP 与拔模分析。
+  4. **外壳与翻模 + 原生 `.epcb2`**：支持 **自由定制真 CAD 积木 (`custom`)**（一句话中英文解析填表、5 种基体形状含斜面桌面台、4 种挂载附件、4 种装饰积木、自定义屏幕开窗、顶盖凹刻文字）及 robot/handheld/puck 主题、紧固结构（pin/m2_insert/m3_screw/snap_fit）、散热栅格、LED 导光窗、两片式模具（solid/hollow、silicone/rigid）、自动优化分型 Z、拔模角热力图，以及嘉立创原生 `.epcb2` 3D 外壳（T&B / DRAWER）生成与真机校验。
+  5. **AI 3D 塑壳**：支持本地 `.glb/.gltf/.stl/.obj/.3mf` 网格与参考概念图**拖拽/点击上传**、Z 轴旋转与缩放倍率、replay / Hunyuan HTTP·Tripo·Meshy 接入、自动修补水密、导出混合 B-Rep STEP 与拔模分析。
 - 交互约束：单文件自包含 HTML/CSS/JS（无外部 CDN 强依赖），支持点击 4 视图预览 / 拔模热力图 / 针床镜像 SVG 打开原生 `<dialog closedby="any">` 轻退高清灯箱放大查看。
 - 禁止事项：严禁用系统彩色 Emoji 充当功能图标；严禁伪造未执行的校验结果或上传未完结数据。
 

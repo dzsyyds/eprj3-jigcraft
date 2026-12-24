@@ -636,10 +636,10 @@ def gen_shell(
 @click.option("-o", "--output-dir", default="form_out", show_default=True, help="异形外壳与翻模模具输出目录")
 @click.option(
     "--style",
-    type=click.Choice(["robot", "handheld", "puck"], case_sensitive=False),
+    type=click.Choice(["robot", "handheld", "puck", "custom"], case_sensitive=False),
     default="robot",
     show_default=True,
-    help="内置参数化外观主题（未传 --mesh 时生效）",
+    help="内置参数化外观主题或 custom 自由积木（未传 --mesh 时生效）",
 )
 @click.option("--mesh", "mesh_path", default=None, type=click.Path(exists=True, dir_okay=False), help="可选任意外部 3D 模型 (.stl/.obj/.glb/.gltf/.3mf) 用于自动掏空装板与分壳")
 @click.option("--mesh-up-axis", type=click.Choice(["z", "y"], case_sensitive=False), default="z", show_default=True, help="外部网格朝上轴（glTF/AIGC 常用 y）")
