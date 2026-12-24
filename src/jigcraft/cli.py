@@ -731,6 +731,83 @@ def gen_form(
         sys.exit(2)
 
 
+@main.command("ai-shell")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--prompt", default="极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽", show_default=True, help="自然语言外壳描述 Prompt")
+@click.option("--image", "image_path", default=None, type=click.Path(exists=True, dir_okay=False), help="可选概念图路径 (.png/.jpg)")
+@click.option("--mesh", "mesh_path", default=None, type=click.Path(exists=True, dir_okay=False), help="本地 AI 生成 3D 网格路径 (.glb/.obj/.stl)")
+@click.option(
+    "--provider",
+    type=click.Choice(["replay", "file", "hunyuan_http", "tripo", "meshy"], case_sensitive=False),
+    default="replay",
+    show_default=True,
+    help="AI 3D 网格来源",
+)
+@click.option("--endpoint-url", default=None, help="hunyuan_http 自托管/Colab 桥接端点 URL")
+@click.option("--mesh-up-axis", type=click.Choice(["y", "z"], case_sensitive=False), default="y", show_default=True, help="AI 网格朝上轴")
+@click.option("--auto-repair-mesh/--no-auto-repair-mesh", default=True, show_default=True, help="自动修补非水密 AI 网格")
+@click.option("-o", "--output-dir", default="ai_shell_out", show_default=True, help="工程化外壳与摘要输出目录")
+@click.option("--wall-thickness", type=float, default=2.2, show_default=True, help="外壳壁厚 (mm)")
+@click.option("--clearance", type=float, default=0.6, show_default=True, help="器件安全间隙 (mm)")
+@click.option("--mold/--no-mold", default=False, show_default=True, help="是否同时生成两片式翻模模具")
+@click.option("--mold-target", type=click.Choice(["outer", "top", "bottom"], case_sensitive=False), default="outer", show_default=True)
+@click.option("--mold-mode", type=click.Choice(["solid", "hollow"], case_sensitive=False), default="solid", show_default=True)
+@click.option("--mold-type", type=click.Choice(["silicone", "rigid"], case_sensitive=False), default="silicone", show_default=True)
+@click.option("--allow-misaligned-ports", is_flag=True, default=False)
+@click.option("--optimize-print-orientation/--no-optimize-print-orientation", default=True, show_default=True)
+def ai_shell_cmd(
+    dut_ir_path: str,
+    prompt: str,
+    image_path: str | None,
+    mesh_path: str | None,
+    provider: str,
+    endpoint_url: str | None,
+    mesh_up_axis: str,
+    auto_repair_mesh: bool,
+    output_dir: str,
+    wall_thickness: float,
+    clearance: float,
+    mold: bool,
+    mold_target: str,
+    mold_mode: str,
+    mold_type: str,
+    allow_misaligned_ports: bool,
+    optimize_print_orientation: bool,
+) -> None:
+    """AI 自然语言/概念图 -> 外部 3D 网格 -> 可制造工程外壳与模具一键端到端编译。"""
+    from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
+
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    req = MeshGenerationRequest(
+        provider=provider.lower(),  # type: ignore[arg-type]
+        prompt=prompt,
+        image_path=image_path,
+        mesh_path=mesh_path,
+        endpoint_url=endpoint_url,
+        up_axis=mesh_up_axis.lower(),  # type: ignore[arg-type]
+    )
+    form_params = FormShellParams(
+        auto_repair_mesh=auto_repair_mesh,
+        wall_thickness_mm=wall_thickness,
+        clearance_mm=clearance,
+        generate_mold=mold,
+        mold_target=mold_target.lower(),  # type: ignore[arg-type]
+        mold_mode=mold_mode.lower(),  # type: ignore[arg-type]
+        mold_type=mold_type.lower(),  # type: ignore[arg-type]
+        allow_misaligned_ports=allow_misaligned_ports,
+        optimize_print_orientation=optimize_print_orientation,
+    )
+    res = run_ai_prompt_to_enclosure(dut_ir, output_dir, req, form_params)
+    mg = res.mesh_generation
+    fr = res.form_result
+    click.echo(
+        f"[ai-shell] provider={mg.provider} raw_watertight={mg.watertight_raw} faces={mg.faces_raw} -> "
+        f"ok={fr.ok} interf={fr.total_interference_volume_mm3:.4f}mm3 summary={res.summary_json}"
+    )
+    if not fr.ok:
+        sys.exit(2)
+
+
 @main.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True, help="仅建议绑定本地环回地址")
 @click.option("--port", type=int, default=18765, show_default=True, help="本地 HTTP 桥接端口")

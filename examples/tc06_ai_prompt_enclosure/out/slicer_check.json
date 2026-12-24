@@ -1,0 +1,53 @@
+{
+  "slicer": "C:\\Users\\dzs\\AppData\\Local\\Programs\\PrusaSlicer-2.9.8\\PrusaSlicer-2.9.8\\prusa-slicer-console.exe",
+  "results": [
+    {
+      "model": "examples\\tc06_ai_prompt_enclosure\\out\\bottom_shell_printable.stl",
+      "exit_code": 0,
+      "gcode_bytes": 4673307,
+      "auto_repaired": false,
+      "ok": true,
+      "stderr_tail": "",
+      "layers": 181,
+      "filament_mm": 9738.13,
+      "filament_g": null,
+      "estimated_time": "2h 56m 3s"
+    },
+    {
+      "model": "examples\\tc06_ai_prompt_enclosure\\out\\top_shell_printable.stl",
+      "exit_code": 0,
+      "gcode_bytes": 4473924,
+      "auto_repaired": false,
+      "ok": true,
+      "stderr_tail": "",
+      "layers": 193,
+      "filament_mm": 7071.97,
+      "filament_g": null,
+      "estimated_time": "1h 58m 27s"
+    },
+    {
+      "model": "examples\\tc06_ai_prompt_enclosure\\out\\mold\\mold_bottom_printable.stl",
+      "exit_code": 0,
+      "gcode_bytes": 2919794,
+      "auto_repaired": false,
+      "ok": true,
+      "stderr_tail": "",
+      "layers": 226,
+      "filament_mm": 24898.27,
+      "filament_g": null,
+      "estimated_time": "4h 53m 52s"
+    },
+    {
+      "model": "examples\\tc06_ai_prompt_enclosure\\out\\mold\\mold_top_printable.stl",
+      "exit_code": 0,
+      "gcode_bytes": 4076483,
+      "auto_repaired": false,
+      "ok": true,
+      "stderr_tail": "",
+      "layers": 234,
+      "filament_mm": 29584.26,
+      "filament_g": null,
+      "estimated_time": "5h 37m 45s"
+    }
+  ]
+}

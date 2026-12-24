@@ -1,12 +1,13 @@
 """eprj3-jigcraft 标准 stdio MCP Server。
 
-基于 mcp 2.x (MCPServer) 暴露 8 个面向 AI 编程助手的工具：
+基于 mcp 2.x (MCPServer) 暴露 9 个面向 AI 编程助手的工具：
 - extract_dut
 - plan_probes_tool
 - generate_carrier_pcb_tool
 - generate_3d_jig_tool
 - generate_native_shell_tool
 - generate_form_shell_tool
+- generate_ai_shell_tool
 - sync_dxf_tool
 - build_report_tool
 """
@@ -19,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+
+from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
 
 from jigcraft.cad.builder_b123d import CadBuildResult, JigParams, export_cad_outputs
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
@@ -375,6 +378,52 @@ def generate_form_shell_tool(
     )
     with contextlib.redirect_stdout(sys.stderr):
         res = generate_form_enclosure(dut, output_dir, params)
+    return res.model_dump()
+
+
+@mcp.tool()
+def generate_ai_shell_tool(
+    dut_ir_path: str,
+    output_dir: str,
+    prompt: str = "极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽",
+    provider: str = "replay",
+    image_path: str | None = None,
+    mesh_path: str | None = None,
+    endpoint_url: str | None = None,
+    mesh_up_axis: str = "y",
+    auto_repair_mesh: bool = True,
+    wall_thickness_mm: float = 2.2,
+    clearance_mm: float = 0.6,
+    generate_mold: bool = False,
+    mold_target: str = "outer",
+    mold_mode: str = "solid",
+    mold_type: str = "silicone",
+    allow_misaligned_ports: bool = False,
+    optimize_print_orientation: bool = True,
+) -> dict[str, Any]:
+    """AI 自然语言/概念图 -> 外部 3D 网格 -> 工程化外壳与模具一键端到端编译。"""
+    dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    req = MeshGenerationRequest(
+        provider=provider.lower(),  # type: ignore[arg-type]
+        prompt=prompt,
+        image_path=image_path,
+        mesh_path=mesh_path,
+        endpoint_url=endpoint_url,
+        up_axis=mesh_up_axis.lower(),  # type: ignore[arg-type]
+    )
+    params = FormShellParams(
+        auto_repair_mesh=auto_repair_mesh,
+        wall_thickness_mm=wall_thickness_mm,
+        clearance_mm=clearance_mm,
+        generate_mold=generate_mold,
+        mold_target=mold_target.lower(),  # type: ignore[arg-type]
+        mold_mode=mold_mode.lower(),  # type: ignore[arg-type]
+        mold_type=mold_type.lower(),  # type: ignore[arg-type]
+        allow_misaligned_ports=allow_misaligned_ports,
+        optimize_print_orientation=optimize_print_orientation,
+    )
+    with contextlib.redirect_stdout(sys.stderr):
+        res = run_ai_prompt_to_enclosure(dut, output_dir, req, params)
     return res.model_dump()
 
 

@@ -1,8 +1,9 @@
 # eprj3-jigcraft（智治）
 
 [![CI](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dzsyyds/eprj3-jigcraft/blob/master/notebooks/ai_prompt_to_enclosure_colab.ipynb)
 
-> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` 伴侣插件 / CLI / Python SDK / 8-Tool MCP Server）
+> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` 伴侣插件 / CLI / Python SDK / 9-Tool MCP Server）
 
 面向 **嘉立创EDA专业版（`lceda-pro`）** 的确定性 DFT 针床测试治具与板壳机电协同编译引擎：读取任意 `.eprj3` 工程或在线会话，自动求解 Pogo-Pin 针床探针布局，一键生成 1:1 可打板测试底板 PCB（0 DRC）、可发三维猴打印与导入 SolidWorks 的 B-Rep 3D 夹具/外壳（STEP / STL / 3MF + VBA 宏 + 1:1 DXF）、独立交互式 HTML 验收报告与产测脚本模板，并支持结构改版 DXF 反向同步回 PCB。
 
@@ -56,6 +57,7 @@ jigcraft plan dut_ir.json -o probe_plan.json --svg overlay.svg --probe-type P75
 jigcraft gen-pcb dut_ir.json probe_plan.json -o carrier_report.json
 jigcraft gen-3d dut_ir.json probe_plan.json -o cad_out --enclosure-mode
 jigcraft gen-form dut_ir.json -o form_out --style robot --mold --mold-target top --mold-mode hollow
+jigcraft ai-shell dut_ir.json --provider replay --mesh examples/tc06_ai_prompt_enclosure/raw_ai_shell.glb --mesh-up-axis y --auto-repair-mesh --mold -o ai_shell_out
 jigcraft serve --port 18765
 jigcraft gen-shell dut_ir.json --probe-plan probe_plan.json -o native_shell.epcb2 --validate
 jigcraft report dut_ir.json probe_plan.json -o report_out --carrier-report carrier_report.json --cad-dir cad_out --overlay-svg overlay.svg
@@ -85,7 +87,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 }
 ```
 
-暴露 8 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`generate_native_shell_tool`、`generate_form_shell_tool`、`sync_dxf_tool`、`build_report_tool`。
+暴露 9 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`generate_native_shell_tool`、`generate_form_shell_tool`、`generate_ai_shell_tool`、`sync_dxf_tool`、`build_report_tool`（双 MCP / Colab T4 工作流详见 [docs/MCP_AI_MESH_WORKFLOW.md](./docs/MCP_AI_MESH_WORKFLOW.md)）。
 
 ---
 
@@ -98,7 +100,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **G3** | 1:1 针床测试底板 PCB 自动生成 | 25% | 镜像误差 `< 0.01 mm`、布通率 `100%`、`PCB_Drc` 违规数 `0` | 已通过 |
 | **G4** | 参数化 3D 夹具与外壳 B-Rep 生成 | 20% | `build123d` 输出标准 STEP / 水密 STL / 3MF，3D 布尔干涉体积 `0.00 mm³` | 已通过 |
 | **G5** | ECAD↔MCAD 反向同步与产测验收包 | 10% | DXF 反向更新 + 净距校验 + HTML 验收报告 + SolidWorks 包 + 产测脚本 | 已通过 |
-| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 5 个完整用例（3 正常 + 2 异常）全通过 + `pytest` **86/86** 通过 + **16 块** GitHub/OSHWHub 开源硬件 5 层压测 + 异形外壳/空心模具 L1–L6（DFAM 摆盘、`.glb`/自动修复、OCP 174 STEP + PrusaSlicer 30/30 切片 + 云端 CI `slicer-check`）全通 | 已通过 |
+| **G6** | CLI + MCP 封装与多案例端到端复现 | 10% | 6 个完整用例（4 正常 + 2 异常）全通过 + `pytest` **90/90** 通过 + **16 块** GitHub/OSHWHub 开源硬件 5 层压测 + 异形外壳/空心模具 L1–L6（DFAM 摆盘、`.glb`/自动修复、OCP 174 STEP + PrusaSlicer 30/30 切片 + 云端 CI `slicer-check`）+ TC-06 Colab T4 `Hunyuan3D-2mini` 实测（PrusaSlicer `4/4 PASS`）全通 | 已通过 |
 
 ## 效果演示与交互工作台
 
@@ -121,8 +123,9 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **参数化机器人壳 (`robot`)** | ![机器人壳预览](./demo/form_robot_preview.png) | ![PrusaSlicer 机器人壳切片](./demo/prusaslicer_gcode_robot.png) |
 | **外部网格抽壳 + 两片式模具** | ![外部网格与模具预览](./demo/form_mesh_mold_preview.png) | ![PrusaSlicer 外部网格切片](./demo/prusaslicer_gcode_mesh.png) |
 | **刚性两片式模具（含浇口/排气孔）** | — | ![PrusaSlicer 两片式模具切片](./demo/prusaslicer_gcode_mold.png) |
+| **TC-06 Colab T4 `Hunyuan3D-2mini` AI 壳 + 硅胶模具** | ![TC-06 AI 外壳预览](./demo/ai_prompt_enclosure_preview.png) | ![PrusaSlicer AI 外壳切片](./demo/prusaslicer_gcode_ai_shell.png) |
 
-## 测试案例矩阵（5 个完整用例）
+## 测试案例矩阵（6 个完整用例）
 
 | 样例 ID | 类型 | 场景说明 | 实测结果 |
 |---|---|---|---|
@@ -131,5 +134,6 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 | **TC-03** | 正常/逆向 | `ecad-mcad-roundtrip`（DXF 右边缘内缩 4.0mm + 安装孔偏移 +1.5mm） | 精准检出 `ΔW=-4.00mm`、孔变更与 `TP10 (SCL)` 板边净距违规 `-0.40 mm`，并重生成 3D (`0.000 mm³`) |
 | **TC-04** | 异常 | `dense-conflict-board`（1.1mm 间距冲突 + 顶层无露铜网络） | 精准拦截 `NO_EXPOSED_BOTTOM_PAD` 与 `PITCH_CONFLICT`，`--allow-downgrade` 自动降级 `P50` |
 | **TC-05** | 异常 | `missing-3d-and-height-clash`（缺 3D 模型回退高度表 + 低内腔干涉） | 检出 `J1` (`16.39 mm³`) 与 `J2` (`22.79 mm³`) 干涉并给出抬高 `>= +3.50 mm` 建议，修正后归零 |
+| **TC-06** | 正常/AI | `ai-prompt-enclosure`（Colab Tesla T4 `Hunyuan3D-2mini` Shape-Only `97.62s` / `4442.4 MB` VRAM / `8,000` 面水密 `.glb`） | SHA-256 `918502c9…` 校验一致、`jigcraft ai-shell` 装板干涉 **`0.0000 mm³`**、PrusaSlicer 2.9.8 **`4/4 PASS` 零修复** |
 
 详见 [ACCEPTANCE.md](./ACCEPTANCE.md)。

@@ -1056,9 +1056,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <div style="font-size:11px;color:var(--green);margin-bottom:6px;font-family:var(--mono);">PrusaSlicer 2.9.8 模具实测切片 (92层 / 0修复)</div>
             <img src="prusaslicer_gcode_mold.png" alt="PrusaSlicer Mold" style="width:100%;border-radius:4px;" />
           </div>
+          <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <div style="font-size:11px;color:var(--accent);margin-bottom:6px;font-family:var(--mono);">TC-06 Colab T4 Hunyuan3D-2mini -&gt; Y-up .glb 装板翻模</div>
+            <img src="ai_prompt_enclosure_preview.png" alt="AI Prompt Enclosure Preview" style="width:100%;border-radius:4px;" />
+          </div>
+          <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <div style="font-size:11px;color:var(--green);margin-bottom:6px;font-family:var(--mono);">TC-06 Hunyuan3D-2mini 实测切片 (193层 / 0修复)</div>
+            <img src="prusaslicer_gcode_ai_shell.png" alt="PrusaSlicer AI Shell" style="width:100%;border-radius:4px;" />
+          </div>
         </div>
         <div style="margin-top:10px;font-size:12px;color:var(--muted);font-family:var(--mono);">
-          DFAM 自动摆盘降悬垂 -62.7% (TC-02) / -60.3% (TC-01) | 空心 Core &amp; Cavity 模具体积比核验通过 | .eext v0.2.0 本地桥接
+          DFAM 自动摆盘降悬垂 -62.7% (TC-02) / -60.3% (TC-01) | 空心 Core &amp; Cavity 模具体积比核验通过 | Colab T4 AI 网格端到端编译 (jigcraft ai-shell) | .eext v0.2.0 本地桥接
         </div>`;
     } else if (currentTab === "diag") {
       const hls = (c.highlights || []).map(h => {

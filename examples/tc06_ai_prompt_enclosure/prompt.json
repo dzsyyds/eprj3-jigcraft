@@ -1,0 +1,20 @@
+{
+  "prompt": "极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽",
+  "concept_image": "concept_prompt.png",
+  "raw_mesh": "raw_ai_shell.glb",
+  "source": "colab_hunyuan3d_2mini_shape_only",
+  "gpu": "Tesla T4 (15.64 GB VRAM)",
+  "model": "tencent/Hunyuan3D-2mini (hunyuan3d-dit-v2-mini, Shape-Only)",
+  "elapsed_s": 97.62,
+  "peak_vram_mb": 4442.4,
+  "up_axis": "y",
+  "raw_verts": 282530,
+  "raw_faces": 565056,
+  "watertight_raw": true,
+  "out_verts": 4002,
+  "out_faces": 8000,
+  "watertight_out": true,
+  "raw_bytes": 144796,
+  "sha256": "918502c9ab7a5e69c486c1fe378492fe9726bc4c67f4f8bb3e26c4a9e8590619",
+  "note": "Generated live on Google Colab Tesla T4 via notebooks/ai_prompt_to_enclosure_colab.ipynb (Shape-Only, transformers==4.46.3) and verified by SHA-256."
+}
