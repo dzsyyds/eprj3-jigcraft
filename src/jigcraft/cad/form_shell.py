@@ -181,6 +181,163 @@ def _build_port_tunnel_parts(feat: PcbFeatureSummary, span_xy: float) -> list[bd
     return tunnels
 
 
+def _rects_overlap(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+    pad: float = 0.0,
+) -> bool:
+    return not (
+        a[2] + pad <= b[0]
+        or b[2] + pad <= a[0]
+        or a[3] + pad <= b[1]
+        or b[3] + pad <= a[1]
+    )
+
+
+def _add_button_nub(top_part: bd.Part, sf: Any, z_ceil: float, clearance_mm: float) -> bd.Part:
+    nub_z0 = sf.z_top_mm + clearance_mm + 0.15
+    if z_ceil - nub_z0 > 0.25:
+        with BuildPart() as nub:
+            with Locations((sf.x_mm, sf.y_mm, nub_z0)):
+                Cylinder(
+                    radius=1.4,
+                    height=(z_ceil - nub_z0) + 0.4,
+                    align=(Align.CENTER, Align.CENTER, Align.MIN),
+                )
+        return top_part + nub.part
+    return top_part
+
+
+def _cut_semantic_buttons(
+    top_part: bd.Part,
+    buttons: list[Any],
+    obstacles: list[tuple[float, float, float, float]],
+    z_ceil: float,
+    top_cut_z_hi: float,
+    clearance_mm: float,
+) -> bd.Part:
+    """切割语义轻触按键槽，对相邻/冲突按键进行镜像双悬臂或合并开窗保护。"""
+    if not buttons:
+        return top_part
+
+    slot_w = 0.8
+    min_web = 1.0
+    z_lo = z_ceil - 0.3
+
+    dims: list[tuple[float, float]] = []
+    bboxes: list[tuple[float, float, float, float]] = []
+    for sf in buttons:
+        bw = max(4.2, sf.width_mm + 0.8)
+        bh = max(4.2, sf.height_mm + 0.8)
+        dims.append((bw, bh))
+        half_sw = slot_w * 0.5
+        bboxes.append(
+            (
+                sf.x_mm - bw * 0.5 - half_sw,
+                sf.y_mm - bh * 0.5 - half_sw,
+                sf.x_mm + bw * 0.5 + half_sw,
+                sf.y_mm + bh * 0.5 + half_sw,
+            )
+        )
+
+    # 按扩张包络做连通分量聚类
+    n = len(buttons)
+    visited = [False] * n
+    clusters: list[list[int]] = []
+    for i in range(n):
+        if visited[i]:
+            continue
+        comp: list[int] = []
+        stack = [i]
+        visited[i] = True
+        while stack:
+            u = stack.pop()
+            comp.append(u)
+            for v in range(n):
+                if not visited[v] and _rects_overlap(bboxes[u], bboxes[v], pad=min_web):
+                    visited[v] = True
+                    stack.append(v)
+        clusters.append(comp)
+
+    for comp in clusters:
+        obs_hit = any(
+            _rects_overlap(bboxes[i], obs, pad=0.8)
+            for i in comp
+            for obs in obstacles
+        )
+        if len(comp) == 1 and not obs_hit:
+            idx = comp[0]
+            sf = buttons[idx]
+            bw, bh = dims[idx]
+            # 切左、右、下三条边，保留 +Y 悬臂铰链桥
+            top_part = top_part - _extrude_rect(sf.x_mm - bw * 0.5, sf.y_mm, slot_w, bh, z_lo, top_cut_z_hi)
+            top_part = top_part - _extrude_rect(sf.x_mm + bw * 0.5, sf.y_mm, slot_w, bh, z_lo, top_cut_z_hi)
+            top_part = top_part - _extrude_rect(sf.x_mm, sf.y_mm - bh * 0.5, bw + slot_w, slot_w, z_lo, top_cut_z_hi)
+            top_part = _add_button_nub(top_part, sf, z_ceil, clearance_mm)
+            continue
+
+        if len(comp) == 2 and not obs_hit:
+            i0, i1 = comp[0], comp[1]
+            b0, b1 = buttons[i0], buttons[i1]
+            dx = abs(b0.x_mm - b1.x_mm)
+            dy = abs(b0.y_mm - b1.y_mm)
+            if dx <= 1.5 and dy >= 3.0:
+                # 纵向背向镜像双悬臂：b_high 保留 +Y 铰链，b_low 保留 -Y 铰链
+                low_i, high_i = (i0, i1) if b0.y_mm <= b1.y_mm else (i1, i0)
+                b_low, b_high = buttons[low_i], buttons[high_i]
+                bw_l, bh_l = dims[low_i]
+                bw_h, bh_h = dims[high_i]
+                x_mid = 0.5 * (b_low.x_mm + b_high.x_mm)
+                bw_m = max(bw_l, bw_h)
+                y_lo = b_low.y_mm - bh_l * 0.5
+                y_hi = b_high.y_mm + bh_h * 0.5
+                y_mid = 0.5 * (b_low.y_mm + b_high.y_mm)
+                span_y = y_hi - y_lo
+                cy_span = 0.5 * (y_lo + y_hi)
+                top_part = top_part - _extrude_rect(x_mid - bw_m * 0.5, cy_span, slot_w, span_y, z_lo, top_cut_z_hi)
+                top_part = top_part - _extrude_rect(x_mid + bw_m * 0.5, cy_span, slot_w, span_y, z_lo, top_cut_z_hi)
+                top_part = top_part - _extrude_rect(x_mid, y_mid, bw_m + slot_w, slot_w, z_lo, top_cut_z_hi)
+                top_part = _add_button_nub(top_part, b_low, z_ceil, clearance_mm)
+                top_part = _add_button_nub(top_part, b_high, z_ceil, clearance_mm)
+                continue
+            if dy <= 1.5 and dx >= 3.0:
+                # 横向左右镜像双悬臂：b_left 保留 -X 铰链，b_right 保留 +X 铰链
+                left_i, right_i = (i0, i1) if b0.x_mm <= b1.x_mm else (i1, i0)
+                b_left, b_right = buttons[left_i], buttons[right_i]
+                bw_l, bh_l = dims[left_i]
+                bw_r, bh_r = dims[right_i]
+                y_mid = 0.5 * (b_left.y_mm + b_right.y_mm)
+                bh_m = max(bh_l, bh_r)
+                x_lo = b_left.x_mm - bw_l * 0.5
+                x_hi = b_right.x_mm + bw_r * 0.5
+                x_mid = 0.5 * (b_left.x_mm + b_right.x_mm)
+                span_x = x_hi - x_lo
+                cx_span = 0.5 * (x_lo + x_hi)
+                top_part = top_part - _extrude_rect(cx_span, y_mid - bh_m * 0.5, span_x, slot_w, z_lo, top_cut_z_hi)
+                top_part = top_part - _extrude_rect(cx_span, y_mid + bh_m * 0.5, span_x, slot_w, z_lo, top_cut_z_hi)
+                top_part = top_part - _extrude_rect(x_mid, y_mid, slot_w, bh_m + slot_w, z_lo, top_cut_z_hi)
+                top_part = _add_button_nub(top_part, b_left, z_ceil, clearance_mm)
+                top_part = _add_button_nub(top_part, b_right, z_ceil, clearance_mm)
+                continue
+
+        # 3+ 紧簇、过近对角或与视窗冲突：合并为单一圆角矩形通孔避免产生悬空岛
+        ux0 = min(bboxes[i][0] for i in comp)
+        uy0 = min(bboxes[i][1] for i in comp)
+        ux1 = max(bboxes[i][2] for i in comp)
+        uy1 = max(bboxes[i][3] for i in comp)
+        top_part = top_part - _extrude_rect_rounded(
+            0.5 * (ux0 + ux1),
+            0.5 * (uy0 + uy1),
+            max(2.4, ux1 - ux0),
+            max(2.4, uy1 - uy0),
+            0.8,
+            z_lo,
+            top_cut_z_hi,
+        )
+
+    return top_part
+
+
 def build_parametric_form_shell(
     dut_ir: DutIR,
     output_dir: str | Path,
@@ -344,7 +501,7 @@ def build_parametric_form_shell(
                 z_low = z_bot - 10.0
                 z_front_top = z_top + 0.8
                 z_back_top = z_front_top + (y_back - y_front) * math.tan(math.radians(slope))
-                with BuildPart() as prism_bp:
+                with BuildPart(mode=Mode.PRIVATE) as prism_bp:
                     with BuildSketch(Plane.YZ.offset(x_cut0)):
                         with BuildLine():
                             Polyline(
@@ -377,7 +534,7 @@ def build_parametric_form_shell(
                     outer_bp.part = outer_bp.part + _extrude_rect_rounded(
                         ax, ay_base + ant_len * 0.5, 3.2, ant_len, 1.2, z_split, z_top + 0.8
                     )
-                    with BuildPart() as tip:
+                    with BuildPart(mode=Mode.PRIVATE) as tip:
                         with Locations((ax, ay_base + ant_len, z_split)):
                             Cylinder(radius=2.6, height=max(2.0, z_top + 0.8 - z_split), align=(Align.CENTER, Align.CENTER, Align.MIN))
                     outer_bp.part = outer_bp.part + tip.part
@@ -415,7 +572,7 @@ def build_parametric_form_shell(
                 for sx in (-1.0, 1.0):
                     ex = cx + sx * (body_w * 0.5 + 4.8)
                     ear = _extrude_rect_rounded(ex, cy, 12.0, 14.0, 3.0, z_bot, ear_z1)
-                    with BuildPart() as mh:
+                    with BuildPart(mode=Mode.PRIVATE) as mh:
                         with Locations((cx + sx * (body_w * 0.5 + 6.2), cy, z_bot - 1.0)):
                             Cylinder(radius=2.1, height=(ear_z1 - z_bot) + 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
                     outer_bp.part = outer_bp.part + ear - mh.part
@@ -424,7 +581,7 @@ def build_parametric_form_shell(
                 ly = cy + body_h * 0.5 + 3.8
                 loop_z1 = min(z_split, z_bot + 3.8)
                 ear = _extrude_rect_rounded(lx, ly, 10.0, 10.0, 3.8, z_bot, loop_z1)
-                with BuildPart() as lh:
+                with BuildPart(mode=Mode.PRIVATE) as lh:
                     with Locations((lx, ly + 1.3, z_bot - 1.0)):
                         Cylinder(radius=2.3, height=(loop_z1 - z_bot) + 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
                 outer_bp.part = outer_bp.part + ear - lh.part
@@ -433,7 +590,7 @@ def build_parametric_form_shell(
                 fy_off = max(6.0, body_h * 0.32)
                 for sx in (-1.0, 1.0):
                     for sy in (-1.0, 1.0):
-                        with BuildPart() as ft:
+                        with BuildPart(mode=Mode.PRIVATE) as ft:
                             with Locations((cx + sx * fx_off, cy + sy * fy_off, z_bot - 2.0)):
                                 Cylinder(radius=3.5, height=2.3, align=(Align.CENTER, Align.CENTER, Align.MIN))
                         outer_bp.part = outer_bp.part + ft.part
@@ -597,35 +754,32 @@ def build_parametric_form_shell(
 
     # 语义开窗与悬臂按压键帽（display 视窗 / button U 型悬臂槽 + 下伸按压柱）
     if params.semantic_cutouts and feat.semantic_features:
+        top_cut_z_hi = max(z_top, z_top_eff) + 12.0
+        obstacles: list[tuple[float, float, float, float]] = []
+        if style == "custom":
+            for co in recipe.top_cutouts:
+                tx = cx + float(co.offset_x_mm)
+                ty = cy + float(co.offset_y_mm)
+                hw = max(2.0, float(co.width_mm)) * 0.5
+                hh = max(2.0, float(co.height_mm)) * 0.5
+                obstacles.append((tx - hw, ty - hh, tx + hw, ty + hh))
+
+        buttons: list[Any] = []
         for sf in feat.semantic_features:
             if sf.kind == "display":
+                dw = sf.width_mm + 0.6
+                dh = sf.height_mm + 0.6
                 top_part = top_part - _extrude_rect_rounded(
-                    sf.x_mm, sf.y_mm, sf.width_mm + 0.6, sf.height_mm + 0.6, 0.8, z_ceil - 0.3, z_top + 2.0
+                    sf.x_mm, sf.y_mm, dw, dh, 0.8, z_ceil - 0.3, top_cut_z_hi
                 )
+                obstacles.append((sf.x_mm - dw * 0.5, sf.y_mm - dh * 0.5, sf.x_mm + dw * 0.5, sf.y_mm + dh * 0.5))
             elif sf.kind == "button":
-                bw = max(4.2, sf.width_mm + 0.8)
-                bh = max(4.2, sf.height_mm + 0.8)
-                slot_w = 0.8
-                # 切左、右、下三条边，保留 +Y 悬臂铰链桥
-                top_part = top_part - _extrude_rect(
-                    sf.x_mm - bw * 0.5, sf.y_mm, slot_w, bh, z_ceil - 0.3, z_top + 2.0
-                )
-                top_part = top_part - _extrude_rect(
-                    sf.x_mm + bw * 0.5, sf.y_mm, slot_w, bh, z_ceil - 0.3, z_top + 2.0
-                )
-                top_part = top_part - _extrude_rect(
-                    sf.x_mm, sf.y_mm - bh * 0.5, bw + slot_w, slot_w, z_ceil - 0.3, z_top + 2.0
-                )
-                nub_z0 = sf.z_top_mm + params.clearance_mm + 0.15
-                if z_ceil - nub_z0 > 0.25:
-                    with BuildPart() as nub:
-                        with Locations((sf.x_mm, sf.y_mm, nub_z0)):
-                            Cylinder(
-                                radius=1.4,
-                                height=(z_ceil - nub_z0) + 0.4,
-                                align=(Align.CENTER, Align.CENTER, Align.MIN),
-                            )
-                    top_part = top_part + nub.part
+                buttons.append(sf)
+
+        if buttons:
+            top_part = _cut_semantic_buttons(
+                top_part, buttons, obstacles, z_ceil, top_cut_z_hi, params.clearance_mm
+            )
 
     # 顶部散热栅格（3 条平行圆角长槽）
     if params.vent_grille:

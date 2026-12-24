@@ -210,3 +210,60 @@ def test_circular_puck_snap_fit_single_connected_body(tmp_path: Path) -> None:
     top_m = trimesh.load(res.top_shell_stl, force="mesh")
     assert len(bot_m.split(only_watertight=False)) == 1
     assert len(top_m.split(only_watertight=False)) == 1
+
+
+def test_adjacent_buttons_single_connected_body(tmp_path: Path) -> None:
+    """回归测试：相邻双按键（纵向/横向）与 3 按键紧簇不得将顶壳切成多个孤立实体。"""
+    from jigcraft.ir.models import BoardOutline, DutIR
+
+    def _make_board(name: str, btn_specs: list[tuple[str, float, float]]) -> DutIR:
+        comps = [
+            ComponentRecord(
+                primitive_id=f"btn_{i}",
+                designator=des,
+                name=f"{des}_TACT_SWITCH",
+                footprint="SW-TACT-3x3",
+                side="top",
+                x_mm=bx,
+                y_mm=by,
+                height_mm=2.0,
+                bbox_mm=(bx - 1.5, by - 1.5, bx + 1.5, by + 1.5),
+            )
+            for i, (des, bx, by) in enumerate(btn_specs)
+        ]
+        return DutIR(
+            project_name=name,
+            source_mode="synthetic",
+            outline=BoardOutline(
+                points_mm=[(0.0, 0.0), (47.0, 0.0), (47.0, 35.3), (0.0, 35.3)],
+                width_mm=47.0,
+                height_mm=35.3,
+                thickness_mm=1.6,
+                bbox_mm=(0.0, 0.0, 47.0, 35.3),
+            ),
+            components=comps,
+        )
+
+    cases = [
+        ("bio_vertical_pair", [("RESET", 23.5, 18.669), ("BOOT", 23.5, 14.732)]),
+        ("horizontal_pair", [("BTN1", 21.5, 17.65), ("BTN2", 25.4, 17.65)]),
+        ("triple_cluster", [("KEY1", 20.0, 17.65), ("KEY2", 23.5, 17.65), ("KEY3", 27.0, 17.65)]),
+    ]
+    for case_name, specs in cases:
+        res = generate_form_enclosure(
+            _make_board(case_name, specs),
+            tmp_path / case_name,
+            FormShellParams(
+                style="robot",
+                semantic_cutouts=True,
+                optimize_print_orientation=False,
+                draft_analysis=False,
+            ),
+        )
+        assert res.ok is True, f"{case_name} warnings={res.warnings}"
+        assert res.total_interference_volume_mm3 == 0.0
+        bot_m = trimesh.load(res.bottom_shell_stl, force="mesh")
+        top_m = trimesh.load(res.top_shell_stl, force="mesh")
+        assert bot_m.is_watertight and top_m.is_watertight
+        assert len(bot_m.split(only_watertight=False)) == 1, case_name
+        assert len(top_m.split(only_watertight=False)) == 1, case_name

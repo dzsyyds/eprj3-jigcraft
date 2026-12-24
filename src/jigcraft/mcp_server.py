@@ -1,6 +1,6 @@
 """eprj3-jigcraft 标准 stdio MCP Server。
 
-基于 mcp 2.x (MCPServer) 暴露 9 个面向 AI 编程助手的工具：
+基于 mcp 2.x (MCPServer) 暴露 11 个面向 AI 编程助手的工具：
 - extract_dut
 - plan_probes_tool
 - generate_carrier_pcb_tool
@@ -8,6 +8,8 @@
 - generate_native_shell_tool
 - generate_form_shell_tool
 - generate_ai_shell_tool
+- generate_panel_dft_tool
+- parse_recipe_tool
 - sync_dxf_tool
 - build_report_tool
 """
@@ -24,6 +26,7 @@ from mcp.server.mcpserver import MCPServer
 from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
 
 from jigcraft.cad.builder_b123d import CadBuildResult, JigParams, export_cad_outputs
+from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import InterferenceReport, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
@@ -340,6 +343,12 @@ def generate_native_shell_tool(
 
 
 @mcp.tool()
+def parse_recipe_tool(prompt: str) -> dict[str, Any]:
+    """将一句中英文自然语言描述解析为受限声明式外壳配方 (CustomShellRecipe)。"""
+    return parse_prompt_to_recipe(prompt).model_dump()
+
+
+@mcp.tool()
 def generate_form_shell_tool(
     dut_ir_path: str,
     output_dir: str,
@@ -361,13 +370,18 @@ def generate_form_shell_tool(
     vent_grille: bool = False,
     auto_parting_z: bool = False,
     export_hybrid_step: bool = False,
+    custom_recipe: dict[str, Any] | None = None,
+    mesh_rotate_z_deg: float = 0.0,
 ) -> dict[str, Any]:
-    """生成参数化主题外壳 (robot/handheld/puck) 或任意外部 3D 网格壳，及可选两片式翻模模具并执行 3D 干涉校验。"""
+    """生成参数化主题外壳 (robot/handheld/puck/custom) 或任意外部 3D 网格壳，及可选两片式翻模模具并执行 3D 干涉校验。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    custom_recipe_obj = CustomShellRecipe.model_validate(custom_recipe) if custom_recipe is not None else None
     params = FormShellParams(
         style=style.lower(),  # type: ignore[arg-type]
+        custom_recipe=custom_recipe_obj,
         mesh_path=mesh_path,
         mesh_up_axis=mesh_up_axis.lower(),  # type: ignore[arg-type]
+        mesh_rotate_z_deg=mesh_rotate_z_deg,
         auto_repair_mesh=auto_repair_mesh,
         wall_thickness_mm=wall_thickness_mm,
         clearance_mm=clearance_mm,
@@ -412,6 +426,8 @@ def generate_ai_shell_tool(
     vent_grille: bool = False,
     auto_parting_z: bool = False,
     export_hybrid_step: bool = False,
+    scale: float | None = None,
+    mesh_rotate_z_deg: float = 0.0,
 ) -> dict[str, Any]:
     """AI 自然语言/概念图 -> 外部 3D 网格 -> 工程化外壳与模具一键端到端编译。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
@@ -427,6 +443,8 @@ def generate_ai_shell_tool(
         auto_repair_mesh=auto_repair_mesh,
         wall_thickness_mm=wall_thickness_mm,
         clearance_mm=clearance_mm,
+        scale=scale,
+        mesh_rotate_z_deg=mesh_rotate_z_deg,
         generate_mold=generate_mold,
         mold_target=mold_target.lower(),  # type: ignore[arg-type]
         mold_mode=mold_mode.lower(),  # type: ignore[arg-type]

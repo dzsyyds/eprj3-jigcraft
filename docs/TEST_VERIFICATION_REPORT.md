@@ -118,6 +118,24 @@ npm run build
 | 4 | `robo2024_linefollower` | `58.0×95.0` | 79 | `0.0` | True | `pass / 0.0%` | `2.94` | PASS |
 | 5 | `esp32s3_epaper` | `99.4×67.9` | 24 | `0.0` | True | `pass / 0.0%` | `13.12` | PASS |
 | 6 | `ip5310_powerbank` | `30.0×30.0` | 123 | `0.0` | True | `pass / 0.0%` | `8.97` | PASS |
+| 7 | `epro2kicad` | `122.2×113.5` | 181 | `0.0` | True | `pass / 0.0%` | `23.85` | PASS |
+| 8 | `bio_impedance_sensing_boar` | `47.0×35.3` | 265 | `0.0` | True | `pass / 0.0%` | `15.26` | WARN（见下） |
+| 9 | `easyeda_viewer` | `114.3×95.2` | 945 | `0.0` | True | `pass / 0.0%` | `95.27` | PASS |
+| 10 | `pcb_gifts` | `54.0×98.8` | 7 | `0.0` | True | `pass / 0.0%` | `4.97` | PASS |
+| 11 | `esp32_s3_wroom_1_breakout_` | `25.4×65.5` | 133 | `0.0` | True | `pass / 0.0%` | `6.59` | PASS |
+| 12 | `buddy` | `33.4×29.6` | 47 | `0.0` | True | `pass / 0.0%` | `2.77` | PASS |
+| 13 | `explorer_eod_rescue_robot` | `100.0×100.0` | 216 | `0.0` | True | `pass / 0.0%` | `4.17` | PASS |
+| 14 | `2025_ti_electronic_source_` | `92.8×64.9` | 262 | `0.0` | True | `pass / 0.0%` | `6.58` | PASS |
+| 15 | `origin` | `60.0×55.0` | 434 | `0.0` | True | `pass / 0.0%` | `12.92` | PASS |
+| 16 | `esp32_ethernet_router` | `54.5×25.5` | 32 | `0.0` | True | `pass / 0.0%` | `5.75` | PASS |
+
+> **已知边界项（已修复）**：`bio_impedance_sensing_boar` 的 `RESET`（`Y=18.669`）与 `BOOT`（`Y=14.732`）中心距仅 `3.937 mm`，两处独立 U 型悬臂按键槽（`bh=4.2 mm`）重叠切断了中间细条（`top_shell.topology: bodies=2`）。已在收尾包中通过背向镜像双悬臂 + 紧簇合并保护修复，新增回归测试与 PrusaSlicer 复验通过。
+
+### L7：`.eext` v0.3.0 本地桥接服务与 UI 视口审计
+- `GET /health` -> HTTP `200`，`{"ok": true, "service": "eprj3-jigcraft", "version": "0.3.0"}`
+- `POST /api/audit` -> HTTP `200`，`ok=true`, `error_count=0`, `warning_count=1`
+- `POST /api/gen-form` -> HTTP `200`，`ok=true`, `interference_mm3=0.0`, `preview_png_b64` (`103,008` chars), `draft_heatmap_b64` (`53,612` chars), `assembly.step` 已落盘
+- **视口审计**：`960×760` 桌面视口清晰整齐；`480×980` 窄侧栏修复后 4 个下拉框零截断、预览图与热力图单列清晰可读，全程无系统彩色 Emoji。
 
 ---
 
@@ -135,26 +153,8 @@ npm run build
 | **T5** | `/ui` 热加载（含 `window.eda` 保留）+ 1.5s 离线回退 + 深色/窄屏 | `hot_reload_ok=True`（旧文案替换清除且状态栏提示「已从本地桥接热加载最新界面」）；`offline_fallback_ok=True`（关闭端口下正常显示「桥接未连接」，无白屏）；`980×720` 深色与 `480×820` 窄屏截图审阅通过 | PASS |
 | **T6** | 嘉立创EDA V4.1.128 实机 11 接口联调 + CI 修复 | **11/11 接口 `HTTP 200` + `ok: true`**（含 `/ui`、`/ui/meta`、`/api/parse-recipe`、`/api/gen-form(custom)` 干涉 `0`、`/api/gen-shell` 真机 `format validate` `error:0, warning:0`、`/api/ai-shell(upload+90°)` `provider=file` 干涉 `0`）；`.github/workflows/ci.yml` 中 `eda-extension` 任务 `node-version` 由 `"24"` 调整为 LTS `"22"` | PASS |
 
-### 本轮实测捕获并修复的 3 项真实问题
+### 本轮实测捕获并修复的 4 项真实问题
 1. **`src/jigcraft/cad/custom_recipe.py`**：超长（>20 字符）带引号刻字原正则 `{1,20}` 不匹配导致返回空串；改为 `{1,80}` 后由 `_sanitize_engrave_text` 统一截断至 `20` 字符。
 2. **`src/jigcraft/cad/dfam.py`**：外部网格自定义 `scale` 过小导致底壳被分型面切空（0 面片）时抛晦涩 `NoneType is not subscriptable`；已增加空网格检测与清晰中文引导报错。
 3. **`src/jigcraft/cad/form_shell.py`**：大倾角（如 `28°`）`sloped_console` 顶盖 LED 导光通孔高度余量由 `+6.0 mm` 提至 `+25.0 mm`，消除斜顶高位导光窗被遮挡。
 4. **`.github/workflows/ci.yml`**：将 `eda-extension` CI `node-version` 从 `"24"` 改为 LTS `"22"`。
-| 7 | `epro2kicad` | `122.2×113.5` | 181 | `0.0` | True | `pass / 0.0%` | `23.85` | PASS |
-| 8 | `bio_impedance_sensing_boar` | `47.0×35.3` | 265 | `0.0` | True | `pass / 0.0%` | `15.26` | WARN（见下） |
-| 9 | `easyeda_viewer` | `114.3×95.2` | 945 | `0.0` | True | `pass / 0.0%` | `95.27` | PASS |
-| 10 | `pcb_gifts` | `54.0×98.8` | 7 | `0.0` | True | `pass / 0.0%` | `4.97` | PASS |
-| 11 | `esp32_s3_wroom_1_breakout_` | `25.4×65.5` | 133 | `0.0` | True | `pass / 0.0%` | `6.59` | PASS |
-| 12 | `buddy` | `33.4×29.6` | 47 | `0.0` | True | `pass / 0.0%` | `2.77` | PASS |
-| 13 | `explorer_eod_rescue_robot` | `100.0×100.0` | 216 | `0.0` | True | `pass / 0.0%` | `4.17` | PASS |
-| 14 | `2025_ti_electronic_source_` | `92.8×64.9` | 262 | `0.0` | True | `pass / 0.0%` | `6.58` | PASS |
-| 15 | `origin` | `60.0×55.0` | 434 | `0.0` | True | `pass / 0.0%` | `12.92` | PASS |
-| 16 | `esp32_ethernet_router` | `54.5×25.5` | 32 | `0.0` | True | `pass / 0.0%` | `5.75` | PASS |
-
-> **已知边界项（后续 P2 优化建议）**：`bio_impedance_sensing_boar` 的 `RESET`（`Y=18.669`）与 `BOOT`（`Y=14.732`）中心距仅 `3.937 mm`，两处独立 U 型悬臂按键槽（`bh=4.2 mm`）重叠切断了中间细条（`top_shell.topology: bodies=2`）。后续可在语义按键生成阶段增加“邻近按键槽合并 / 最小间距保护”。
-
-### L7：`.eext` v0.3.0 本地桥接服务与 UI 视口审计
-- `GET /health` -> HTTP `200`，`{"ok": true, "service": "eprj3-jigcraft", "version": "0.3.0"}`
-- `POST /api/audit` -> HTTP `200`，`ok=true`, `error_count=0`, `warning_count=1`
-- `POST /api/gen-form` -> HTTP `200`，`ok=true`, `interference_mm3=0.0`, `preview_png_b64` (`103,008` chars), `draft_heatmap_b64` (`53,612` chars), `assembly.step` 已落盘
-- **视口审计**：`960×760` 桌面视口清晰整齐；`480×980` 窄侧栏修复后 4 个下拉框零截断、预览图与热力图单列清晰可读，全程无系统彩色 Emoji。

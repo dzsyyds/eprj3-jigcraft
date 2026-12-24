@@ -15,6 +15,7 @@ from jigcraft.ir.models import DutIR
 
 ROOT = Path(__file__).resolve().parents[1]
 TC01_IR = ROOT / "examples" / "tc01_555_breathing_led" / "dut_ir.json"
+TC02_IR = ROOT / "examples" / "tc02_esp32_sensor_node" / "dut_ir.json"
 REPLAY_GLB = ROOT / "examples" / "tc06_ai_prompt_enclosure" / "raw_ai_shell.glb"
 
 
@@ -198,3 +199,31 @@ def test_bridge_v050_parse_custom_and_mesh_upload(tmp_path: Path) -> None:
         srv.shutdown()
         srv.server_close()
         t.join(timeout=3)
+
+
+def test_mcp_v05_parse_and_custom_form_tools(tmp_path: Path) -> None:
+    import asyncio
+
+    from jigcraft import mcp_server
+
+    tools = asyncio.run(mcp_server.mcp.list_tools())
+    tool_names = {t.name for t in tools}
+    assert "parse_recipe_tool" in tool_names
+    assert len(tool_names) >= 11
+
+    parsed = mcp_server.parse_recipe_tool("20度斜面控制台，带猫耳和壁挂耳，刻字 TEST")
+    assert parsed["recipe"]["body_shape"] == "sloped_console"
+    assert parsed["recipe"]["slope_deg"] == 20.0
+    assert parsed["recipe"]["ornament"] == "cat_ears"
+    assert parsed["recipe"]["mount_feature"] == "wall_ears"
+    assert parsed["recipe"]["top_engrave_text"] == "TEST"
+
+    form_res = mcp_server.generate_form_shell_tool(
+        dut_ir_path=str(TC02_IR),
+        output_dir=str(tmp_path / "mcp_custom_form"),
+        style="custom",
+        custom_recipe=parsed["recipe"],
+        optimize_print_orientation=False,
+    )
+    assert form_res["ok"] is True, form_res["warnings"]
+    assert form_res["total_interference_volume_mm3"] == 0.0
