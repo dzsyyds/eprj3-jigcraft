@@ -907,6 +907,59 @@ def panel_dft_cmd(
         sys.exit(2)
 
 
+@main.command("ai-codegen")
+@click.argument("dut_ir_path", type=click.Path(exists=True, dir_okay=False))
+@click.option("--prompt", default="圆角工业盒，带顶部视窗", show_default=True, help="自然语言外壳需求描述")
+@click.option("--code-file", type=click.Path(exists=True, dir_okay=False), default=None, help="直接传入自定义 build123d Python 脚本文件")
+@click.option("--graft-outer/--direct-shell", default=False, show_default=True, help="外廓嫁接模式（脚本仅输出 outer_solid，由工程引擎完成分壳/掏腔/开孔/紧固）")
+@click.option("--max-attempts", type=int, default=3, show_default=True, help="最大自愈轮次 (1-5)")
+@click.option("--timeout", type=float, default=30.0, show_default=True, help="单轮沙箱硬超时秒数")
+@click.option("--simulate-clash/--no-simulate-clash", default=False, show_default=True, help="离线演示首轮干涉触发红区并在次轮自动自愈")
+@click.option("--fastener", type=click.Choice(["pin", "m2_insert", "m3_screw", "snap_fit"], case_sensitive=False), default="pin", show_default=True)
+@click.option("--mold/--no-mold", default=False, show_default=True, help="外廓嫁接模式下可选同时生成两片式翻模模具")
+@click.option("-o", "--output-dir", default="codegen_out", show_default=True, help="沙箱与自愈产物输出目录")
+def ai_codegen_cmd(
+    dut_ir_path: str,
+    prompt: str,
+    code_file: str | None,
+    graft_outer: bool,
+    max_attempts: int,
+    timeout: float,
+    simulate_clash: bool,
+    fastener: str,
+    mold: bool,
+    output_dir: str,
+) -> None:
+    """LLM/规则 -> 受限 build123d 沙箱 -> B-Rep/真实 PCB 干涉自愈闭环。"""
+    from jigcraft.cad.code_sandbox import run_self_healing_codegen
+
+    dut_ir = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    init_code = Path(code_file).read_text(encoding="utf-8") if code_file else None
+    fp = FormShellParams(
+        fastener_type=fastener.lower(),  # type: ignore[arg-type]
+        generate_mold=mold,
+    )
+    res = run_self_healing_codegen(
+        dut_ir,
+        output_dir,
+        prompt=prompt,
+        initial_code=init_code,
+        graft_outer=graft_outer,
+        max_attempts=max_attempts,
+        timeout_sec=timeout,
+        simulate_clash=simulate_clash,
+        form_params=fp,
+    )
+    final = res.attempts[-1]
+    click.echo(
+        f"[ai-codegen] ok={res.ok} attempts={len(res.attempts)} source={res.source} "
+        f"brep={final.brep_valid} watertight={final.watertight} "
+        f"interf={final.interference_mm3:.4f}mm3 script={res.script_path}"
+    )
+    if not res.ok:
+        sys.exit(2)
+
+
 @main.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True, help="仅建议绑定本地环回地址")
 @click.option("--port", type=int, default=18765, show_default=True, help="本地 HTTP 桥接端口")

@@ -157,7 +157,7 @@ def test_bridge_v050_parse_custom_and_mesh_upload(tmp_path: Path) -> None:
         base = f"http://127.0.0.1:{port}"
         st, h = _http_json(f"{base}/health")
         assert st == 200
-        assert h["version"] == "0.6.0"
+        assert h["version"] == "0.7.0"
         assert "/api/parse-recipe" in h["endpoints"]
 
         st, parsed = _http_json(f"{base}/api/parse-recipe", {"prompt": "八角形，壁挂耳，刻字 TEST"})

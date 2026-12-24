@@ -11,6 +11,7 @@ export interface ViewerPartInput {
 	color: string;
 	opacity?: number;
 	explodeDir?: number;
+	highlight?: boolean;
 	buffer: ArrayBuffer;
 }
 
@@ -230,25 +231,44 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 			if (geom.boundingBox) {
 				combinedBox.union(geom.boundingBox);
 			}
-			const opacity = item.opacity ?? 1;
-			const mat = new THREE.MeshStandardMaterial({
-				color: new THREE.Color(item.color || '#3b82f6'),
-				roughness: 0.48,
-				metalness: 0.14,
-				transparent: opacity < 1,
-				opacity,
-				wireframe: currentWireframe,
-				side: THREE.DoubleSide,
-				clippingPlanes: [],
-			});
+			const isHighlight = Boolean(item.highlight || item.key === 'clash');
+			const opacity = item.opacity ?? (isHighlight ? 0.72 : 1);
+			const mat = isHighlight
+				? new THREE.MeshStandardMaterial({
+						color: new THREE.Color(item.color || '#ef4444'),
+						emissive: new THREE.Color('#ef4444'),
+						emissiveIntensity: 0.65,
+						roughness: 0.3,
+						metalness: 0.05,
+						transparent: true,
+						opacity,
+						wireframe: currentWireframe,
+						depthTest: false,
+						depthWrite: false,
+						side: THREE.DoubleSide,
+						clippingPlanes: [],
+					})
+				: new THREE.MeshStandardMaterial({
+						color: new THREE.Color(item.color || '#3b82f6'),
+						roughness: 0.48,
+						metalness: 0.14,
+						transparent: opacity < 1,
+						opacity,
+						wireframe: currentWireframe,
+						side: THREE.DoubleSide,
+						clippingPlanes: [],
+					});
 			const mesh = new THREE.Mesh(geom, mat);
 			mesh.name = item.key;
+			if (isHighlight) {
+				mesh.renderOrder = 20;
+			}
 			const posAttr = geom.getAttribute('position');
 			const tris = posAttr ? Math.floor(posAttr.count / 3) : 0;
 			parts.push({
 				key: item.key,
 				label: item.label,
-				explodeDir: item.explodeDir ?? 0,
+				explodeDir: isHighlight ? 0 : (item.explodeDir ?? 0),
 				mesh,
 				material: mat,
 				triangles: tris,
@@ -317,7 +337,8 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		hemiLight.groundColor.setHex(p.hemiGround);
 		keyLight.intensity = p.keyIntensity;
 		const oldPosZ = grid.position.z;
-		const gridSpan = Math.max(120, baseRadius * 4);
+		const span = Math.max(120, baseRadius * 4);
+		gridSpan = span;
 		scene.remove(grid);
 		grid.geometry.dispose();
 		(grid.material as THREE.Material).dispose();

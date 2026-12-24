@@ -993,6 +993,158 @@
       justify-content: stretch;
       overflow: hidden;
     }
+    /* v0.7.0 build123d Codegen Sandbox & Multi-Attempt Diff */
+    .mode-switch-bar {
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .code-editor {
+      width: 100%;
+      min-height: 170px;
+      max-height: 300px;
+      resize: vertical;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.48;
+      padding: 9px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      tab-size: 4;
+      white-space: pre;
+      overflow: auto;
+    }
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .preset-chip {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .preset-chip:hover {
+      border-color: var(--accent);
+      color: var(--text-primary);
+    }
+    .attempt-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .attempt-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .attempt-pill[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+    .attempt-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .attempt-dot.ok { background: var(--ok, #16a34a); }
+    .attempt-dot.err { background: var(--err, #dc2626); }
+    .clash-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: rgba(239, 68, 68, 0.14);
+      color: #dc2626;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      font-weight: 600;
+    }
+    [data-theme="dark"] .clash-tag {
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.22);
+    }
+    .diff-viewer {
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg-subtle);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.45;
+      max-height: 220px;
+      overflow: auto;
+    }
+    .diff-line {
+      padding: 1px 10px;
+      white-space: pre;
+      border-left: 3px solid transparent;
+    }
+    .diff-line.hunk {
+      background: rgba(59, 130, 246, 0.10);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .diff-line.add {
+      background: rgba(16, 185, 129, 0.14);
+      color: #065f46;
+      border-left-color: #10b981;
+    }
+    .diff-line.del {
+      background: rgba(239, 68, 68, 0.14);
+      color: #991b1b;
+      border-left-color: #ef4444;
+    }
+    [data-theme="dark"] .diff-line.add {
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+    }
+    [data-theme="dark"] .diff-line.del {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+    }
+    .kpi-sub {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      line-height: 1.2;
+      margin-top: 2px;
+      font-family: var(--font-mono);
+    }
+    .kpi-sub.ok { color: var(--ok, #16a34a); }
+    .kpi-sub.err { color: var(--err, #dc2626); }
+    .cg-panel-wrap {
+      margin-top: 10px;
+    }
+    .cg-subhead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 10px;
+    }
     .dlg-body.has-3d .viewer3d-host {
       min-height: 62vh;
     }
@@ -1529,18 +1681,26 @@
           </div>
         </section>
 
-        <!-- 5. AI 3D Mesh to Enclosure -->
+        <!-- 5. AI 3D Mesh to Enclosure / build123d Codegen Sandbox -->
         <section role="tabpanel" class="tabpanel" id="pane-ai" aria-labelledby="tab-ai" hidden>
           <div class="tabpanel-inner">
             <div class="pane-head">
               <div>
-                <h2>AI 3D 塑壳端到端编译</h2>
-                <p class="pane-desc">将自然语言/外部 AI 网格（GLB/STL/OBJ）自动修复水密、按 PCB 尺寸缩放掏空分壳，并可选导出混合 B-Rep STEP。</p>
+                <h2>AI 3D 塑壳与代码自愈工作台</h2>
+                <p class="pane-desc">支持外部 AI 网格掏空嫁接，以及受限 build123d 沙箱（外廓嫁接 + 3D 干涉红区高亮 + 多轮自愈 Diff 对比）。</p>
               </div>
             </div>
 
+            <div class="mode-switch-bar">
+              <div class="seg" role="group" aria-label="AI 造型模式">
+                <button type="button" id="aiModeMeshBtn" data-ai-mode="mesh" aria-pressed="true">外部 3D 网格嫁接</button>
+                <button type="button" id="aiModeCodegenBtn" data-ai-mode="codegen" aria-pressed="false">build123d 代码自愈</button>
+              </div>
+              <span class="clash-tag" id="cgClashBadge" hidden>存在 3D 干涉红区</span>
+            </div>
+
             <div class="split">
-              <div class="surface">
+              <div class="surface" id="aiMeshControls">
                 <div class="surface-title"><h3>AI 网格与编译参数</h3></div>
                 <div class="form-grid">
                   <label class="field">网格来源
@@ -1617,6 +1777,57 @@
                 </div>
               </div>
 
+              <div class="surface" id="aiCodegenControls" hidden>
+                <div class="surface-title"><h3>受限 build123d 沙箱与自愈</h3></div>
+                <div class="form-grid">
+                  <label class="field full">自然语言需求描述
+                    <textarea id="cgPrompt">八角工业盒，带顶部视窗</textarea>
+                  </label>
+                </div>
+                <div class="preset-row">
+                  <button type="button" class="preset-chip" data-cg-preset="八角工业盒，带顶部视窗">八角工业盒</button>
+                  <button type="button" class="preset-chip" data-cg-preset="圆角猫耳桌面盒，带顶部 18x12 视窗">猫耳圆角盒</button>
+                  <button type="button" class="preset-chip" data-cg-preset="机器人双耳胶囊壳，带顶部视窗">机器人胶囊壳</button>
+                </div>
+                <div class="form-grid" style="margin-top:8px;">
+                  <label class="field">最大自愈轮次
+                    <input type="number" id="cgMaxAttempts" min="1" max="5" value="3" />
+                  </label>
+                  <label class="field">壁厚 (mm)
+                    <input type="number" id="cgWall" min="1.6" max="6.0" step="0.2" value="2.2" />
+                  </label>
+                  <label class="field">紧固结构（嫁接模式）
+                    <select id="cgFastener">
+                      <option value="pin" selected>定位孔 (pin)</option>
+                      <option value="m2_insert">M2 热熔螺母</option>
+                      <option value="m3_screw">M3 沉头螺钉</option>
+                      <option value="snap_fit">悬臂卡扣</option>
+                    </select>
+                  </label>
+                  <label class="field">单轮超时 (s)
+                    <input type="number" id="cgTimeout" min="5" max="60" value="30" />
+                  </label>
+                </div>
+                <div class="checks">
+                  <label class="check"><input type="checkbox" id="cgGraftOuter" />外廓嫁接模式（outer_solid → 全套工程掏腔/接口/紧固）</label>
+                  <label class="check"><input type="checkbox" id="cgMold" />嫁接模式同时生成两片式翻模</label>
+                  <label class="check"><input type="checkbox" id="cgSimClash" checked />演示首轮干涉红区与自动自愈（无 Key 可体验）</label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn primary full" id="btnRunCodegen">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span>生成并执行自愈闭环</span>
+                  </button>
+                </div>
+                <div class="field-group">
+                  <div class="group-label">build123d 沙箱脚本（可编辑重跑）</div>
+                  <textarea class="code-editor" id="cgCodeEditor" spellcheck="false" placeholder="点击「生成并执行自愈闭环」自动生成源码，或直接粘贴仅导入 build123d/math 的脚本"></textarea>
+                  <div class="btn-row" style="margin-top:8px;">
+                    <button type="button" class="btn full" id="btnRunCodeDirect">运行当前编辑器代码</button>
+                  </div>
+                </div>
+              </div>
+
               <div class="surface">
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="AI 外壳预览图层">
@@ -1629,14 +1840,34 @@
                 <div class="stage" id="aiStage">
                   <div class="empty">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg>
-                    <p>默认可使用内置 Colab T4 实测样本一键体验 AI 网格掏空分壳闭环。</p>
+                    <p>默认可使用内置 Colab T4 实测样本或切换「build123d 代码自愈」体验干涉红区与自动修复闭环。</p>
                   </div>
                 </div>
-                <div class="kpis" style="margin-top:10px;">
+
+                <div id="aiMeshKpis" class="kpis" style="margin-top:10px;">
                   <div class="kpi"><div class="kpi-label">原始网格面数</div><div class="kpi-val mono" id="kpiAiFaces">--</div></div>
                   <div class="kpi"><div class="kpi-label">原始水密性</div><div class="kpi-val" id="kpiAiWatertight">--</div></div>
                   <div class="kpi"><div class="kpi-label">3D 干涉体积</div><div class="kpi-val mono" id="kpiAiInterf">--</div></div>
                   <div class="kpi"><div class="kpi-label">倒扣面积占比</div><div class="kpi-val mono" id="kpiAiUndercut">--</div></div>
+                </div>
+
+                <div id="cgInspector" class="cg-panel-wrap" hidden>
+                  <div class="attempt-tabs" id="cgAttemptTabs" role="group" aria-label="自愈轮次切换"></div>
+                  <div class="kpis" style="margin-top:10px;">
+                    <div class="kpi"><div class="kpi-label">门禁状态</div><div class="kpi-val" id="kpiCgOk">--</div></div>
+                    <div class="kpi"><div class="kpi-label">B-Rep / 水密</div><div class="kpi-val" id="kpiCgBrep">--</div></div>
+                    <div class="kpi"><div class="kpi-label">3D 干涉体积</div><div class="kpi-val mono" id="kpiCgInterf">--</div></div>
+                    <div class="kpi"><div class="kpi-label">壳体总体积</div><div class="kpi-val mono" id="kpiCgVol">--</div></div>
+                  </div>
+                  <ul class="issue-list" id="cgDiagList" style="margin-top:10px;max-height:130px;overflow:auto;"></ul>
+                  <div class="cg-subhead">
+                    <span class="group-label" style="margin:0;">多轮代码差异与源码</span>
+                    <div class="seg" role="group" aria-label="代码视图">
+                      <button type="button" data-cg-code-view="diff" aria-pressed="true">对比 Diff</button>
+                      <button type="button" data-cg-code-view="full" aria-pressed="false">完整源码</button>
+                    </div>
+                  </div>
+                  <div class="diff-viewer" id="cgDiffBox"><div class="diff-line ctx">运行自愈闭环后，此处将显示每一轮的 Unified Diff 与体积/干涉 Δ。</div></div>
                 </div>
               </div>
             </div>
@@ -1726,7 +1957,7 @@
       </div>
       <div class="status-line">
         <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
-        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.6.0</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.7.0</span>
       </div>
     </footer>
   </div>
@@ -1773,6 +2004,10 @@
       dxfUploadB64: '',
       dxfUploadName: '',
       dxfApplyArgs: null,
+      aiMode: 'mesh',
+      cgAttempts: [],
+      cgSelectedIdx: -1,
+      cgCodeView: 'diff',
       lastOutputDir: '',
       lightboxZoomActual: false,
     };
@@ -2123,7 +2358,8 @@
           label: p.label,
           color: p.color,
           explodeDir: Number(p.explode_dir || 0),
-          opacity: p.key === 'mold_top' ? 0.72 : 1,
+          opacity: p.opacity != null ? Number(p.opacity) : (p.key === 'mold_top' ? 0.72 : 1),
+          highlight: Boolean(p.highlight || p.key === 'clash'),
           buffer: buf.slice(0),
         });
       }
@@ -2432,16 +2668,6 @@
       btn.addEventListener('click', () => {
         state.jigView = btn.dataset.jigView;
         document.querySelectorAll('[data-jig-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-        const src = state.jigAssets[state.jigView];
-        const title = state.jigView === 'svg' ? '单板针床 2D 镜像核验 SVG' : '单板针床 3D 治具预览';
-        if (src) renderStageImage($('jigStage'), $('btnZoomJig'), src, title);
-      });
-    });
-
-    document.querySelectorAll('[data-jig-view]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.jigView = btn.dataset.jigView;
-        document.querySelectorAll('[data-jig-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
         if (state.jigView === '3d') {
           mountViewerBundle($('jigStage'), $('btnZoomJig'), state.jigViewerBundle, '单板针床 3D 交互预览', state.jigAssets.cad);
         } else {
@@ -2497,6 +2723,213 @@
       $('aiMeshPathField').hidden = p !== 'file';
       $('aiEndpointField').hidden = p !== 'hunyuan_http';
     });
+
+    /* v0.7.0 AI Mode Switch & Codegen Self-Healing Workbench */
+    function switchAiMode(mode) {
+      state.aiMode = mode === 'codegen' ? 'codegen' : 'mesh';
+      document.querySelectorAll('[data-ai-mode]').forEach(b => {
+        b.setAttribute('aria-pressed', String(b.dataset.aiMode === state.aiMode));
+      });
+      const isCg = state.aiMode === 'codegen';
+      $('aiMeshControls').hidden = isCg;
+      $('aiMeshKpis').hidden = isCg;
+      $('aiCodegenControls').hidden = !isCg;
+      $('cgInspector').hidden = !isCg;
+      if (isCg && state.cgAttempts.length > 0 && state.cgSelectedIdx >= 0) {
+        renderCgAttempt(state.cgSelectedIdx);
+      } else if (!isCg) {
+        $('cgClashBadge').hidden = true;
+      }
+    }
+
+    document.querySelectorAll('[data-ai-mode]').forEach(btn => {
+      btn.addEventListener('click', () => switchAiMode(btn.dataset.aiMode));
+    });
+
+    document.querySelectorAll('[data-cg-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        $('cgPrompt').value = btn.dataset.cgPreset || '';
+      });
+    });
+
+    function renderCgCodeBox(att) {
+      const box = $('cgDiffBox');
+      box.innerHTML = '';
+      if (!att) {
+        box.innerHTML = '<div class="diff-line ctx">暂无代码输出。</div>';
+        return;
+      }
+      if (state.cgCodeView === 'diff' && Array.isArray(att.code_diff_lines) && att.code_diff_lines.length > 0) {
+        for (const ln of att.code_diff_lines) {
+          const div = document.createElement('div');
+          div.className = `diff-line ${ln.kind || 'ctx'}`;
+          div.textContent = ln.text || '';
+          box.appendChild(div);
+        }
+        return;
+      }
+      const lines = String(att.code || '').split('\n');
+      for (let i = 0; i < lines.length; i += 1) {
+        const div = document.createElement('div');
+        div.className = 'diff-line ctx';
+        div.textContent = `${String(i + 1).padStart(3, ' ')}  ${lines[i]}`;
+        box.appendChild(div);
+      }
+    }
+
+    function renderCgAttempt(idx) {
+      const att = state.cgAttempts[idx];
+      if (!att) return;
+      state.cgSelectedIdx = idx;
+      document.querySelectorAll('.attempt-pill').forEach((p, i) => {
+        p.setAttribute('aria-pressed', String(i === idx));
+      });
+      const okEl = $('kpiCgOk');
+      okEl.textContent = att.ok ? 'PASS' : (att.stage_failed || 'FAIL').toUpperCase();
+      okEl.className = 'kpi-val ' + (att.ok ? 'ok' : 'err');
+
+      const brepEl = $('kpiCgBrep');
+      brepEl.textContent = `${att.brep_valid ? '有效' : '无效'} / ${att.watertight ? '水密' : '开孔'}`;
+      brepEl.className = 'kpi-val ' + (att.brep_valid && att.watertight ? 'ok' : 'warn');
+
+      const iDelta = att.interference_delta_mm3 != null
+        ? `${att.interference_delta_mm3 > 0 ? '+' : ''}${Number(att.interference_delta_mm3).toFixed(2)} mm³`
+        : '';
+      const iEl = $('kpiCgInterf');
+      iEl.innerHTML = `${Number(att.interference_mm3 || 0).toFixed(2)} mm³`
+        + (iDelta ? `<div class="kpi-sub ${att.interference_delta_mm3 <= 0 ? 'ok' : 'err'}">Δ ${escapeHtml(iDelta)}</div>` : '');
+      iEl.className = 'kpi-val mono ' + (Number(att.interference_mm3 || 0) > 0 ? 'err' : 'ok');
+
+      const vDelta = att.volume_delta_mm3 != null
+        ? `${att.volume_delta_mm3 > 0 ? '+' : ''}${(Number(att.volume_delta_mm3) / 1000).toFixed(2)} cm³`
+        : '';
+      $('kpiCgVol').innerHTML = `${(Number(att.total_volume_mm3 || 0) / 1000).toFixed(2)} cm³`
+        + (vDelta ? `<div class="kpi-sub">Δ ${escapeHtml(vDelta)}</div>` : '');
+
+      $('cgClashBadge').hidden = !att.has_clash_overlay;
+
+      const list = $('cgDiagList');
+      list.innerHTML = '';
+      const clashes = Array.isArray(att.clashes) ? att.clashes : [];
+      const diags = Array.isArray(att.diagnostics) ? att.diagnostics : [];
+      if (clashes.length === 0 && diags.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'issue-item';
+        li.innerHTML = '<div class="issue-main"><span class="badge info">通过</span><span class="issue-text">B-Rep 有效、网格水密且与真实 PCB/器件零干涉。</span></div>';
+        list.appendChild(li);
+      } else if (clashes.length > 0) {
+        for (const c of clashes.slice(0, 8)) {
+          const li = document.createElement('li');
+          li.className = 'issue-item';
+          const main = document.createElement('div');
+          main.className = 'issue-main';
+          const badge = document.createElement('span');
+          badge.className = 'badge error';
+          badge.textContent = '干涉';
+          const txt = document.createElement('span');
+          txt.className = 'issue-text';
+          txt.textContent = `${c.part} × ${c.target_designator}: ${Number(c.volume_mm3 || 0).toFixed(2)} mm³ · ${c.suggestion || ''}`;
+          main.appendChild(badge);
+          main.appendChild(txt);
+          li.appendChild(main);
+          if (c.target_designator && c.target_designator !== 'DUT_PCB') {
+            const loc = document.createElement('span');
+            loc.className = 'issue-loc mono';
+            loc.textContent = '点击定位';
+            loc.addEventListener('click', () => locateDesignator(c.target_designator));
+            li.appendChild(loc);
+          }
+          list.appendChild(li);
+        }
+      } else {
+        for (const d of diags.slice(0, 6)) {
+          const li = document.createElement('li');
+          li.className = 'issue-item';
+          const sev = att.ok ? 'info' : 'error';
+          li.innerHTML = `<div class="issue-main"><span class="badge ${sev}">${att.ok ? '提示' : '拦截'}</span><span class="issue-text">${escapeHtml(d)}</span></div>`;
+          list.appendChild(li);
+        }
+      }
+
+      if (att.code) $('cgCodeEditor').value = att.code;
+      renderCgCodeBox(att);
+
+      state.aiAssets.preview = att.preview_png_b64 ? `data:image/png;base64,${att.preview_png_b64}` : '';
+      state.aiAssets.draft = att.draft_heatmap_b64 ? `data:image/png;base64,${att.draft_heatmap_b64}` : '';
+      state.aiViewerBundle = att.viewer_bundle || null;
+      if (state.aiView === '3d' && state.aiViewerBundle) {
+        mountViewerBundle($('aiStage'), $('btnZoomAi'), state.aiViewerBundle, `第 ${att.attempt_index} 轮 3D 交互预览`, state.aiAssets.preview);
+      } else if (state.aiAssets.preview) {
+        renderStageImage($('aiStage'), $('btnZoomAi'), state.aiAssets[state.aiView] || state.aiAssets.preview, `第 ${att.attempt_index} 轮 4 视图预览`);
+      } else if (state.aiViewerBundle) {
+        mountViewerBundle($('aiStage'), $('btnZoomAi'), state.aiViewerBundle, `第 ${att.attempt_index} 轮 3D 交互预览`, '');
+      }
+    }
+
+    function renderCgTabs(attempts) {
+      const wrap = $('cgAttemptTabs');
+      wrap.innerHTML = '';
+      attempts.forEach((att, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'attempt-pill';
+        btn.setAttribute('aria-pressed', 'false');
+        const label = att.ok
+          ? `第 ${att.attempt_index} 轮 · PASS 0.00mm³`
+          : (att.interference_mm3 > 0
+              ? `第 ${att.attempt_index} 轮 · 干涉 ${Number(att.interference_mm3).toFixed(1)}mm³`
+              : `第 ${att.attempt_index} 轮 · ${(att.stage_failed || 'FAIL').toUpperCase()}`);
+        btn.innerHTML = `<span class="attempt-dot ${att.ok ? 'ok' : 'err'}"></span><span>${escapeHtml(label)}</span>`;
+        btn.addEventListener('click', () => renderCgAttempt(idx));
+        wrap.appendChild(btn);
+      });
+    }
+
+    document.querySelectorAll('[data-cg-code-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.cgCodeView = btn.dataset.cgCodeView || 'diff';
+        document.querySelectorAll('[data-cg-code-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        renderCgCodeBox(state.cgAttempts[state.cgSelectedIdx]);
+      });
+    });
+
+    async function executeCodegen(mode) {
+      const isDirect = mode === 'code';
+      setStatus(isDirect ? '正在受限沙箱中执行当前 build123d 代码...' : '正在生成 build123d 代码并执行干涉自愈闭环...');
+      setStageLoading($('aiStage'));
+      const snapshot = await collectSnapshot();
+      const payload = {
+        snapshot,
+        mode,
+        prompt: $('cgPrompt').value,
+        code: isDirect ? $('cgCodeEditor').value : null,
+        graft_outer: $('cgGraftOuter').checked,
+        mold: $('cgMold').checked,
+        simulate_clash: !isDirect && $('cgSimClash').checked,
+        max_attempts: Number($('cgMaxAttempts').value || 3),
+        timeout_sec: Number($('cgTimeout').value || 30),
+        wall_thickness_mm: Number($('cgWall').value || 2.2),
+        fastener_type: $('cgFastener').value,
+      };
+      const data = await requestBridge('/api/ai-codegen', 'POST', payload);
+      updateTelemetry(data.board);
+      state.cgAttempts = Array.isArray(data.attempts) ? data.attempts : [];
+      renderCgTabs(state.cgAttempts);
+      if (state.cgAttempts.length > 0) {
+        const lastIdx = state.cgAttempts.length - 1;
+        state.cgCodeView = (state.cgAttempts[lastIdx].code_diff_lines || []).length > 0 ? 'diff' : 'full';
+        document.querySelectorAll('[data-cg-code-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cgCodeView === state.cgCodeView)));
+        renderCgAttempt(lastIdx);
+      }
+      setDeliverables(data.output_dir, data.files);
+      setStatus(
+        `代码沙箱闭环完成: ${data.ok ? 'PASS' : '未通过'}（共 ${state.cgAttempts.length} 轮 · 来源 ${data.source}）`,
+        data.ok ? 'ok' : 'err',
+      );
+    }
+
+    $('btnRunCodegen').addEventListener('click', () => runWithBusy($('btnRunCodegen'), '自愈闭环中...', () => executeCodegen('prompt')));
+    $('btnRunCodeDirect').addEventListener('click', () => runWithBusy($('btnRunCodeDirect'), '沙箱运行中...', () => executeCodegen('code')));
 
     /* Actions */
     async function runWithBusy(btn, busyLabel, fn) {
@@ -3155,6 +3588,10 @@
       setStatus,
       applyTheme,
       syncCustomRecipeVisibility,
+      switchAiMode,
+      renderCgTabs,
+      renderCgAttempt,
+      renderCgCodeBox,
     });
 
     async function fetchRemoteUiHtml() {

@@ -1,6 +1,6 @@
 """eprj3-jigcraft 标准 stdio MCP Server。
 
-基于 mcp 2.x (MCPServer) 暴露 11 个面向 AI 编程助手的工具：
+基于 mcp 2.x (MCPServer) 暴露 13 个面向 AI 编程助手的工具：
 - extract_dut
 - plan_probes_tool
 - generate_carrier_pcb_tool
@@ -12,6 +12,8 @@
 - parse_recipe_tool
 - sync_dxf_tool
 - build_report_tool
+- run_build123d_sandbox_tool
+- generate_ai_codegen_shell_tool
 """
 
 from __future__ import annotations
@@ -488,6 +490,71 @@ def generate_panel_dft_tool(
             rail_y_mm=rail_y_mm,
             probe_type=probe_type.upper(),  # type: ignore[arg-type]
             generate_3d=generate_3d,
+        )
+    return res.model_dump()
+
+
+@mcp.tool()
+def run_build123d_sandbox_tool(
+    dut_ir_path: str,
+    code: str,
+    output_dir: str,
+    graft_outer: bool = False,
+    timeout_sec: float = 30.0,
+    fastener_type: str = "pin",
+    generate_mold: bool = False,
+) -> dict[str, Any]:
+    """在 AST 白名单 + 独立子进程硬超时沙箱中执行单份 build123d 代码并返回 B-Rep/拓扑/干涉诊断。"""
+    from jigcraft.cad.code_sandbox import run_sandbox_script
+
+    dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    fp = FormShellParams(
+        fastener_type=fastener_type.lower(),  # type: ignore[arg-type]
+        generate_mold=generate_mold,
+    )
+    with contextlib.redirect_stdout(sys.stderr):
+        res = run_sandbox_script(
+            dut,
+            code,
+            output_dir,
+            source="mcp_agent",
+            graft_outer=graft_outer,
+            timeout_sec=timeout_sec,
+            form_params=fp,
+        )
+    return res.model_dump()
+
+
+@mcp.tool()
+def generate_ai_codegen_shell_tool(
+    dut_ir_path: str,
+    output_dir: str,
+    prompt: str = "圆角工业盒，带顶部视窗",
+    graft_outer: bool = False,
+    max_attempts: int = 3,
+    timeout_sec: float = 30.0,
+    simulate_clash: bool = False,
+    fastener_type: str = "pin",
+    generate_mold: bool = False,
+) -> dict[str, Any]:
+    """运行多轮 LLM/规则 -> build123d 沙箱 -> B-Rep/真实 PCB 干涉自愈闭环，支持外廓嫁接与红区干涉 STL 导出。"""
+    from jigcraft.cad.code_sandbox import run_self_healing_codegen
+
+    dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
+    fp = FormShellParams(
+        fastener_type=fastener_type.lower(),  # type: ignore[arg-type]
+        generate_mold=generate_mold,
+    )
+    with contextlib.redirect_stdout(sys.stderr):
+        res = run_self_healing_codegen(
+            dut,
+            output_dir,
+            prompt=prompt,
+            graft_outer=graft_outer,
+            max_attempts=max_attempts,
+            timeout_sec=timeout_sec,
+            simulate_clash=simulate_clash,
+            form_params=fp,
         )
     return res.model_dump()
 

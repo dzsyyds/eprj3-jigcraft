@@ -342,8 +342,9 @@ def build_parametric_form_shell(
     dut_ir: DutIR,
     output_dir: str | Path,
     params: FormShellParams,
+    custom_outer_solid: bd.Part | None = None,
 ) -> FormShellResult:
-    """使用 build123d 生成真 B-Rep 参数化造型外壳 (robot / handheld / puck)。"""
+    """使用 build123d 生成真 B-Rep 参数化造型外壳 (robot / handheld / puck / custom / codegen_graft)。"""
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -365,8 +366,9 @@ def build_parametric_form_shell(
     z_top = z_ceil + max(2.6, wall + 0.6)
 
     style = params.style
+    is_graft = custom_outer_solid is not None
     recipe = params.custom_recipe or CustomShellRecipe()
-    if style == "custom":
+    if style == "custom" and not is_graft:
         margin = max(7.2, wall + 4.8) + max(0.0, float(recipe.extra_margin_mm))
         body_w = feat.width_mm + 2.0 * margin
         body_h = feat.height_mm + 2.0 * margin
@@ -379,260 +381,293 @@ def build_parametric_form_shell(
         (round(cx - body_w * 0.5 + 3.4, 3), round(cy + body_h * 0.5 - 3.4, 3)),
     ]
 
-    with BuildPart() as outer_bp:
-        if style == "robot":
-            outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 6.5, z_bot, z_top)
-            # 两侧耳机/耳罩凸起（略高于分型面并跨接上下壳，后续与分型面切分自然成上下两半）
-            ear_w = 5.5
-            ear_h = min(16.0, body_h * 0.36)
-            ear_z0 = z_bot + 1.5
-            ear_z1 = z_top - 1.5
-            for sx in (-1.0, 1.0):
-                ex = cx + sx * (body_w * 0.5 + ear_w * 0.5 - 1.5)
-                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                    ex, cy, ear_w + 2.0, ear_h, 2.2, ear_z0, ear_z1
-                )
-
-            # 顶部双天线（置于上壳 z_split+0.3 .. z_top-0.6，圆柱端头免球面切线缝隙）
-            ant_z0 = z_split
-            ant_z1 = z_top + 1.2
-            ant_h = max(2.0, ant_z1 - ant_z0)
-            ant_len = 8.0
-            for sx in (-1.0, 1.0):
-                ax = cx + sx * min(13.0, body_w * 0.24)
-                ay_base = cy + body_h * 0.5 - 2.0
-                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                    ax, ay_base + ant_len * 0.5, 3.2, ant_len, 1.2, ant_z0, ant_z1
-                )
-                with BuildPart() as tip:
-                    with Locations((ax, ay_base + ant_len, ant_z0)):
-                        Cylinder(
-                            radius=2.8,
-                            height=ant_h,
-                            align=(Align.CENTER, Align.CENTER, Align.MIN),
-                        )
-                outer_bp.part = outer_bp.part + tip.part
-
-            # 底部双短脚（置于下壳 z_bot .. z_split-0.3，避开底边接口中心区域）
-            foot_z0 = z_bot
-            foot_z1 = max(z_bot + 3.0, z_split)
-            foot_len = 6.0
-            for sx in (-1.0, 1.0):
-                fx = cx + sx * max(11.0, body_w * 0.26)
-                fy = cy - body_h * 0.5 - foot_len * 0.5 + 1.5
-                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                    fx, fy, 9.5, foot_len + 2.0, 2.2, foot_z0, foot_z1
-                )
-
-        elif style == "handheld":
-            outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 5.0, z_bot, z_top)
-            grip_w = 13.0
-            grip_h = body_h + 6.0
-            for sx in (-1.0, 1.0):
-                gx = cx + sx * (body_w * 0.5 + grip_w * 0.5 - 3.0)
-                outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                    gx, cy - 1.5, grip_w + 4.0, grip_h, 7.5, z_bot + 0.5, z_top - 0.5
-                )
-
-        elif style == "custom":
-            bshape = recipe.body_shape
-            if bshape == "circle":
-                pcb_diag_r = math.hypot(feat.width_mm, feat.height_mm) * 0.5
-                rad = max(max(body_w, body_h) * 0.5 + 2.0, pcb_diag_r + max(wall + 4.8, 7.0))
-                with Locations((cx, cy, z_bot)):
-                    Cylinder(
-                        radius=rad,
-                        height=z_top - z_bot,
-                        align=(Align.CENTER, Align.CENTER, Align.MIN),
-                        mode=Mode.ADD,
-                    )
-                hole_r = rad - 3.4
-                corner_holes = [
-                    (
-                        round(cx + hole_r * math.cos(math.radians(a)), 3),
-                        round(cy + hole_r * math.sin(math.radians(a)), 3),
-                    )
-                    for a in (45.0, 135.0, 225.0, 315.0)
-                ]
-            elif bshape == "capsule":
-                cap_w = max(body_w + body_h * 0.35, body_w + 12.0)
-                cap_r = min(cap_w, body_h) * 0.46
-                outer_bp.part = _extrude_rect_rounded(cx, cy, cap_w, body_h, cap_r, z_bot, z_top)
-                hx_off = max(feat.width_mm * 0.5 + 2.8, cap_w * 0.5 - cap_r * 0.55 - 1.5)
-                hx_off = min(hx_off, cap_w * 0.5 - 4.2)
-                hy_off = min(body_h * 0.5 - 3.8, max(feat.height_mm * 0.5 + 2.2, body_h * 0.5 - 4.8))
-                corner_holes = [
-                    (round(cx - hx_off, 3), round(cy - hy_off, 3)),
-                    (round(cx + hx_off, 3), round(cy - hy_off, 3)),
-                    (round(cx + hx_off, 3), round(cy + hy_off, 3)),
-                    (round(cx - hx_off, 3), round(cy + hy_off, 3)),
-                ]
-            elif bshape == "octagon":
-                cham = max(5.0, min(body_w, body_h) * 0.20)
-                ow, oh = body_w + 4.0, body_h + 4.0
-                x0, x1 = cx - ow * 0.5, cx + ow * 0.5
-                y0, y1 = cy - oh * 0.5, cy + oh * 0.5
-                oct_pts = [
-                    (x0 + cham, y0), (x1 - cham, y0),
-                    (x1, y0 + cham), (x1, y1 - cham),
-                    (x1 - cham, y1), (x0 + cham, y1),
-                    (x0, y1 - cham), (x0, y0 + cham),
-                ]
-                outer_bp.part = _extrude_poly(oct_pts, z_bot, z_top)
-                in_dx = ow * 0.5 - cham * 0.5 - 2.6
-                in_dy = oh * 0.5 - cham * 0.5 - 2.6
-                corner_holes = [
-                    (round(cx - in_dx, 3), round(cy - in_dy, 3)),
-                    (round(cx + in_dx, 3), round(cy - in_dy, 3)),
-                    (round(cx + in_dx, 3), round(cy + in_dy, 3)),
-                    (round(cx - in_dx, 3), round(cy + in_dy, 3)),
-                ]
-            elif bshape == "sloped_console":
-                slope = max(6.0, min(35.0, float(recipe.slope_deg or 18.0)))
-                extra_h = min(14.0, body_h * math.tan(math.radians(slope)))
-                z_top_eff = z_top + extra_h
-                outer_bp.part = _extrude_rect_rounded(
-                    cx, cy, body_w, body_h, min(recipe.corner_radius_mm, min(body_w, body_h) * 0.35), z_bot, z_top_eff
-                )
-                # 通过侧剖面多边形沿 X 轴挤出并做交集，精确削出无残留的前低后高斜面
-                x_cut0 = cx - body_w * 0.5 - 20.0
-                y_front = cy - body_h * 0.5 - 4.0
-                y_back = cy + body_h * 0.5 + 4.0
-                z_low = z_bot - 10.0
-                z_front_top = z_top + 0.8
-                z_back_top = z_front_top + (y_back - y_front) * math.tan(math.radians(slope))
-                with BuildPart(mode=Mode.PRIVATE) as prism_bp:
-                    with BuildSketch(Plane.YZ.offset(x_cut0)):
-                        with BuildLine():
-                            Polyline(
-                                (y_front, z_low),
-                                (y_back, z_low),
-                                (y_back, z_back_top),
-                                (y_front, z_front_top),
-                                close=True,
-                            )
-                        make_face()
-                    extrude(amount=body_w + 40.0)
-                outer_bp.part = outer_bp.part & prism_bp.part
-            else:  # rounded_rect
-                cr = max(0.5, min(float(recipe.corner_radius_mm), min(body_w, body_h) * 0.38))
-                outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, cr, z_bot, z_top)
-
-            orn = recipe.ornament
-            if orn == "robot_ears":
-                ear_w = 5.0
-                ear_h = min(15.0, body_h * 0.34)
+    if is_graft:
+        outer_master = custom_outer_solid
+        obbox = outer_master.bounding_box()
+        odx = obbox.max.X - obbox.min.X
+        ody = obbox.max.Y - obbox.min.Y
+        odz = obbox.max.Z - obbox.min.Z
+        z_bot = float(obbox.min.Z)
+        z_top = float(obbox.max.Z)
+        z_top_eff = float(obbox.max.Z)
+        hx_span = max(0.0, min(body_w, odx) * 0.5 - 3.4)
+        hy_span = max(0.0, min(body_h, ody) * 0.5 - 3.4)
+        cand_holes: list[tuple[float, float]] = [
+            (round(cx - hx_span, 3), round(cy - hy_span, 3)),
+            (round(cx + hx_span, 3), round(cy - hy_span, 3)),
+            (round(cx + hx_span, 3), round(cy + hy_span, 3)),
+            (round(cx - hx_span, 3), round(cy + hy_span, 3)),
+        ]
+        safe_holes: list[tuple[float, float]] = []
+        for hx, hy in cand_holes:
+            outside_pcb = (
+                hx < d_min_x - 2.0
+                or hx > d_max_x + 2.0
+                or hy < d_min_y - 2.0
+                or hy > d_max_y + 2.0
+            )
+            inside_outer = (
+                obbox.min.X + 2.2 <= hx <= obbox.max.X - 2.2
+                and obbox.min.Y + 2.2 <= hy <= obbox.max.Y - 2.2
+            )
+            if outside_pcb and inside_outer:
+                safe_holes.append((hx, hy))
+        corner_holes = safe_holes
+    else:
+        with BuildPart() as outer_bp:
+            if style == "robot":
+                outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 6.5, z_bot, z_top)
+                # 两侧耳机/耳罩凸起（略高于分型面并跨接上下壳，后续与分型面切分自然成上下两半）
+                ear_w = 5.5
+                ear_h = min(16.0, body_h * 0.36)
+                ear_z0 = z_bot + 1.5
+                ear_z1 = z_top - 1.5
                 for sx in (-1.0, 1.0):
-                    ex = cx + sx * (body_w * 0.5 + ear_w * 0.5 - 1.6)
+                    ex = cx + sx * (body_w * 0.5 + ear_w * 0.5 - 1.5)
                     outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                        ex, cy, ear_w + 2.0, ear_h, 2.0, z_bot + 1.2, z_top - 1.2
+                        ex, cy, ear_w + 2.0, ear_h, 2.2, ear_z0, ear_z1
                     )
-                ant_len = 7.5
+
+                # 顶部双天线（置于上壳 z_split+0.3 .. z_top-0.6，圆柱端头免球面切线缝隙）
+                ant_z0 = z_split
+                ant_z1 = z_top + 1.2
+                ant_h = max(2.0, ant_z1 - ant_z0)
+                ant_len = 8.0
                 for sx in (-1.0, 1.0):
                     ax = cx + sx * min(13.0, body_w * 0.24)
                     ay_base = cy + body_h * 0.5 - 2.0
                     outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                        ax, ay_base + ant_len * 0.5, 3.2, ant_len, 1.2, z_split, z_top + 0.8
+                        ax, ay_base + ant_len * 0.5, 3.2, ant_len, 1.2, ant_z0, ant_z1
                     )
-                    with BuildPart(mode=Mode.PRIVATE) as tip:
-                        with Locations((ax, ay_base + ant_len, z_split)):
-                            Cylinder(radius=2.6, height=max(2.0, z_top + 0.8 - z_split), align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    with BuildPart() as tip:
+                        with Locations((ax, ay_base + ant_len, ant_z0)):
+                            Cylinder(
+                                radius=2.8,
+                                height=ant_h,
+                                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                            )
                     outer_bp.part = outer_bp.part + tip.part
-            elif orn == "cat_ears":
-                ear_base_y = cy + body_h * 0.5 - 2.8
-                ear_h = 9.5
-                ear_half_w = 6.0
+
+                # 底部双短脚（置于下壳 z_bot .. z_split-0.3，避开底边接口中心区域）
+                foot_z0 = z_bot
+                foot_z1 = max(z_bot + 3.0, z_split)
+                foot_len = 6.0
                 for sx in (-1.0, 1.0):
-                    ecx = cx + sx * min(14.0, body_w * 0.26)
-                    tri = [
-                        (ecx - ear_half_w, ear_base_y),
-                        (ecx + ear_half_w, ear_base_y),
-                        (ecx + sx * 1.0, ear_base_y + ear_h),
-                    ]
-                    outer_bp.part = outer_bp.part + _extrude_poly(tri, z_split, z_top - 0.6)
-            elif orn == "handheld_grips":
-                grip_w = 12.0
-                grip_h = body_h + 4.0
+                    fx = cx + sx * max(11.0, body_w * 0.26)
+                    fy = cy - body_h * 0.5 - foot_len * 0.5 + 1.5
+                    outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                        fx, fy, 9.5, foot_len + 2.0, 2.2, foot_z0, foot_z1
+                    )
+
+            elif style == "handheld":
+                outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 5.0, z_bot, z_top)
+                grip_w = 13.0
+                grip_h = body_h + 6.0
                 for sx in (-1.0, 1.0):
                     gx = cx + sx * (body_w * 0.5 + grip_w * 0.5 - 3.0)
                     outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                        gx, cy - 1.0, grip_w + 4.0, grip_h, 7.0, z_bot + 0.5, z_top - 0.5
+                        gx, cy - 1.5, grip_w + 4.0, grip_h, 7.5, z_bot + 0.5, z_top - 0.5
                     )
-            elif orn == "ribbed_sides":
-                for sx in (-1.0, 1.0):
-                    rx = cx + sx * (body_w * 0.5 + 0.4)
-                    for dy in (-body_h * 0.22, 0.0, body_h * 0.22):
-                        outer_bp.part = outer_bp.part + _extrude_rect_rounded(
-                            rx, cy + dy, 2.2, 3.0, 0.6, z_bot + 1.0, z_top - 1.0
+
+            elif style == "custom":
+                bshape = recipe.body_shape
+                if bshape == "circle":
+                    pcb_diag_r = math.hypot(feat.width_mm, feat.height_mm) * 0.5
+                    rad = max(max(body_w, body_h) * 0.5 + 2.0, pcb_diag_r + max(wall + 4.8, 7.0))
+                    with Locations((cx, cy, z_bot)):
+                        Cylinder(
+                            radius=rad,
+                            height=z_top - z_bot,
+                            align=(Align.CENTER, Align.CENTER, Align.MIN),
+                            mode=Mode.ADD,
                         )
+                    hole_r = rad - 3.4
+                    corner_holes = [
+                        (
+                            round(cx + hole_r * math.cos(math.radians(a)), 3),
+                            round(cy + hole_r * math.sin(math.radians(a)), 3),
+                        )
+                        for a in (45.0, 135.0, 225.0, 315.0)
+                    ]
+                elif bshape == "capsule":
+                    cap_w = max(body_w + body_h * 0.35, body_w + 12.0)
+                    cap_r = min(cap_w, body_h) * 0.46
+                    outer_bp.part = _extrude_rect_rounded(cx, cy, cap_w, body_h, cap_r, z_bot, z_top)
+                    hx_off = max(feat.width_mm * 0.5 + 2.8, cap_w * 0.5 - cap_r * 0.55 - 1.5)
+                    hx_off = min(hx_off, cap_w * 0.5 - 4.2)
+                    hy_off = min(body_h * 0.5 - 3.8, max(feat.height_mm * 0.5 + 2.2, body_h * 0.5 - 4.8))
+                    corner_holes = [
+                        (round(cx - hx_off, 3), round(cy - hy_off, 3)),
+                        (round(cx + hx_off, 3), round(cy - hy_off, 3)),
+                        (round(cx + hx_off, 3), round(cy + hy_off, 3)),
+                        (round(cx - hx_off, 3), round(cy + hy_off, 3)),
+                    ]
+                elif bshape == "octagon":
+                    cham = max(5.0, min(body_w, body_h) * 0.20)
+                    ow, oh = body_w + 4.0, body_h + 4.0
+                    x0, x1 = cx - ow * 0.5, cx + ow * 0.5
+                    y0, y1 = cy - oh * 0.5, cy + oh * 0.5
+                    oct_pts = [
+                        (x0 + cham, y0), (x1 - cham, y0),
+                        (x1, y0 + cham), (x1, y1 - cham),
+                        (x1 - cham, y1), (x0 + cham, y1),
+                        (x0, y1 - cham), (x0, y0 + cham),
+                    ]
+                    outer_bp.part = _extrude_poly(oct_pts, z_bot, z_top)
+                    in_dx = ow * 0.5 - cham * 0.5 - 2.6
+                    in_dy = oh * 0.5 - cham * 0.5 - 2.6
+                    corner_holes = [
+                        (round(cx - in_dx, 3), round(cy - in_dy, 3)),
+                        (round(cx + in_dx, 3), round(cy - in_dy, 3)),
+                        (round(cx + in_dx, 3), round(cy + in_dy, 3)),
+                        (round(cx - in_dx, 3), round(cy + in_dy, 3)),
+                    ]
+                elif bshape == "sloped_console":
+                    slope = max(6.0, min(35.0, float(recipe.slope_deg or 18.0)))
+                    extra_h = min(14.0, body_h * math.tan(math.radians(slope)))
+                    z_top_eff = z_top + extra_h
+                    outer_bp.part = _extrude_rect_rounded(
+                        cx, cy, body_w, body_h, min(recipe.corner_radius_mm, min(body_w, body_h) * 0.35), z_bot, z_top_eff
+                    )
+                    # 通过侧剖面多边形沿 X 轴挤出并做交集，精确削出无残留的前低后高斜面
+                    x_cut0 = cx - body_w * 0.5 - 20.0
+                    y_front = cy - body_h * 0.5 - 4.0
+                    y_back = cy + body_h * 0.5 + 4.0
+                    z_low = z_bot - 10.0
+                    z_front_top = z_top + 0.8
+                    z_back_top = z_front_top + (y_back - y_front) * math.tan(math.radians(slope))
+                    with BuildPart(mode=Mode.PRIVATE) as prism_bp:
+                        with BuildSketch(Plane.YZ.offset(x_cut0)):
+                            with BuildLine():
+                                Polyline(
+                                    (y_front, z_low),
+                                    (y_back, z_low),
+                                    (y_back, z_back_top),
+                                    (y_front, z_front_top),
+                                    close=True,
+                                )
+                            make_face()
+                        extrude(amount=body_w + 40.0)
+                    outer_bp.part = outer_bp.part & prism_bp.part
+                else:  # rounded_rect
+                    cr = max(0.5, min(float(recipe.corner_radius_mm), min(body_w, body_h) * 0.38))
+                    outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, cr, z_bot, z_top)
 
-            mf_kind = recipe.mount_feature
-            if mf_kind == "wall_ears":
-                ear_z1 = min(z_split, z_bot + 3.8)
-                for sx in (-1.0, 1.0):
-                    ex = cx + sx * (body_w * 0.5 + 4.8)
-                    ear = _extrude_rect_rounded(ex, cy, 12.0, 14.0, 3.0, z_bot, ear_z1)
-                    with BuildPart(mode=Mode.PRIVATE) as mh:
-                        with Locations((cx + sx * (body_w * 0.5 + 6.2), cy, z_bot - 1.0)):
-                            Cylinder(radius=2.1, height=(ear_z1 - z_bot) + 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
-                    outer_bp.part = outer_bp.part + ear - mh.part
-            elif mf_kind == "lanyard_loop":
-                lx = cx + min(body_w * 0.28, 16.0)
-                ly = cy + body_h * 0.5 + 3.8
-                loop_z1 = min(z_split, z_bot + 3.8)
-                ear = _extrude_rect_rounded(lx, ly, 10.0, 10.0, 3.8, z_bot, loop_z1)
-                with BuildPart(mode=Mode.PRIVATE) as lh:
-                    with Locations((lx, ly + 1.3, z_bot - 1.0)):
-                        Cylinder(radius=2.3, height=(loop_z1 - z_bot) + 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
-                outer_bp.part = outer_bp.part + ear - lh.part
-            elif mf_kind == "desk_feet":
-                fx_off = max(8.0, body_w * 0.34)
-                fy_off = max(6.0, body_h * 0.32)
-                for sx in (-1.0, 1.0):
-                    for sy in (-1.0, 1.0):
-                        with BuildPart(mode=Mode.PRIVATE) as ft:
-                            with Locations((cx + sx * fx_off, cy + sy * fy_off, z_bot - 2.0)):
-                                Cylinder(radius=3.5, height=2.3, align=(Align.CENTER, Align.CENTER, Align.MIN))
-                        outer_bp.part = outer_bp.part + ft.part
+                orn = recipe.ornament
+                if orn == "robot_ears":
+                    ear_w = 5.0
+                    ear_h = min(15.0, body_h * 0.34)
+                    for sx in (-1.0, 1.0):
+                        ex = cx + sx * (body_w * 0.5 + ear_w * 0.5 - 1.6)
+                        outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                            ex, cy, ear_w + 2.0, ear_h, 2.0, z_bot + 1.2, z_top - 1.2
+                        )
+                    ant_len = 7.5
+                    for sx in (-1.0, 1.0):
+                        ax = cx + sx * min(13.0, body_w * 0.24)
+                        ay_base = cy + body_h * 0.5 - 2.0
+                        outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                            ax, ay_base + ant_len * 0.5, 3.2, ant_len, 1.2, z_split, z_top + 0.8
+                        )
+                        with BuildPart(mode=Mode.PRIVATE) as tip:
+                            with Locations((ax, ay_base + ant_len, z_split)):
+                                Cylinder(radius=2.6, height=max(2.0, z_top + 0.8 - z_split), align=(Align.CENTER, Align.CENTER, Align.MIN))
+                        outer_bp.part = outer_bp.part + tip.part
+                elif orn == "cat_ears":
+                    ear_base_y = cy + body_h * 0.5 - 2.8
+                    ear_h = 9.5
+                    ear_half_w = 6.0
+                    for sx in (-1.0, 1.0):
+                        ecx = cx + sx * min(14.0, body_w * 0.26)
+                        tri = [
+                            (ecx - ear_half_w, ear_base_y),
+                            (ecx + ear_half_w, ear_base_y),
+                            (ecx + sx * 1.0, ear_base_y + ear_h),
+                        ]
+                        outer_bp.part = outer_bp.part + _extrude_poly(tri, z_split, z_top - 0.6)
+                elif orn == "handheld_grips":
+                    grip_w = 12.0
+                    grip_h = body_h + 4.0
+                    for sx in (-1.0, 1.0):
+                        gx = cx + sx * (body_w * 0.5 + grip_w * 0.5 - 3.0)
+                        outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                            gx, cy - 1.0, grip_w + 4.0, grip_h, 7.0, z_bot + 0.5, z_top - 0.5
+                        )
+                elif orn == "ribbed_sides":
+                    for sx in (-1.0, 1.0):
+                        rx = cx + sx * (body_w * 0.5 + 0.4)
+                        for dy in (-body_h * 0.22, 0.0, body_h * 0.22):
+                            outer_bp.part = outer_bp.part + _extrude_rect_rounded(
+                                rx, cy + dy, 2.2, 3.0, 0.6, z_bot + 1.0, z_top - 1.0
+                            )
 
-        else:  # puck
-            pcb_diag_r = math.hypot(feat.width_mm, feat.height_mm) * 0.5
-            rad = max(max(body_w, body_h) * 0.5 + 2.0, pcb_diag_r + max(wall + 4.8, 7.0))
-            aspect = max(body_w, body_h) / max(1.0, min(body_w, body_h))
-            if aspect <= 1.25:
-                with Locations((cx, cy, z_bot)):
+                mf_kind = recipe.mount_feature
+                if mf_kind == "wall_ears":
+                    ear_z1 = min(z_split, z_bot + 3.8)
+                    for sx in (-1.0, 1.0):
+                        ex = cx + sx * (body_w * 0.5 + 4.8)
+                        ear = _extrude_rect_rounded(ex, cy, 12.0, 14.0, 3.0, z_bot, ear_z1)
+                        with BuildPart(mode=Mode.PRIVATE) as mh:
+                            with Locations((cx + sx * (body_w * 0.5 + 6.2), cy, z_bot - 1.0)):
+                                Cylinder(radius=2.1, height=(ear_z1 - z_bot) + 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                        outer_bp.part = outer_bp.part + ear - mh.part
+                elif mf_kind == "lanyard_loop":
+                    lx = cx + min(body_w * 0.28, 16.0)
+                    ly = cy + body_h * 0.5 + 3.8
+                    loop_z1 = min(z_split, z_bot + 3.8)
+                    ear = _extrude_rect_rounded(lx, ly, 10.0, 10.0, 3.8, z_bot, loop_z1)
+                    with BuildPart(mode=Mode.PRIVATE) as lh:
+                        with Locations((lx, ly + 1.3, z_bot - 1.0)):
+                            Cylinder(radius=2.3, height=(loop_z1 - z_bot) + 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    outer_bp.part = outer_bp.part + ear - lh.part
+                elif mf_kind == "desk_feet":
+                    fx_off = max(8.0, body_w * 0.34)
+                    fy_off = max(6.0, body_h * 0.32)
+                    for sx in (-1.0, 1.0):
+                        for sy in (-1.0, 1.0):
+                            with BuildPart(mode=Mode.PRIVATE) as ft:
+                                with Locations((cx + sx * fx_off, cy + sy * fy_off, z_bot - 2.0)):
+                                    Cylinder(radius=3.5, height=2.3, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                            outer_bp.part = outer_bp.part + ft.part
+
+            else:  # puck
+                pcb_diag_r = math.hypot(feat.width_mm, feat.height_mm) * 0.5
+                rad = max(max(body_w, body_h) * 0.5 + 2.0, pcb_diag_r + max(wall + 4.8, 7.0))
+                aspect = max(body_w, body_h) / max(1.0, min(body_w, body_h))
+                if aspect <= 1.25:
+                    with Locations((cx, cy, z_bot)):
+                        Cylinder(
+                            radius=rad,
+                            height=z_top - z_bot,
+                            align=(Align.CENTER, Align.CENTER, Align.MIN),
+                            mode=Mode.ADD,
+                        )
+                    hole_r = rad - 3.4
+                    corner_holes = [
+                        (
+                            round(cx + hole_r * math.cos(math.radians(a)), 3),
+                            round(cy + hole_r * math.sin(math.radians(a)), 3),
+                        )
+                        for a in (45.0, 135.0, 225.0, 315.0)
+                    ]
+                else:
+                    outer_bp.part = _extrude_rect_rounded(
+                        cx, cy, body_w + 4.0, body_h + 4.0, min(12.0, min(body_w, body_h) * 0.30), z_bot, z_top
+                    )
+                # 顶部台阶装饰环
+                with Locations((cx, cy, z_top - 0.1)):
                     Cylinder(
-                        radius=rad,
-                        height=z_top - z_bot,
+                        radius=max(10.0, min(body_w, body_h) * 0.42),
+                        height=1.2,
                         align=(Align.CENTER, Align.CENTER, Align.MIN),
                         mode=Mode.ADD,
                     )
-                hole_r = rad - 3.4
-                corner_holes = [
-                    (
-                        round(cx + hole_r * math.cos(math.radians(a)), 3),
-                        round(cy + hole_r * math.sin(math.radians(a)), 3),
-                    )
-                    for a in (45.0, 135.0, 225.0, 315.0)
-                ]
-            else:
-                outer_bp.part = _extrude_rect_rounded(
-                    cx, cy, body_w + 4.0, body_h + 4.0, min(12.0, min(body_w, body_h) * 0.30), z_bot, z_top
-                )
-            # 顶部台阶装饰环
-            with Locations((cx, cy, z_top - 0.1)):
-                Cylinder(
-                    radius=max(10.0, min(body_w, body_h) * 0.42),
-                    height=1.2,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                    mode=Mode.ADD,
-                )
 
-    outer_master = outer_bp.part
-    obbox = outer_master.bounding_box()
-    odx = obbox.max.X - obbox.min.X
-    ody = obbox.max.Y - obbox.min.Y
-    odz = obbox.max.Z - obbox.min.Z
+        outer_master = outer_bp.part
+        obbox = outer_master.bounding_box()
+        odx = obbox.max.X - obbox.min.X
+        ody = obbox.max.Y - obbox.min.Y
+        odz = obbox.max.Z - obbox.min.Z
 
     outer_master_stl = out_dir / "outer_master.stl"
     export_stl(outer_master, str(outer_master_stl), tolerance=0.015, angular_tolerance=0.1)
@@ -664,7 +699,9 @@ def build_parametric_form_shell(
     top_part = top_part - keepout
 
     # 造型表面特征雕刻（仅作用于上盖最外层 0.8~1.2mm，绝不打穿内腔）
-    if style == "robot":
+    if is_graft:
+        pass
+    elif style == "robot":
         visor_w = max(14.0, feat.width_mm * 0.72)
         visor_h = max(10.0, feat.height_mm * 0.66)
         # 浅凹面罩框 + 双眼凹坑 + 微笑槽
@@ -897,7 +934,7 @@ def build_parametric_form_shell(
     return FormShellResult(
         ok=bool(bm.is_watertight and tm.is_watertight),
         mode="parametric",
-        style_or_mesh=style,
+        style_or_mesh="codegen_graft" if is_graft else style,
         scale_factor=1.0,
         outer_extents_mm=(round(odx, 2), round(ody, 2), round(odz, 2)),
         parting_z_mm=round(z_split, 3),
@@ -1239,16 +1276,17 @@ def generate_form_enclosure(
     dut_ir: DutIR,
     output_dir: str | Path,
     params: FormShellParams | None = None,
+    custom_outer_solid: bd.Part | None = None,
 ) -> FormShellResult:
     """统一入口：生成参数化异形外壳或自定义 3D 网格外壳 + 可选两片式翻模模具 + 干涉核验 + 渲染图。"""
     p = params or FormShellParams()
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    if p.mesh_path:
+    if p.mesh_path and custom_outer_solid is None:
         res = build_mesh_enclosure(dut_ir, p.mesh_path, out_dir, p)
     else:
-        res = build_parametric_form_shell(dut_ir, out_dir, p)
+        res = build_parametric_form_shell(dut_ir, out_dir, p, custom_outer_solid=custom_outer_solid)
 
     if p.export_hybrid_step and res.mode == "custom_mesh":
         from jigcraft.cad.hybrid_step import export_hybrid_assembly_step

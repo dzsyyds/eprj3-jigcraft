@@ -168,3 +168,20 @@ npm run build
   1. `eda-extension` ESLint `0 error`、esbuild 打包 `viewer3d.bundle.js`（`585 KB`）与 `eprj3-jigcraft-companion_v0.6.0.eext`（`218 KB`，内含 `iframe/viewer3d.bundle.js`）通过。
   2. 无头 Edge SwiftShader WebGL 真实视口截图 4 张（浅色 3D 爆炸 14mm + Z 剖切 78%、深色 3D 爆炸 10mm、DXF 同步 TC-03 改版结果、480px 窄侧栏）全部视觉审阅通过；实测捕获并修复参考网格在爆炸时与底壳穿模、`[hidden]` 未覆盖 `.result-banner` 与清除按钮、`点击定位` 换行 3 处细节后复拍确认。
   3. 后端桥接与插件契约回归测试（含路径穿越 404、空探针 400、DXF `.exe` 400 / 坏 Base64 400 / 11MB 413 负向边界）全通过。
+
+
+---
+
+## v0.7.0 路线 3：受限 `build123d` 沙箱、外廓嫁接、3D 干涉红区与多轮自愈 Diff
+
+- **核心与进阶能力**：
+  - 双层隔离沙箱：[sandbox_worker.py](file:///c:/Users/dzs/Desktop/12345/eprj3-jigcraft/src/jigcraft/cad/sandbox_worker.py) + [code_sandbox.py](file:///c:/Users/dzs/Desktop/12345/eprj3-jigcraft/src/jigcraft/cad/code_sandbox.py)（AST 静态白名单、禁止双下划线属性与危险导入、独立子进程硬超时、环境变量脱敏、`OCP.BRepCheck_Analyzer` 合法性校验）。
+  - 外廓嫁接模式：`custom_outer_solid` 接入 `generate_form_enclosure`，仅生成 `outer_solid` 即可复用分型、内腔掏空、LED/接口开窗、悬臂按键、紧固件与两片式翻模。
+  - 3D 干涉红区高亮：`manifold3d` 布尔交集导出 `clash_overlay.stl`，离线 Three.js (`viewer3d.ts`) 使用半透明发光红材质（`depthTest: false`, `renderOrder = 20`）穿透壳体直观定位。
+  - 多轮自愈 Diff 对比：计算相邻轮次 Unified Diff、干涉 Δ 与体积 Δ，在面板内按轮次切换检查并支持交叉定位冲突器件。
+- **实测结果**：
+  - `eda-extension`：`npm run lint`（0 error）& `npm run build` -> `eprj3-jigcraft-companion_v0.7.0.eext`。
+  - 桥接服务：`http://127.0.0.1:18765/health` 返回 `version: "0.7.0"`，共 **16 个端点**；MCP Server 暴露 **13 个工具**。
+  - 自动化回归（`test_route3_code_sandbox.py`、`test_route2_3d_carrier_dxf.py`、`test_bridge_server.py`、`test_wave_b_eext_step_panel.py`、`test_custom_recipe_and_upload.py`）：**19 passed**（覆盖 AST/超时拦截、干涉红区 STL、外廓嫁接自愈、13 工具 MCP、`POST /api/ai-codegen`）。
+  - CLI 冒烟：`jigcraft ai-codegen examples/tc02_esp32_sensor_node/dut_ir.json --prompt "八角工业盒，带顶部视窗" --simulate-clash` -> `ok=True attempts=2 source=rules_heal brep=True watertight=True interf=0.0000mm3`。
+  - 无头 Edge SwiftShader WebGL 实拍：`v07_1_codegen_clash_red_3d.png`、`v07_2_codegen_healed_diff.png`、`v07_3_codegen_graft_dark.png`、`v07_4_codegen_narrow_480.png` 均已通过视觉审阅（修复底栏版本号与 KPI Δ 双行排版）。

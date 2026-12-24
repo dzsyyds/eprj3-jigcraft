@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
 from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
+from jigcraft.cad.code_sandbox import run_self_healing_codegen
 from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import _build_component_mesh, _build_dut_pcb_mesh, check_interference
@@ -35,7 +36,7 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.6.0"
+BRIDGE_VERSION = "0.7.0"
 _ENDPOINTS = [
     "/health",
     "/ui",
@@ -51,6 +52,7 @@ _ENDPOINTS = [
     "/api/gen-form",
     "/api/gen-shell",
     "/api/ai-shell",
+    "/api/ai-codegen",
     "/api/sync-dxf",
 ]
 
@@ -102,21 +104,24 @@ def _export_dut_pcb_preview_stl(dut: DutIR, out_dir: Path) -> Path | None:
 def _register_viewer_bundle(
     dut: DutIR,
     out_dir: Path,
-    part_specs: list[tuple[str, str, str, float, str | Path | None]],
+    part_specs: list[tuple[Any, ...]],
 ) -> dict[str, Any] | None:
     pcb_stl = _export_dut_pcb_preview_stl(dut, out_dir)
-    entries: list[tuple[str, str, str, float, Path]] = []
-    for key, label, color, explode_dir, raw_path in part_specs:
+    entries: list[tuple[str, str, str, float, Path, float | None, bool]] = []
+    for spec in part_specs:
+        key, label, color, explode_dir, raw_path = spec[:5]
+        opacity = float(spec[5]) if len(spec) >= 6 and spec[5] is not None else None
+        highlight = bool(spec[6]) if len(spec) >= 7 else False
         p = Path(raw_path) if raw_path else None
         if p is not None and p.exists() and p.is_file():
-            entries.append((key, label, color, explode_dir, p.resolve()))
+            entries.append((str(key), str(label), str(color), float(explode_dir), p.resolve(), opacity, highlight))
     if pcb_stl is not None and pcb_stl.exists():
-        entries.append(("pcb", "PCB 板卡", "#10b981", 0.0, pcb_stl.resolve()))
+        entries.append(("pcb", "PCB 板卡", "#10b981", 0.0, pcb_stl.resolve(), None, False))
     if not entries:
         return None
 
     token = secrets.token_hex(12)
-    path_map = {key: p for key, _, _, _, p in entries}
+    path_map = {key: p for key, _, _, _, p, _, _ in entries}
     with _VIEWER_LOCK:
         _VIEWER_BUNDLES[token] = path_map
         _VIEWER_BUNDLES.move_to_end(token)
@@ -131,9 +136,11 @@ def _register_viewer_bundle(
                 "label": label,
                 "color": color,
                 "explode_dir": explode_dir,
+                "opacity": opacity,
+                "highlight": highlight,
                 "bytes": int(p.stat().st_size),
             }
-            for key, label, color, explode_dir, p in entries
+            for key, label, color, explode_dir, p, opacity, highlight in entries
         ],
     }
 _ALLOWED_MESH_EXTS = {".glb", ".gltf", ".stl", ".obj", ".3mf"}
@@ -924,6 +931,112 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "output_dir": str(out_dir.resolve()),
                     "warnings": fr.warnings,
                     "viewer_bundle": viewer_bundle,
+                    "files": _collect_artifact_files(out_dir),
+                },
+            )
+            return
+
+        if self.path == "/api/ai-codegen":
+            out_dir = self._resolve_out_dir(data, dut, "ai_codegen")
+            mode = str(data.get("mode", "prompt")).lower()
+            prompt = str(data.get("prompt") or "圆角工业盒，带顶部视窗")
+            raw_code = data.get("code")
+            initial_code = str(raw_code) if mode == "code" and raw_code is not None else None
+            graft_outer = bool(data.get("graft_outer", False))
+            max_attempts = max(1, min(5, int(data.get("max_attempts", 3) or 3)))
+            timeout_sec = max(5.0, min(60.0, float(data.get("timeout_sec", 30.0) or 30.0)))
+            simulate_clash = bool(data.get("simulate_clash", False))
+            fp = FormShellParams(
+                wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
+                clearance_mm=float(data.get("clearance_mm", 0.6)),
+                fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+                vent_grille=bool(data.get("vent_grille", False)),
+                led_windows=bool(data.get("led_windows", True)),
+                generate_mold=bool(data.get("mold", False)),
+                mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
+                mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
+                optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+            )
+            try:
+                loop_res = run_self_healing_codegen(
+                    dut,
+                    out_dir,
+                    prompt=prompt,
+                    initial_code=initial_code,
+                    graft_outer=graft_outer,
+                    max_attempts=max_attempts,
+                    timeout_sec=timeout_sec,
+                    simulate_clash=simulate_clash,
+                    form_params=fp,
+                )
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"ai-codegen failed: {exc}"})
+                return
+
+            attempt_payloads: list[dict[str, Any]] = []
+            for att in loop_res.attempts:
+                specs: list[tuple[Any, ...]] = []
+                if att.bottom_shell_stl:
+                    specs.append(("bottom", "下壳", "#38bdf8", -1.0, att.bottom_shell_stl))
+                if att.top_shell_stl:
+                    specs.append(("top", "上壳", "#f59e0b", 1.0, att.top_shell_stl))
+                if not specs and att.result_stl:
+                    specs.append(("result", "实体", "#38bdf8", 0.0, att.result_stl))
+                if not specs and att.outer_solid_stl:
+                    specs.append(("outer", "外廓", "#38bdf8", 0.0, att.outer_solid_stl, 0.72, False))
+                if att.mold_bottom_stl:
+                    specs.append(("mold_bottom", "下模具", "#64748b", -1.6, att.mold_bottom_stl))
+                if att.mold_top_stl:
+                    specs.append(("mold_top", "上模具", "#94a3b8", 1.6, att.mold_top_stl, 0.72, False))
+                if att.clash_overlay_stl:
+                    specs.append(("clash", "干涉红区", "#ef4444", 0.0, att.clash_overlay_stl, 0.78, True))
+
+                att_dir = out_dir / f"attempt_{att.attempt_index}"
+                att_bundle = _register_viewer_bundle(dut, att_dir if att_dir.exists() else out_dir, specs) if specs else None
+                attempt_payloads.append(
+                    {
+                        "attempt_index": att.attempt_index,
+                        "ok": att.ok,
+                        "stage_failed": att.stage_failed,
+                        "output_mode": att.output_mode,
+                        "source": att.source,
+                        "brep_valid": att.brep_valid,
+                        "watertight": att.watertight,
+                        "single_body": att.single_body,
+                        "interference_mm3": att.interference_mm3,
+                        "total_volume_mm3": att.total_volume_mm3,
+                        "interference_delta_mm3": att.interference_delta_mm3,
+                        "volume_delta_mm3": att.volume_delta_mm3,
+                        "elapsed_ms": att.elapsed_ms,
+                        "extents_mm": att.extents_mm,
+                        "has_clash_overlay": bool(att.clash_overlay_stl),
+                        "clashes": [c.model_dump() for c in att.clashes],
+                        "diagnostics": att.diagnostics,
+                        "code": att.code,
+                        "code_diff_unified": att.code_diff_unified,
+                        "code_diff_lines": [d.model_dump() for d in att.code_diff_lines],
+                        "preview_png_b64": _file_to_b64(att.preview_png),
+                        "draft_heatmap_b64": _file_to_b64(att.draft_heatmap_png),
+                        "viewer_bundle": att_bundle,
+                    }
+                )
+
+            final_payload = attempt_payloads[-1] if attempt_payloads else {}
+            self._send_json(
+                200,
+                {
+                    "ok": loop_res.ok,
+                    "project_name": dut.project_name,
+                    "board": board,
+                    "source": loop_res.source,
+                    "graft_outer": loop_res.graft_outer,
+                    "final_attempt_index": loop_res.final_attempt_index,
+                    "final_code": loop_res.final_code,
+                    "attempts": attempt_payloads,
+                    "preview_png_b64": final_payload.get("preview_png_b64", ""),
+                    "draft_heatmap_b64": final_payload.get("draft_heatmap_b64", ""),
+                    "viewer_bundle": final_payload.get("viewer_bundle"),
+                    "output_dir": str(out_dir.resolve()),
                     "files": _collect_artifact_files(out_dir),
                 },
             )

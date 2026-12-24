@@ -101,7 +101,7 @@ def test_bridge_server_v030_audit_highlight_and_form_b64(tmp_path: Path) -> None
         st, h = _http_json(f"{base}/health")
         assert st == 200
         assert h["ok"] is True
-        assert h["version"] == "0.6.0"
+        assert h["version"] == "0.7.0"
 
         st, audit = _http_json(f"{base}/api/audit", {"snapshot": _sample_snapshot()})
         assert st == 200
@@ -135,7 +135,7 @@ def test_eext_v030_manifest_iframe_and_package_contract() -> None:
     index_ts = (ext_dir / "src" / "index.ts").read_text(encoding="utf-8")
     panel_html = (ext_dir / "iframe" / "panel.html").read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.6.0"
+    assert manifest["version"] == "0.7.0"
     assert re.fullmatch(r"[0-9a-f]{32}", manifest["uuid"])
     assert "export async function openWorkbench" in index_ts
     assert "doCrossProbeSelect" in index_ts
@@ -143,7 +143,7 @@ def test_eext_v030_manifest_iframe_and_package_contract() -> None:
     assert "doCrossProbeSelect" in panel_html
     assert "zoomToSelectedPrimitives" in panel_html
 
-    eext_path = ext_dir / "build" / "dist" / "eprj3-jigcraft-companion_v0.6.0.eext"
+    eext_path = ext_dir / "build" / "dist" / "eprj3-jigcraft-companion_v0.7.0.eext"
     if eext_path.exists():
         with zipfile.ZipFile(eext_path, "r") as zf:
             names = set(zf.namelist())
@@ -151,7 +151,7 @@ def test_eext_v030_manifest_iframe_and_package_contract() -> None:
             assert "dist/index.js" in names
             assert "extension.json" in names
             pkg_manifest = json.loads(zf.read("extension.json").decode("utf-8"))
-            assert pkg_manifest["version"] == "0.6.0"
+            assert pkg_manifest["version"] == "0.7.0"
 
 
 def test_hybrid_mesh_to_step_on_tc06(tmp_path: Path) -> None:

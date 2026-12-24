@@ -114,7 +114,7 @@ def test_route2_bridge_viewer_carrier_and_dxf(tmp_path: Path) -> None:
         base = f"http://127.0.0.1:{port}"
         st, h = _http_json(f"{base}/health")
         assert st == 200
-        assert h["version"] == "0.6.0"
+        assert h["version"] == "0.7.0"
         for ep in ("/ui/viewer3d.js", "/api/viewer-mesh", "/api/plan-carrier-pcb", "/api/sync-dxf"):
             assert ep in h["endpoints"]
 

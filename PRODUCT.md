@@ -31,7 +31,7 @@ web
   2. **单板针床 (DFT) + 0-DRC 测试底板**：P100/P75/P50 探针规划、2D 镜像核验 SVG 预览、3D 交互式夹具预览、一键在嘉立创EDA非破坏性新建 1:1 镜像测试底板 PCB (`JigCarrier_*`) 并跑 DRC、SolidWorks 包 / `pinout.json` / `test_runner.py` / `report.html`。
   3. **拼板产测 (Panel DFT)**：可配行列数、间距与工艺边宽，生成拼板镜像 SVG、全局探针总数与分槽产测包。
   4. **外壳与翻模 + 原生 `.epcb2`**：支持 **自由定制真 CAD 积木 (`custom`)**（一句话中英文解析填表、5 种基体形状含斜面桌面台、4 种挂载附件、4 种装饰积木、自定义屏幕开窗、顶盖凹刻文字）及 robot/handheld/puck 主题、紧固结构（pin/m2_insert/m3_screw/snap_fit）、散热栅格、LED 导光窗、两片式模具（solid/hollow、silicone/rigid）、自动优化分型 Z、拔模角热力图，以及嘉立创原生 `.epcb2` 3D 外壳（T&B / DRAWER）生成与真机校验。
-  5. **AI 3D 塑壳**：支持本地 `.glb/.gltf/.stl/.obj/.3mf` 网格与参考概念图**拖拽/点击上传**、Z 轴旋转与缩放倍率、replay / Hunyuan HTTP·Tripo·Meshy 接入、自动修补水密、导出混合 B-Rep STEP 与拔模分析。
+  5. **AI 3D 塑壳 + `build123d` 代码自愈**：支持本地 `.glb/.gltf/.stl/.obj/.3mf` 网格与参考概念图**拖拽/点击上传**、Z 轴旋转与缩放倍率、replay / Hunyuan HTTP·Tripo·Meshy 接入、自动修补水密、导出混合 B-Rep STEP 与拔模分析；并内置 **`build123d` 受限沙箱与自愈闭环**（AST 白名单 + 子进程硬超时、`outer_solid` 外廓嫁接、3D 干涉红区高亮、多轮 Unified Diff 与体积/干涉 Δ 对比）。
   6. **ECAD ↔ MCAD DXF 双向同步**：拖拽上传改版 `.dxf`，输出板宽/板高变化、安装孔增删移、焊盘净距违规列表（点击直接在嘉立创EDA画布交叉高亮定位）、可选重生成 3D 夹具与交互预览，并可一键写入新建克隆 PCB 并跑 DRC。
 - 交互约束：离线打包 Three.js (`viewer3d.bundle.js`, zero external CDN) 提供真交互式 3D 视口（鼠标旋转/缩放/平移、爆炸图滑块、Z/X 实时剖切面、零件显隐与线框、浅/深色主题同步），并保留原生 `<dialog closedby="any">` 高清灯箱放大（支持全屏 3D 交互）与 WebGL 不可用时的 4 视图 PNG 自动回退。
 - 禁止事项：严禁用系统彩色 Emoji 充当功能图标；严禁伪造未执行的校验结果或上传未完结数据。
