@@ -118,6 +118,28 @@ npm run build
 | 4 | `robo2024_linefollower` | `58.0×95.0` | 79 | `0.0` | True | `pass / 0.0%` | `2.94` | PASS |
 | 5 | `esp32s3_epaper` | `99.4×67.9` | 24 | `0.0` | True | `pass / 0.0%` | `13.12` | PASS |
 | 6 | `ip5310_powerbank` | `30.0×30.0` | 123 | `0.0` | True | `pass / 0.0%` | `8.97` | PASS |
+
+---
+
+## v0.5.0 Plan B（T1–T6）全量深度验收报告（2026-12-24）
+
+- **测试对象**：`v0.5.0` 双引擎自由定制外壳（自然语言配方解析 + 5 基体/挂载/装饰/开窗/凹刻字真 CAD + 本地 3D 模型 Base64 拖拽上传与 Z 轴旋转）+ `/ui` 本地热加载壳 + GitHub CI 兼容修复
+- **运行环境**：Windows 11、Python `3.13.3`、Node.js（`eda-extension` ESLint + esbuild）、PrusaSlicer `2.9.8`、Microsoft Edge Headless、嘉立创EDA(专业版) `V4.1.128`
+
+| 层级 | 测试范围 | 实测关键指标 | 状态 |
+| :--- | :--- | :--- | :--- |
+| **T1** | 全量 `pytest` + `.eext` 构建 + `impeccable detect` | **`109 passed, 0 failed`**（`463.10s`）；`npm run lint && npm run build` 0 错（产出 `eprj3-jigcraft-companion_v0.5.0.eext`）；`impeccable detect` 返回 **`[]`（0 告警）** | PASS |
+| **T2** | 12 组中英文解析边界 + 6 组定制积木矩阵（M1–M6）+ OCP STEP 回读 | 12/12 解析边界全 PASS（捕获并修复超长 40 字刻字正则 `{1,20}`→`{1,80}` 截断 Bug）；6/6 积木矩阵 `interference=0.0 mm³`、上下壳 `watertight=True` 且 **`bodies=(1,1)`**、`BRepCheck_Analyzer` 全 **`brep_valid=True`**、包围盒误差 `<= 0.0042 mm`（M6 28° 斜面实心模具水密） | PASS |
+| **T3** | 3D 模型 Base64 上传（0°/90°/180°/270°）+ 负向安全 | `0° / 90°(+模具) / 270°` 全部 `HTTP 200`、`interf=0.0 mm³`；负向边界 `.exe` → `HTTP 400`、损坏 Base64 → `HTTP 400`、31MB → `HTTP 413`；捕获并加固 `dfam.py` 空网格友好报错（`scale=1.8` 过小切空底壳时给出清晰中文指引） | PASS |
+| **T4** | PrusaSlicer `2.9.8` 真机切片 + 3 块真实开源板跨板泛化 | **`18/18 PASS`、`0 FAIL`、100% `repaired=False`**（含 M1–M6 全部定制外壳与 M6/rot_90 两片式模具）；3 块板 × 2 定制配方 **`6/6 PASS`**、全部 `interf=0.0 mm³`、`watertight=True` | PASS |
+| **T5** | `/ui` 热加载（含 `window.eda` 保留）+ 1.5s 离线回退 + 深色/窄屏 | `hot_reload_ok=True`（旧文案替换清除且状态栏提示「已从本地桥接热加载最新界面」）；`offline_fallback_ok=True`（关闭端口下正常显示「桥接未连接」，无白屏）；`980×720` 深色与 `480×820` 窄屏截图审阅通过 | PASS |
+| **T6** | 嘉立创EDA V4.1.128 实机 11 接口联调 + CI 修复 | **11/11 接口 `HTTP 200` + `ok: true`**（含 `/ui`、`/ui/meta`、`/api/parse-recipe`、`/api/gen-form(custom)` 干涉 `0`、`/api/gen-shell` 真机 `format validate` `error:0, warning:0`、`/api/ai-shell(upload+90°)` `provider=file` 干涉 `0`）；`.github/workflows/ci.yml` 中 `eda-extension` 任务 `node-version` 由 `"24"` 调整为 LTS `"22"` | PASS |
+
+### 本轮实测捕获并修复的 3 项真实问题
+1. **`src/jigcraft/cad/custom_recipe.py`**：超长（>20 字符）带引号刻字原正则 `{1,20}` 不匹配导致返回空串；改为 `{1,80}` 后由 `_sanitize_engrave_text` 统一截断至 `20` 字符。
+2. **`src/jigcraft/cad/dfam.py`**：外部网格自定义 `scale` 过小导致底壳被分型面切空（0 面片）时抛晦涩 `NoneType is not subscriptable`；已增加空网格检测与清晰中文引导报错。
+3. **`src/jigcraft/cad/form_shell.py`**：大倾角（如 `28°`）`sloped_console` 顶盖 LED 导光通孔高度余量由 `+6.0 mm` 提至 `+25.0 mm`，消除斜顶高位导光窗被遮挡。
+4. **`.github/workflows/ci.yml`**：将 `eda-extension` CI `node-version` 从 `"24"` 改为 LTS `"22"`。
 | 7 | `epro2kicad` | `122.2×113.5` | 181 | `0.0` | True | `pass / 0.0%` | `23.85` | PASS |
 | 8 | `bio_impedance_sensing_boar` | `47.0×35.3` | 265 | `0.0` | True | `pass / 0.0%` | `15.26` | WARN（见下） |
 | 9 | `easyeda_viewer` | `114.3×95.2` | 945 | `0.0` | True | `pass / 0.0%` | `95.27` | PASS |

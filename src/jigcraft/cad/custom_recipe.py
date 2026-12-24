@@ -58,8 +58,8 @@ class RecipeParseResult(BaseModel):
 _ANGLE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:°|度|deg(?:rees?)?)", re.I)
 _DIM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?")
 _RADIUS_RE = re.compile(r"(?:圆角|radius)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?", re.I)
-_ENGRAVE_QUOTED_RE = re.compile(r"(?:刻字|印字|文字|雕字|logo|label|engrave)\s*[:：]?\s*[\"“'‘]([^\"”'’]{1,20})[\"”'’]", re.I)
-_ENGRAVE_PLAIN_RE = re.compile(r"(?:刻字|印字|雕字|logo|label|engrave)\s*[:：]?\s*([A-Za-z0-9._\- ]{1,16})", re.I)
+_ENGRAVE_QUOTED_RE = re.compile(r"(?:刻字|印字|文字|雕字|logo|label|engrave)\s*[:：]?\s*[\"“'‘]([^\"”'’]{1,80})[\"”'’]", re.I)
+_ENGRAVE_PLAIN_RE = re.compile(r"(?:刻字|印字|雕字|logo|label|engrave)\s*[:：]?\s*([A-Za-z0-9._\- ]{1,80})", re.I)
 
 
 def _sanitize_engrave_text(raw: str) -> str:

@@ -584,7 +584,7 @@ def build_parametric_form_shell(
 
     # LED 导光通孔
     if params.led_windows and feat.leds:
-        led_cut_h = max(z_top, z_top_eff) - z_ceil + 6.0
+        led_cut_h = max(z_top, z_top_eff) - z_ceil + 25.0
         for led in feat.leds:
             with BuildPart() as lw:
                 with Locations((led.x_mm, led.y_mm, z_ceil - 0.3)):

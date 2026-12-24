@@ -30,6 +30,8 @@ def evaluate_orientation(
     overhang_angle_deg: float = 45.0,
 ) -> tuple[float, float, float]:
     """评估当前朝向（落地 min_z=0 后）的悬垂面积、热床贴合面积与总高度。"""
+    if len(mesh.faces) == 0 or mesh.bounds is None:
+        return 0.0, 0.0, 0.0
     m = mesh.copy()
     z_min = float(m.bounds[0][2])
     m.apply_translation([0.0, 0.0, -z_min])
@@ -74,6 +76,10 @@ def optimize_print_orientation(
     overhang_angle_deg: float = 45.0,
 ) -> DfamOrientationResult:
     """从正交与主平面候选朝向中选择悬垂最小、热床最稳的打印姿态并导出。"""
+    if len(mesh.faces) == 0 or mesh.bounds is None:
+        raise ValueError(
+            f"零件 {part_name} 网格为空（0 个三角面片）：可能是自定义 scale 过小或分型面 Z 切空了该壳体，请留空 scale 自动适配或检查模型朝向"
+        )
     orig_over, orig_bed, orig_zh = evaluate_orientation(mesh, overhang_angle_deg)
     orig_score = _score(orig_over, orig_bed, orig_zh)
 
