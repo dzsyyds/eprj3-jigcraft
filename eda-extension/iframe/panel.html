@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>JigCraft 智治 v0.5.0 · 机电协同与自由定制工作台</title>
-  <style>
+  <style id="jigcraft-style">
     :root,
     [data-theme="light"] {
       --bg-app: #f3f5f8;
@@ -1515,7 +1515,8 @@
     <div class="dlg-body" id="lightboxBody"></div>
   </dialog>
 
-  <script>
+  <script id="jigcraft-app">
+  (() => {
     const BRIDGE_BASE = 'http://127.0.0.1:18765';
     window.state = {
       activeTab: 'audit',
@@ -2336,8 +2337,87 @@
       applyTheme(cur === 'dark' ? 'light' : 'dark');
     });
 
-    initTheme();
-    refreshTelemetry();
+    // 暴露常用方法给自动化截图与调试脚本
+    Object.assign(window, {
+      activateTab,
+      updateTelemetry,
+      renderStageImage,
+      openLightbox,
+      setDeliverables,
+      setStatus,
+      applyTheme,
+      syncCustomRecipeVisibility,
+    });
+
+    async function fetchRemoteUiHtml() {
+      const api = getEda();
+      const url = `${BRIDGE_BASE}/ui?t=${Date.now()}`;
+      if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
+        const resp = await api.sys_ClientUrl.request(url, 'GET');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return await resp.text();
+      }
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 1500) : null;
+      try {
+        const resp = await fetch(url, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return await resp.text();
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    async function bootWithHotReload() {
+      const skipHot = window.__JIGCRAFT_HOT_LOADED__ || (window.location.search || '').includes('nohot=1');
+      if (!skipHot) {
+        try {
+          const remoteHtml = await fetchRemoteUiHtml();
+          const parsed = new DOMParser().parseFromString(remoteHtml, 'text/html');
+          const remoteStyle = parsed.getElementById('jigcraft-style');
+          const remoteScript = parsed.getElementById('jigcraft-app');
+          const localStyle = document.getElementById('jigcraft-style');
+          const localScript = document.getElementById('jigcraft-app');
+          const remoteBodyHtml = parsed.body ? parsed.body.innerHTML : '';
+          const changed = remoteScript && (
+            !localScript
+            || remoteScript.textContent !== localScript.textContent
+            || (remoteStyle && localStyle && remoteStyle.textContent !== localStyle.textContent)
+            || remoteBodyHtml.length !== document.body.innerHTML.length
+          );
+          if (changed) {
+            window.__JIGCRAFT_HOT_LOADED__ = true;
+            window.__JIGCRAFT_HOT_SYNCED__ = true;
+            if (remoteStyle && localStyle) {
+              localStyle.textContent = remoteStyle.textContent;
+            }
+            if (parsed.title) {
+              document.title = parsed.title;
+            }
+            // 移除旧脚本标记后再替换 DOM 并执行远端主脚本（保留 window.eda）
+            const clonedBody = parsed.body.cloneNode(true);
+            clonedBody.querySelectorAll('script').forEach(s => s.remove());
+            document.body.innerHTML = clonedBody.innerHTML;
+            const nextScript = document.createElement('script');
+            nextScript.id = 'jigcraft-app';
+            nextScript.textContent = remoteScript.textContent;
+            document.body.appendChild(nextScript);
+            return;
+          }
+        } catch {
+          // 本地桥接未启动或拉取超时时，无感回退至内置离线版本
+        }
+      }
+      initTheme();
+      await refreshTelemetry();
+      if (window.__JIGCRAFT_HOT_SYNCED__) {
+        const cur = $('statusMsg').textContent || '';
+        setStatus(`${cur} · 已从本地桥接热加载最新界面`, 'ok');
+      }
+    }
+
+    bootWithHotReload();
+  })();
   </script>
 </body>
 </html>

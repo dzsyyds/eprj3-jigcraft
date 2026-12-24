@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import os
 import re
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +32,8 @@ from jigcraft.solver.svg_overlay import render_overlay_svg
 BRIDGE_VERSION = "0.5.0"
 _ENDPOINTS = [
     "/health",
+    "/ui",
+    "/ui/meta",
     "/api/inspect",
     "/api/audit",
     "/api/plan-jig",
@@ -39,6 +43,15 @@ _ENDPOINTS = [
     "/api/gen-shell",
     "/api/ai-shell",
 ]
+
+
+def _resolve_ui_html_path() -> Path | None:
+    override = os.environ.get("JIGCRAFT_UI_HTML", "").strip()
+    if override:
+        p = Path(override)
+        return p if p.exists() and p.is_file() else None
+    default_path = Path(__file__).resolve().parents[2] / "eda-extension" / "iframe" / "panel.html"
+    return default_path if default_path.exists() and default_path.is_file() else None
 _ALLOWED_MESH_EXTS = {".glb", ".gltf", ".stl", ".obj", ".3mf"}
 _ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 _MAX_UPLOAD_BYTES = 30 * 1024 * 1024
@@ -157,12 +170,29 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             return self.rfile.read(length) if length > 0 else b"{}"
         return b"{}"
 
-    def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+    def _send_json(self, code: int, payload: dict[str, Any], extra_headers: dict[str, str] | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(
+        self, code: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None
+    ) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
@@ -185,7 +215,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        if self.path == "/health":
+        path_only = self.path.split("?", 1)[0]
+        if path_only == "/health":
             self._send_json(
                 200,
                 {
@@ -193,6 +224,37 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "service": "eprj3-jigcraft",
                     "version": BRIDGE_VERSION,
                     "endpoints": _ENDPOINTS,
+                },
+            )
+            return
+        if path_only == "/ui/meta":
+            ui_path = _resolve_ui_html_path()
+            if ui_path is None:
+                self._send_json(404, {"ok": False, "error": "panel.html not found"})
+                return
+            raw = ui_path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()[:16]
+            self._send_json(
+                200,
+                {"ok": True, "version": BRIDGE_VERSION, "sha256": digest, "bytes": len(raw)},
+                extra_headers={"Cache-Control": "no-store"},
+            )
+            return
+        if path_only == "/ui":
+            ui_path = _resolve_ui_html_path()
+            if ui_path is None:
+                self._send_json(404, {"ok": False, "error": "panel.html not found"})
+                return
+            raw = ui_path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()[:16]
+            self._send_bytes(
+                200,
+                raw,
+                "text/html; charset=utf-8",
+                extra_headers={
+                    "Cache-Control": "no-store",
+                    "Access-Control-Expose-Headers": "X-JigCraft-UI-Hash",
+                    "X-JigCraft-UI-Hash": digest,
                 },
             )
             return

@@ -181,6 +181,41 @@ def test_bridge_server_extended_endpoints(tmp_path: Path) -> None:
         t.join(timeout=3)
 
 
+def test_bridge_server_ui_hot_reload_endpoints(tmp_path: Path, monkeypatch) -> None:
+    """验证 /ui 与 /ui/meta 实时读取磁盘最新 panel.html（免重启、免反复导入 .eext）。"""
+    ui_file = tmp_path / "panel.html"
+    ui_file.write_text("<html><body>v1-initial</body></html>", encoding="utf-8")
+    monkeypatch.setenv("JIGCRAFT_UI_HTML", str(ui_file))
+
+    srv = create_bridge_server("127.0.0.1", 0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        st1, meta1 = _http_json(f"{base}/ui/meta")
+        assert st1 == 200 and meta1["ok"] is True
+        with urllib.request.urlopen(f"{base}/ui", timeout=10) as r1:
+            body1 = r1.read().decode("utf-8")
+            hash1 = r1.headers.get("X-JigCraft-UI-Hash")
+        assert "v1-initial" in body1
+        assert hash1 == meta1["sha256"]
+
+        # 模拟修改磁盘 UI 文件（不重启服务）
+        ui_file.write_text("<html><body>v2-hot-reloaded</body></html>", encoding="utf-8")
+        st2, meta2 = _http_json(f"{base}/ui/meta")
+        assert st2 == 200 and meta2["sha256"] != meta1["sha256"]
+        with urllib.request.urlopen(f"{base}/ui", timeout=10) as r2:
+            body2 = r2.read().decode("utf-8")
+            hash2 = r2.headers.get("X-JigCraft-UI-Hash")
+        assert "v2-hot-reloaded" in body2
+        assert hash2 == meta2["sha256"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=3)
+
+
 def test_bridge_server_chunked_transfer_encoding() -> None:
     """回归测试：嘉立创EDA V4 (Electron 41) 使用 Transfer-Encoding: chunked 无 Content-Length 发送 POST。"""
     srv = create_bridge_server("127.0.0.1", 0)
