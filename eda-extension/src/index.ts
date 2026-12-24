@@ -286,10 +286,11 @@ export async function export3DObj(): Promise<void> {
 			eda.sys_Dialog.showInformationMessage('未生成 3D OBJ 文件，请确认当前打开的是 PCB 编辑器视图。', 'JigCraft 智治');
 			return;
 		}
-		const fileName = `${stem}_components.obj`;
+		const isZip = (objFile.type || '').toLowerCase().includes('zip') || (objFile.name || '').toLowerCase().endsWith('.zip');
+		const fileName = `${stem}_components.${isZip ? 'zip' : 'obj'}`;
 		await eda.sys_FileSystem.saveFile(objFile, fileName);
 		eda.sys_Dialog.showInformationMessage(
-			`已导出 ${fileName}\n可搭配快照运行:\njigcraft extract ${stem}_jigcraft_snapshot.json --obj-3d ${fileName} -o dut_ir.json`,
+			`已导出 ${fileName}${isZip ? ' (嘉立创EDA V4 返回 ZIP 包，解压出 .obj 后传给 --obj-3d)' : ''}\n可搭配快照运行:\njigcraft extract ${stem}_jigcraft_snapshot.json --obj-3d ${stem}_components.obj -o dut_ir.json`,
 			'JigCraft 智治 · 3D OBJ 导出成功',
 		);
 	}

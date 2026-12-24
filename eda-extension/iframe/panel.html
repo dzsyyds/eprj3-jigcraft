@@ -332,6 +332,28 @@
         }
       }
 
+      const standalonePads = api.pcb_PrimitivePad ? await api.pcb_PrimitivePad.getAll() : [];
+      for (const p of standalonePads || []) {
+        const pid = p.getState_PrimitiveId();
+        if (seenPadIds.has(pid)) continue;
+        seenPadIds.add(pid);
+        pads.push({
+          primitiveId: pid,
+          componentId: '',
+          designator: '',
+          padNumber: p.getState_PadNumber(),
+          net: p.getState_Net() || '',
+          layer: Number(p.getState_Layer()),
+          x: p.getState_X(),
+          y: p.getState_Y(),
+          rotation: p.getState_Rotation(),
+          pad: p.getState_Pad(),
+          hole: p.getState_Hole(),
+          metallization: Boolean(p.getState_Metallization()),
+          padType: Number(p.getState_PadType()),
+        });
+      }
+
       const rawVias = await api.pcb_PrimitiveVia.getAll();
       const vias = (rawVias || []).map(v => ({
         primitiveId: v.getState_PrimitiveId(),
