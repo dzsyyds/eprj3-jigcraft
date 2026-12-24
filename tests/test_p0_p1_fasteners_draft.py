@@ -176,3 +176,37 @@ def test_cli_draft_check_and_gen_form_flags(tmp_path: Path) -> None:
     assert data["fasteners"]["kind"] == "m2_insert"
     assert data["draft_report"] is not None
     assert Path(data["draft_heatmap_png"]).exists()
+
+
+def test_circular_puck_snap_fit_single_connected_body(tmp_path: Path) -> None:
+    """回归测试：正方形板生成圆形 puck + snap_fit 时，卡扣柱必须位于圆环壁内且无漂浮碎片。"""
+    import trimesh
+
+    from jigcraft.ir.models import BoardOutline, DutIR
+
+    dut = DutIR(
+        project_name="square-puck-test",
+        source_mode="synthetic",
+        outline=BoardOutline(
+            points_mm=[(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)],
+            width_mm=40.0,
+            height_mm=40.0,
+            thickness_mm=1.6,
+            bbox_mm=(0.0, 0.0, 40.0, 40.0),
+        ),
+    )
+    res = generate_form_enclosure(
+        dut,
+        tmp_path / "puck_snap",
+        FormShellParams(
+            style="puck",
+            fastener_type="snap_fit",
+            optimize_print_orientation=False,
+        ),
+    )
+    assert res.ok is True, f"warnings={res.warnings}"
+    assert res.total_interference_volume_mm3 == 0.0
+    bot_m = trimesh.load(res.bottom_shell_stl, force="mesh")
+    top_m = trimesh.load(res.top_shell_stl, force="mesh")
+    assert len(bot_m.split(only_watertight=False)) == 1
+    assert len(top_m.split(only_watertight=False)) == 1

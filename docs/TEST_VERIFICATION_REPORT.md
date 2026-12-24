@@ -1,0 +1,138 @@
+# eprj3-jigcraft 套餐 1（P0 + P1）全量实测验证报告（Plan C / L1–L8）
+
+- **测试日期**：2026-12-24
+- **测试基线提交**：`2a81277`（并在实测中修复 2 项真实缺陷后提交）
+- **运行环境**：
+  - OS：Windows 11（PowerShell 5.1）
+  - Python：`3.13.3`（`.\.venv\Scripts\python.exe`）
+  - 切片器：PrusaSlicer `2.9.8`（`prusa-slicer-console.exe`）
+  - 真实视口截图：Microsoft Edge Headless（`msedge.exe --headless=new`）
+  - **外部 CAD 说明**：本机未安装 `FreeCADCmd`，因此 **L4** 的 AP214 STEP 互操作回读使用内置 OpenCASCADE（`OCP.STEPControl.STEPControl_Reader` + `BRepCheck_Analyzer` + `BRepBndLib.Add_s`）完成几何与拓扑严格核验。
+
+---
+
+## 总览表（L1–L7）
+
+| 层级 | 验证目标 | 关键结果 | 状态 |
+| :--- | :--- | :--- | :--- |
+| **L1** | 整包 `pytest` 洁净回归 + `.eext` v0.3.0 构建 | **`102 passed, 0 failed`**（`490.33s`）；`npm run lint` 0 error、`npm run build` 成功；补加 `puck` 回归测试后 targeted pytest 全绿 | PASS |
+| **L2** | P0-1 紧固件（M2/M3/卡扣）与语义特征（视窗/悬臂按键/散热栅格）矩阵 | 6 组组合全部 **`interference = 0.0000 mm³`**；实测捕获 `daplink_puck_snap` 圆形 `puck` 外接方角脱节 Bug 并已根治（`bodies=1`, `warnings=[]`） | PASS (修复后) |
+| **L3** | P1-1 拔模分析、倒扣热力图与自动分型面 `Z` | 真实 Colab T4 `Hunyuan3D-2mini` AI 机器人壳倒扣面积从 **`14.74%` 降至 `1.98%`（-86.6%）** | PASS |
+| **L4** | P1-2 Hybrid Mesh-to-STEP AP214 回读校验 | `tc02_robot_m2`（`1.29 MB`）与 `tc06_ai_step`（`69.26 MB`）均为 `brep_valid=True`，三轴包围盒误差 **`0.0000 mm`** | PASS |
+| **L5** | P1-3 多联拼板 DFT（`2x2` / `3x2`）+ 故障注入 + 10 工具 MCP | `2x2`（16 针）/ `3x2`（24 针）最小针距 **`2.0016 mm`**（≥ P75 `1.90 mm`）；故障注入精准命中目标槽位且 0 误报；10 个 MCP 工具全部可用 | PASS |
+| **L6** | PrusaSlicer 2.9.8 真机切片 + 16 块 OSHWHub 开源板压测 | 首批 **16/16** + 修复复验 **2/2** 全部 **`PASS`、`repaired=False`**（零自动修复）；16 块开源板 **15/16 PASS**，全量 `interference=0.0 mm³`（1 块因相邻 3.9 mm 双按键 U 槽重叠触发拓扑警报，已记录） | PASS |
+| **L7** | P0-2 `.eext` v0.3.0 本地桥接 API + 真实视口截图审计 | `/health`、`/api/audit`、`/api/gen-form` 全部 HTTP 200；发现 `480px` 窄侧栏控件截断，已补响应式 CSS 并重打包截图复核通过 | PASS (修复后) |
+
+---
+
+## 实测捕获并修复的 2 项真实缺陷
+
+1. **P0-2 前端窄侧栏响应式截断（`eda-extension/iframe/panel.html`）**
+   - **现象**：Edge 无头 `480×820` 窄视口下，4 列下拉框发生截断，预览图与拔模热力图并排过窄。
+   - **修复**：新增 `@media (max-width: 640px)` 规则（`.controls` 改为 2 列、`.grid` 改为单列、`.hdr` 允许换行），重跑 `npm run lint && npm run build` 产出 `eprj3-jigcraft-companion_v0.3.0.eext` 并复拍 `480×980` 截图确认完整无截断、零系统彩色 Emoji。
+2. **P0-1 圆形 `puck` 壳体四角紧固件悬空脱节（`src/jigcraft/cad/form_shell.py`）**
+   - **现象**：`daplink_puck_snap`（40×40mm 板）生成圆形 `puck` 壳体时，`corner_holes` 仍取外接矩形四角（距圆心 `33.66 mm > 壳体半径 29.2 mm`），导致 4 个 `snap_fit` 卡扣成为漂浮实体（`bottom_shell` 连通实体数 `5`）。
+   - **修复**：当 `style == "puck"` 且 `aspect <= 1.25` 时，按板对角线保证 `rad >= pcb_diag_r + max(wall + 4.8, 7.0)`，并将 `corner_holes` 改为 `45°/135°/225°/315°` 径向分布在 `rad - 3.4` 圆环内；长椭圆 `puck` 圆角上限收敛至 `min(12.0, min(body_w, body_h) * 0.30)`。
+   - **复验**：新增回归测试 `test_circular_puck_snap_fit_single_connected_body`；`daplink_puck_snap_fixed` 实测 `ok=True`、`interference=0.0`、`bottom_bodies=1`、`top_bodies=1`、`warnings=[]`，PrusaSlicer 2.9.8 切片 `2/2 PASS`（`repaired=False`）。
+
+---
+
+## 分层实测数据
+
+### L1：整包回归与插件构建
+```powershell
+.\.venv\Scripts\pytest.exe tests -v --tb=short
+# => 102 passed in 490.33s (0:08:10)
+
+cd eda-extension
+npm run lint
+npm run build
+# => Packaging complete: eda-extension/build/dist/eprj3-jigcraft-companion_v0.3.0.eext
+```
+
+### L2：紧固件与语义特征矩阵（含修复后复验）
+
+| 用例 | 风格 | 紧固方式 | 干涉 (`mm³`) | 水密 / 连通体 | 耗时 (`s`) | 结果 |
+| :--- | :--- | :--- | ---: | :--- | ---: | :--- |
+| `tc02_robot_m2`（含合成 OLED + 悬臂按键 + 散热栅格 + 空心模 + STEP） | `robot` | `m2_insert` | `0.0000` | True / 1 | `14.33` | PASS（17/17） |
+| `tc02_handheld_m3`（含散热栅格） | `handheld` | `m3_screw` | `0.0000` | True / 1 | `10.34` | PASS |
+| `daplink_puck_snap_fixed`（40×40mm 真实板） | `puck` | `snap_fit` | `0.0000` | True / 1（修复前 5） | ~12 | PASS |
+| `epaper_robot_m2`（99.4×67.9mm 真实板） | `robot` | `m2_insert` | `0.0000` | True / 1 | `9.59` | PASS |
+| `ip5310_puck_m3`（30×30mm 真实板） | `puck` | `m3_screw` | `0.0000` | True / 1 | `4.27` | PASS |
+| `tc06_ai_step`（真实 Colab T4 `Hunyuan3D-2mini` GLB + 硅胶模 + STEP） | `custom_mesh` | `snap_fit` | `0.0000` | True / 1 | `130.34` | PASS |
+
+### L3：拔模角分析与自动分型面 `Z`
+
+| 目标模型 | 默认中位 Z (`mm`) | 默认倒扣面积 | 自动寻优 Z (`mm`) | 寻优后倒扣面积 | 变化 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `robot_outer`（参数化机器人壳） | `5.45` | `0.81%` | `-1.02` | `0.57%` | `-0.24 pct` |
+| `tc06_ai_outer`（真实 AI 网格壳） | `3.75` | `14.74%` | `-10.94` | `1.98%` | **`-12.76 pct`（-86.6%）** |
+| `synthetic_high_undercut`（合成球柱体） | `18.00` | `2.30%` | `18.00` | `2.30%` | `0.00 pct` |
+
+### L4：AP214 STEP / Hybrid Mesh-to-STEP 回读校验
+
+| 用例 | 文件 | 大小 (`Bytes`) | Solids / Shells / Faces | `brep_valid` | STEP 外廓 (`mm`) | STL 外廓 (`mm`) | 最大误差 (`mm`) |
+| :--- | :--- | ---: | :--- | :--- | :--- | :--- | ---: |
+| `tc02_robot_m2` | `assembly.step` | `1,288,927` | `2 / 2 / 330` | `True` | `74.4 × 68.7 × 18.5` | `74.4 × 68.7 × 18.5` | **`0.0000`** |
+| `tc06_ai_step` | `assembly_hybrid.step` | `69,264,581` | `3 / 3 / 26,551` | `True` | `80.865 × 71.1064 × 73.4399` | `80.865 × 71.1064 × 73.4399` | **`0.0000`** |
+
+### L5：拼板 DFT（`2x2` & `3x2`）+ 故障注入 + 10 工具 MCP
+
+| 拼板规格 | 尺寸 (`mm`) | 定位孔 (`mm`) | 总针数 / 单槽 | 最小针距 (`mm`) | 正常测试退出码 | 故障注入验证 |
+| :--- | :--- | :--- | :--- | ---: | ---: | :--- |
+| `2x2`（含 3D 治具） | `94.54 × 77.01` | `4 × Ø3.2` | `16 / 4` | `2.0016` | `0`（4/4 PASS） | `--inject-fault-slot 1` / `2` 均精准退出 `1` 且仅目标槽 FAIL |
+| `3x2` | `143.31 × 77.01` | `4 × Ø3.2` | `24 / 4` | `2.0016` | `0`（6/6 PASS） | `--inject-fault-slot 3` 精准退出 `1` 且仅槽位 3 FAIL |
+
+- **MCP 工具注册与调用**：共 **10** 个工具全部注册（`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`sync_dxf_tool`、`build_report_tool`、`generate_native_shell_tool`、`generate_form_shell_tool`、`generate_ai_shell_tool`、`generate_panel_dft_tool`），实测 `generate_panel_dft_tool` 调用成功。
+
+### L6a：PrusaSlicer 2.9.8 切片校验（`TOTAL 18 FAIL 0`，全部 `repaired=False`）
+
+| STL 文件 | 层数 | 预估打印时长 | 耗材 (`mm`) | `auto_repaired` |
+| :--- | ---: | :--- | ---: | :--- |
+| `daplink_puck_snap/bottom_shell_printable.stl`（修复前） | `38` | `39m 34s` | `2371.98` | `False` |
+| `daplink_puck_snap/top_shell_printable.stl`（修复前） | `291` | `48m 48s` | `2909.72` | `False` |
+| `daplink_puck_snap_fixed/bottom_shell_printable.stl`（修复后） | `38` | `55m 15s` | — | `False` |
+| `daplink_puck_snap_fixed/top_shell_printable.stl`（修复后） | `352` | `1h 8m 40s` | — | `False` |
+| `epaper_robot_m2/bottom_shell_printable.stl` | `31` | `2h 15m 48s` | `8408.95` | `False` |
+| `epaper_robot_m2/top_shell_printable.stl` | `455` | `2h 32m 58s` | `9519.43` | `False` |
+| `ip5310_puck_m3/bottom_shell_printable.stl` | `23` | `26m 50s` | `1684.94` | `False` |
+| `ip5310_puck_m3/top_shell_printable.stl` | `241` | `39m 30s` | `2145.64` | `False` |
+| `tc02_handheld_m3/bottom_shell_printable.stl` | `26` | `1h 11m 53s` | `4457.84` | `False` |
+| `tc02_handheld_m3/top_shell_printable.stl` | `441` | `2h 24m 47s` | `8404.14` | `False` |
+| `tc02_robot_m2/bottom_shell_printable.stl` | `26` | `55m 52s` | `3436.99` | `False` |
+| `tc02_robot_m2/top_shell_printable.stl` | `315` | `1h 33m 45s` | `5347.66` | `False` |
+| `tc02_robot_m2/mold/mold_bottom_printable.stl` | `67` | `2h 12m 46s` | `9915.42` | `False` |
+| `tc02_robot_m2/mold/mold_top_printable.stl` | `118` | `3h 27m 5s` | `16043.29` | `False` |
+| `tc06_ai_step/bottom_shell_printable.stl` | `188` | `2h 57m 13s` | `9750.98` | `False` |
+| `tc06_ai_step/top_shell_printable.stl` | `193` | `1h 59m 19s` | `7087.96` | `False` |
+| `tc06_ai_step/mold/mold_bottom_printable.stl` | `164` | `3h 50m 40s` | `19249.86` | `False` |
+| `tc06_ai_step/mold/mold_top_printable.stl` | `296` | `6h 36m 48s` | `35032.93` | `False` |
+
+### L6b：16 块 OSHWHub 开源板批量回归（`15/16 PASS`，全量 `interference = 0.0 mm³`）
+
+| # | Slug | 尺寸 (`mm`) | 焊盘数 | 干涉 (`mm³`) | 水密 | 拔模评级 / 倒扣 | 耗时 (`s`) | 状态 |
+| ---: | :--- | :--- | ---: | ---: | :--- | :--- | ---: | :--- |
+| 1 | `daplink_cbt6` | `40.0×40.0` | 174 | `0.0` | True | `pass / 0.0%` | `9.87` | PASS |
+| 2 | `guudbox_rp2040` | `211.6×142.5` | 108 | `0.0` | True | `pass / 0.0%` | `5.82` | PASS |
+| 3 | `beaconops_esp32c3` | `36.3×19.4` | 107 | `0.0` | True | `pass / 0.0%` | `8.85` | PASS |
+| 4 | `robo2024_linefollower` | `58.0×95.0` | 79 | `0.0` | True | `pass / 0.0%` | `2.94` | PASS |
+| 5 | `esp32s3_epaper` | `99.4×67.9` | 24 | `0.0` | True | `pass / 0.0%` | `13.12` | PASS |
+| 6 | `ip5310_powerbank` | `30.0×30.0` | 123 | `0.0` | True | `pass / 0.0%` | `8.97` | PASS |
+| 7 | `epro2kicad` | `122.2×113.5` | 181 | `0.0` | True | `pass / 0.0%` | `23.85` | PASS |
+| 8 | `bio_impedance_sensing_boar` | `47.0×35.3` | 265 | `0.0` | True | `pass / 0.0%` | `15.26` | WARN（见下） |
+| 9 | `easyeda_viewer` | `114.3×95.2` | 945 | `0.0` | True | `pass / 0.0%` | `95.27` | PASS |
+| 10 | `pcb_gifts` | `54.0×98.8` | 7 | `0.0` | True | `pass / 0.0%` | `4.97` | PASS |
+| 11 | `esp32_s3_wroom_1_breakout_` | `25.4×65.5` | 133 | `0.0` | True | `pass / 0.0%` | `6.59` | PASS |
+| 12 | `buddy` | `33.4×29.6` | 47 | `0.0` | True | `pass / 0.0%` | `2.77` | PASS |
+| 13 | `explorer_eod_rescue_robot` | `100.0×100.0` | 216 | `0.0` | True | `pass / 0.0%` | `4.17` | PASS |
+| 14 | `2025_ti_electronic_source_` | `92.8×64.9` | 262 | `0.0` | True | `pass / 0.0%` | `6.58` | PASS |
+| 15 | `origin` | `60.0×55.0` | 434 | `0.0` | True | `pass / 0.0%` | `12.92` | PASS |
+| 16 | `esp32_ethernet_router` | `54.5×25.5` | 32 | `0.0` | True | `pass / 0.0%` | `5.75` | PASS |
+
+> **已知边界项（后续 P2 优化建议）**：`bio_impedance_sensing_boar` 的 `RESET`（`Y=18.669`）与 `BOOT`（`Y=14.732`）中心距仅 `3.937 mm`，两处独立 U 型悬臂按键槽（`bh=4.2 mm`）重叠切断了中间细条（`top_shell.topology: bodies=2`）。后续可在语义按键生成阶段增加“邻近按键槽合并 / 最小间距保护”。
+
+### L7：`.eext` v0.3.0 本地桥接服务与 UI 视口审计
+- `GET /health` -> HTTP `200`，`{"ok": true, "service": "eprj3-jigcraft", "version": "0.3.0"}`
+- `POST /api/audit` -> HTTP `200`，`ok=true`, `error_count=0`, `warning_count=1`
+- `POST /api/gen-form` -> HTTP `200`，`ok=true`, `interference_mm3=0.0`, `preview_png_b64` (`103,008` chars), `draft_heatmap_b64` (`53,612` chars), `assembly.step` 已落盘
+- **视口审计**：`960×760` 桌面视口清晰整齐；`480×980` 窄侧栏修复后 4 个下拉框零截断、预览图与热力图单列清晰可读，全程无系统彩色 Emoji。

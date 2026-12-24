@@ -270,7 +270,8 @@ def build_parametric_form_shell(
                 )
 
         else:  # puck
-            rad = max(body_w, body_h) * 0.5 + 2.0
+            pcb_diag_r = math.hypot(feat.width_mm, feat.height_mm) * 0.5
+            rad = max(max(body_w, body_h) * 0.5 + 2.0, pcb_diag_r + max(wall + 4.8, 7.0))
             aspect = max(body_w, body_h) / max(1.0, min(body_w, body_h))
             if aspect <= 1.25:
                 with Locations((cx, cy, z_bot)):
@@ -280,9 +281,17 @@ def build_parametric_form_shell(
                         align=(Align.CENTER, Align.CENTER, Align.MIN),
                         mode=Mode.ADD,
                     )
+                hole_r = rad - 3.4
+                corner_holes = [
+                    (
+                        round(cx + hole_r * math.cos(math.radians(a)), 3),
+                        round(cy + hole_r * math.sin(math.radians(a)), 3),
+                    )
+                    for a in (45.0, 135.0, 225.0, 315.0)
+                ]
             else:
                 outer_bp.part = _extrude_rect_rounded(
-                    cx, cy, body_w + 4.0, body_h + 4.0, min(body_w, body_h) * 0.45, z_bot, z_top
+                    cx, cy, body_w + 4.0, body_h + 4.0, min(12.0, min(body_w, body_h) * 0.30), z_bot, z_top
                 )
             # 顶部台阶装饰环
             with Locations((cx, cy, z_top - 0.1)):
