@@ -250,3 +250,33 @@ def test_bridge_v07_ai_codegen_endpoint(tmp_path: Path, monkeypatch: pytest.Monk
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_repair_comment_dedup_and_manual_timeout_short_circuit(tmp_path: Path) -> None:
+    from jigcraft.cad.code_sandbox import SandboxAttemptResult, repair_code_deterministically
+
+    dut = _load_tc02()
+    code = "TOP_CLEAR_MM = 0.50\nEXTRA_MARGIN_MM = 0.00\n"
+    att = SandboxAttemptResult(
+        attempt_index=1,
+        ok=False,
+        stage_failed="interference",
+        code=code,
+        need_expand_xy_mm=2.0,
+        need_raise_top_mm=2.0,
+    )
+    once = repair_code_deterministically(code, att, dut)
+    twice = repair_code_deterministically(once, att, dut)
+    assert twice.count("# auto-healed (+clearance)") == 1
+    assert twice.count("# auto-healed (+margin)") == 1
+
+    res = run_self_healing_codegen(
+        dut,
+        tmp_path / "manual_timeout",
+        initial_code="while True:\n    pass\n",
+        max_attempts=3,
+        timeout_sec=1.5,
+    )
+    assert res.ok is False
+    assert len(res.attempts) == 1
+    assert res.attempts[0].stage_failed == "timeout"

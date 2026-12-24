@@ -858,7 +858,7 @@ def repair_code_deterministically(
     updated = prev_code
     if re.search(r"TOP_CLEAR_MM\s*=\s*[0-9.]+", updated):
         updated = re.sub(
-            r"TOP_CLEAR_MM\s*=\s*[0-9.]+",
+            r"TOP_CLEAR_MM\s*=\s*[0-9.]+(?:[ \t]*#.*)?",
             f"TOP_CLEAR_MM = {target_top_clear:.2f}  # auto-healed (+clearance)",
             updated,
             count=1,
@@ -868,7 +868,7 @@ def repair_code_deterministically(
         cur_em = float(m_em.group(1)) if m_em else 0.0
         new_em = cur_em + prev_attempt.need_expand_xy_mm + 1.0
         updated = re.sub(
-            r"EXTRA_MARGIN_MM\s*=\s*[0-9.]+",
+            r"EXTRA_MARGIN_MM\s*=\s*[0-9.]+(?:[ \t]*#.*)?",
             f"EXTRA_MARGIN_MM = {new_em:.2f}  # auto-healed (+margin)",
             updated,
             count=1,
@@ -1023,8 +1023,8 @@ def run_self_healing_codegen(
         attempts.append(res)
         if res.ok:
             break
-        # 静态安全违规在手动提交模式下不自动重试
-        if initial_code is not None and res.stage_failed == "ast_security":
+        # 静态安全违规与超时在手动提交模式下不自动重试
+        if initial_code is not None and res.stage_failed in ("ast_security", "timeout"):
             break
 
     final = attempts[-1]

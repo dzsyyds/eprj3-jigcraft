@@ -185,3 +185,32 @@ npm run build
   - 自动化回归（`test_route3_code_sandbox.py`、`test_route2_3d_carrier_dxf.py`、`test_bridge_server.py`、`test_wave_b_eext_step_panel.py`、`test_custom_recipe_and_upload.py`）：**19 passed**（覆盖 AST/超时拦截、干涉红区 STL、外廓嫁接自愈、13 工具 MCP、`POST /api/ai-codegen`）。
   - CLI 冒烟：`jigcraft ai-codegen examples/tc02_esp32_sensor_node/dut_ir.json --prompt "八角工业盒，带顶部视窗" --simulate-clash` -> `ok=True attempts=2 source=rules_heal brep=True watertight=True interf=0.0000mm3`。
   - 无头 Edge SwiftShader WebGL 实拍：`v07_1_codegen_clash_red_3d.png`、`v07_2_codegen_healed_diff.png`、`v07_3_codegen_graft_dark.png`、`v07_4_codegen_narrow_480.png` 均已通过视觉审阅（修复底栏版本号与 KPI Δ 双行排版）。
+
+---
+
+## v0.7.0 Plan B（L1–L5）全栈深度实测验收报告（2026-12-24）
+
+- **测试对象**：`v0.7.0` 全栈功能（路线 1 清理修复 + 路线 2 离线 Three.js 3D 视口 / 0-DRC 载板 / DXF 双向同步 + 路线 3 `build123d` 受限沙箱、外廓嫁接、3D 干涉红区高亮与多轮自愈 Diff）
+- **运行环境**：Windows 11（PowerShell 5.1）、Python `3.13.3`、Node.js（`eda-extension` ESLint + esbuild）、PrusaSlicer `2.9.8`（`prusa-slicer-console.exe`）、Microsoft Edge Headless（SwiftShader WebGL）、本地桥接 `127.0.0.1:18765`
+- **外部 CAD 说明**：本机未安装 `FreeCADCmd`，因此 **L3** 的 AP214 STEP 互操作回读使用内置 OpenCASCADE（`OCP.STEPControl.STEPControl_Reader` + `BRepCheck_Analyzer` + `BRepGProp.VolumeProperties_s` + `BRepBndLib.Add_s`）完成几何与拓扑严格核验。
+
+| 层级 | 测试范围 | 实测关键指标 | 状态 |
+| :--- | :--- | :--- | :--- |
+| **L1** | 全量 25 套 `pytest` 回归 + `.eext` v0.7.0 构建与包校验 | **`118 passed, 0 failed`**（`930.22s`）；修复 2 项 `code_sandbox.py` 细节并新增 1 项单测后 `test_route3_code_sandbox.py` **`6/6 passed`**（合计 `119`）；`npm run lint` 0 error、`npm run build` 产出 `eprj3-jigcraft-companion_v0.7.0.eext`（含 `extension.json` v0.7.0、`iframe/panel.html` `156,689 B`、`iframe/viewer3d.bundle.js` `585,415 B`） | PASS |
+| **L2** | `build123d` 沙箱红队安全 + 几何边界 + 4 板 × 2 模式自愈矩阵 | **L2a 安全攻防 `10/10 PASS`**（`__import__`/`__subclasses__`/`getattr`/`open`/`subprocess`/`pathlib`/`ctypes`/`os.environ` 全部 `ast_security` 拦截，环境变量脱敏剔除密钥且保留运行必需键，`while True` 在 **`2.03s`** 硬超时终止）；**L2b 边界 `4/4 PASS`**（`empty_result_none`、`syntax_error`、`nested_buildpart_no_private`、`user_manual_heal_v2` `ok=True/brep=True/wt=True/interf=0.0`）；**L2c 多板矩阵 `8/8 PASS`**（`tc01`/`tc02`/`tc03`/`tc04` × `direct_shell` & `outer_graft`，全部 2 轮自愈、`brep_valid=True`、`watertight=True`、`interference=0.00 mm³`） | PASS |
+| **L3** | OCP AP214 STEP 回读 + `clash_overlay.stl` + PrusaSlicer `2.9.8` 切片 | **STEP 回读 `28/28 PASS`**（`brep_valid=True`，单件体积相对误差 `0.0`，BBox 误差 `<= 0.004 mm`）；**干涉红区 `clash_overlay.stl` `7/7 PASS`**；**PrusaSlicer `2.9.8` 切片 `18/18 PASS`、`0 FAIL`、100% `auto_repaired=False`**（`direct_shell` 8 件 + `outer_graft` 与两片式模具 10 件） | PASS |
+| **L4** | 本地桥接 16 接口 + 热加载 + 6 大功能页与真实视口截图审阅 | `/health`（`v0.7.0`, `16 endpoints`）、`/ui/meta` 热加载、Tab 1 机械审计（`ok=True`）、Tab 2 探针与 0-DRC 载板（实测 CDP 弹窗/横幅 `已新建 JigCarrier_Route3Demo | 2 针 · DRC=0 违规通过`）、Tab 3 外壳 `viewer-mesh`（`top_stl_bytes=464,884`）、Tab 4 自定义配方解析（`body_shape=octagon`）、Tab 5 自愈闭环（`19.45 mm³ → 0.00 mm³`、`diff_lines=7`）+ 手改代码重跑（`source=manual`, `attempts=1`, `0.00 mm³`）、Tab 6 DXF 同步（`ok=True`）全部通过；4 张真实视口截图已人工审阅 | PASS |
+| **L5** | 真实 MCP `stdio` 13 工具协议 + CLI 契约验证 | MCP `stdio` **`13/13` 工具注册与 schema PASS**，实调 `generate_ai_codegen_shell_tool` 返回 `ok=True, attempts=2, source=rules_heal`；CLI **`3/3 PASS`**（`ai-codegen --graft-outer --simulate-clash`、`plan`、`sync-dxf`） | PASS |
+
+### 本轮实测捕获并修复的 2 项真实缺陷（`src/jigcraft/cad/code_sandbox.py`）
+1. **重复自愈注释叠加**：`repair_code_deterministically` 原正则 `TOP_CLEAR_MM\s*=\s*[0-9.]+`（及 `EXTRA_MARGIN_MM`）未吞并同行尾注，连续修复会在行尾叠加多个 `# auto-healed (+clearance)`；已改为 `(?:[ \t]*#.*)?` 幂等替换。
+2. **手动代码超时无效重试**：`run_self_healing_codegen` 在 `initial_code` 模式下原仅对 `ast_security` 短路终止，遇到 `timeout` 仍会烧满 `max_attempts`；已扩展为 `res.stage_failed in ("ast_security", "timeout")` 立即返回。
+- **回归单测**：新增 `test_repair_comment_dedup_and_manual_timeout_short_circuit`（`tests/test_route3_code_sandbox.py`），`6/6 PASS`。
+
+### 已审阅截图与轻微视觉观察项
+- 截图清单：`planb_v07_tab2_carrier.png`、`planb_v07_tab5_rerun.png`、`planb_v07_tab6_dxf.png`、`planb_v07_narrow_480.png`（零系统彩色 Emoji，3D WebGL 渲染清晰）。
+- 轻微观察项（不阻断功能）：
+  1. Tab 2 载板「板框模式」下拉框默认宽度下 `"异形外扩 (polygo"` 略微截断 1 字符；
+  2. Tab 5 `planb_v07_tab5_rerun.png` 左下角捕获到无害的浏览器 `ResizeObserver loop completed with undelivered notifications.`；
+  3. Tab 6 2D PIL 回退四视图右下角摘要含少量中文缺字豆腐块（不影响 DXF 几何校验）；
+  4. `480×820` 窄侧栏顶部横排标签可滚动，`AI 3D 塑壳` 右侧边缘略有裁剪。
