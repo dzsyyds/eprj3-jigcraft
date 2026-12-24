@@ -1,282 +1,1516 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>JigCraft 智治 v0.3.0 · 板壳与针床协同面板</title>
+  <title>JigCraft 智治 v0.4.0 · 机电协同与产测工作台</title>
   <style>
-    :root {
-      --bg: #0b1120;
-      --panel: #111827;
-      --panel-2: #1e293b;
-      --border: #334155;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --green: #22c55e;
-      --amber: #f59e0b;
-      --red: #ef4444;
+    :root,
+    [data-theme="light"] {
+      --bg-app: #f3f5f8;
+      --bg-surface: #ffffff;
+      --bg-rail: #edf1f6;
+      --bg-subtle: #f7f9fc;
+      --bg-canvas: #f0f3f7;
+      --bg-hover: #e5ecf4;
+      --border: #d4dce6;
+      --border-strong: #b7c3d3;
+      --text: #182230;
+      --text-secondary: #4e5d72;
+      --text-muted: #64748b;
+      --accent: #1d6ce0;
+      --accent-hover: #1558bd;
+      --accent-soft: #e8f1fd;
+      --accent-border: #a9c8f7;
+      --ok: #15803d;
+      --ok-soft: #e9f7ee;
+      --ok-border: #a7ddb9;
+      --warn: #b45309;
+      --warn-soft: #fef4e6;
+      --warn-border: #f5cfa0;
+      --err: #c81e1e;
+      --err-soft: #fdecec;
+      --err-border: #f2b7b7;
+      --canvas-dot: #c9d3e0;
+      --shadow-sm: 0 1px 2px rgba(24, 34, 48, 0.06);
+      --shadow-dialog: 0 20px 50px rgba(15, 23, 42, 0.24);
+      --backdrop: rgba(15, 23, 42, 0.56);
     }
+
+    [data-theme="dark"] {
+      --bg-app: #14181f;
+      --bg-surface: #1b212b;
+      --bg-rail: #11151c;
+      --bg-subtle: #202733;
+      --bg-canvas: #12171e;
+      --bg-hover: #252e3c;
+      --border: #2c3646;
+      --border-strong: #3d4b60;
+      --text: #e5ecf4;
+      --text-secondary: #aab6c7;
+      --text-muted: #8a97ab;
+      --accent: #4c94ff;
+      --accent-hover: #6aa7ff;
+      --accent-soft: rgba(76, 148, 255, 0.14);
+      --accent-border: rgba(76, 148, 255, 0.42);
+      --ok: #4ade80;
+      --ok-soft: rgba(34, 197, 94, 0.14);
+      --ok-border: rgba(74, 222, 128, 0.36);
+      --warn: #fbbf24;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --warn-border: rgba(251, 191, 36, 0.36);
+      --err: #f87171;
+      --err-soft: rgba(239, 68, 68, 0.15);
+      --err-border: rgba(248, 113, 113, 0.38);
+      --canvas-dot: #263040;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+      --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.55);
+      --backdrop: rgba(8, 11, 16, 0.72);
+    }
+
     * { box-sizing: border-box; }
-    body {
+    ::selection { background: var(--accent-soft); color: var(--text); }
+
+    html, body {
+      height: 100%;
+      width: 100%;
       margin: 0;
-      padding: 14px;
-      background: var(--bg);
+      padding: 0;
+      background: var(--bg-app);
       color: var(--text);
-      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+      overflow: hidden;
     }
-    .hdr {
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    .mono, .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
+    }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+    /* Shell layout */
+    .app {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 46px minmax(0, 1fr) auto;
+      height: 100vh;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    /* Top telemetry bar */
+    .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 12px;
-      padding-bottom: 10px;
+      gap: 10px;
+      padding: 0 12px;
+      background: var(--bg-surface);
       border-bottom: 1px solid var(--border);
+      min-width: 0;
     }
-    .hdr-title {
+    .brand {
       display: flex;
       align-items: center;
       gap: 8px;
-      font-size: 15px;
-      font-weight: 600;
+      min-width: 0;
+      flex: 1;
     }
-    .badge {
-      font-size: 11px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.14);
-      color: var(--accent);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-    }
-    .controls {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px;
-      margin-bottom: 10px;
-    }
-    label.field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      color: var(--muted);
-      font-size: 11px;
-    }
-    select {
-      background: var(--panel-2);
-      color: var(--text);
-      border: 1px solid var(--border);
+    .brand-mark {
+      width: 24px;
+      height: 24px;
       border-radius: 6px;
-      padding: 5px 8px;
-      font-size: 12px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
     }
-    .checks {
+    .brand-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .telemetry {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
-      grid-column: 1 / -1;
-      padding-top: 4px;
-      color: var(--text);
-      font-size: 12px;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
     }
-    .checks label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
-    .actions { display: flex; gap: 8px; grid-column: 1 / -1; margin-top: 4px; }
-    button {
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      line-height: 1.25;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .chip strong { color: var(--text); font-weight: 600; }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .bridge-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      border: 1px solid var(--border);
+      height: 28px;
+      padding: 0 9px;
       border-radius: 6px;
-      background: var(--panel-2);
-      color: var(--text);
-      padding: 7px 14px;
-      font-size: 12px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--text-secondary);
       cursor: pointer;
     }
-    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
-    button:hover { filter: brightness(1.08); }
-    .status {
+    .bridge-btn:hover { background: var(--bg-hover); }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .dot.online { background: var(--ok); }
+    .dot.offline { background: var(--err); }
+
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+    .icon-btn:focus-visible,
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    /* Main workspace */
+    .body {
+      display: grid;
+      grid-template-columns: 162px minmax(0, 1fr);
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    /* Left navigation rail */
+    .rail {
+      background: var(--bg-rail);
+      border-right: 1px solid var(--border);
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      overflow-y: auto;
+    }
+    .rail-tab {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .rail-tab:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+    .rail-tab[aria-selected="true"] {
+      background: var(--bg-surface);
+      color: var(--accent);
+      border-color: var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    .rail-tab svg { flex-shrink: 0; }
+    .rail-spacer { flex: 1; }
+    .rail-hint {
       padding: 8px 10px;
       border-radius: 6px;
-      background: var(--panel);
       border: 1px solid var(--border);
-      color: var(--muted);
+      background: var(--bg-subtle);
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    /* Panel host */
+    .workspace {
+      container-type: inline-size;
+      min-width: 0;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      background: var(--bg-app);
+    }
+
+    .tabpanel[hidden] { display: none; }
+    .tabpanel-inner {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 100%;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .pane-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pane-head h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+    }
+    .pane-desc {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* Two-column adaptive grid inside workspace */
+    .split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      flex: 1;
+      min-height: 0;
+      min-width: 0;
+    }
+    @container (min-width: 650px) {
+      .split {
+        grid-template-columns: 274px minmax(0, 1fr);
+      }
+    }
+
+    /* Surfaces */
+    .surface {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      min-width: 0;
+    }
+    .surface-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
       margin-bottom: 10px;
-      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .surface-title h3 {
+      margin: 0;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    /* Form controls */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      min-width: 0;
+    }
+    .field.full { grid-column: 1 / -1; }
+    .field select,
+    .field input[type="text"],
+    .field input[type="number"],
+    .field textarea {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text);
       font-size: 12px;
     }
-    .grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-bottom: 10px;
+    .field textarea {
+      resize: vertical;
+      min-height: 52px;
     }
-    .card {
-      background: var(--panel);
+    .field-group {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .group-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+    .checks {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .checks.row {
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+    }
+    .check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .check input[type="checkbox"] {
+      accent-color: var(--accent);
+      margin: 0;
+      cursor: pointer;
+    }
+
+    /* Buttons */
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn.sm { height: 26px; padding: 0 9px; font-size: 11.5px; }
+    .btn.full { width: 100%; }
+
+    /* KPI Strip */
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @container (min-width: 680px) {
+      .kpis {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+    .split .kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    @container (min-width: 820px) {
+      .split .kpis {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+    .kpi {
+      background: var(--bg-subtle);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 10px;
-      min-height: 150px;
+      padding: 8px 10px;
     }
-    .card h3 {
-      margin: 0 0 8px 0;
-      font-size: 12px;
-      color: var(--accent);
+    .kpi-label {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .kpi-val {
+      margin-top: 2px;
+      font-size: 13px;
       font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    .card img {
-      width: 100%;
-      border-radius: 4px;
+    .kpi-val.ok { color: var(--ok); }
+    .kpi-val.warn { color: var(--warn); }
+    .kpi-val.err { color: var(--err); }
+
+    /* Preview Stage (CAD canvas) */
+    .stage-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg-subtle);
       border: 1px solid var(--border);
-      background: #020617;
+      border-radius: 7px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .seg button[aria-pressed="true"] {
+      background: var(--bg-surface);
+      color: var(--accent);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .stage {
+      position: relative;
+      min-height: 280px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+      background-size: 16px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 10px;
+      width: 100%;
+      min-width: 0;
+    }
+    .stage.has-image { cursor: zoom-in; }
+    .stage img {
+      max-width: 100%;
+      max-height: 340px;
+      width: 100%;
+      height: auto;
+      object-fit: contain;
+      border-radius: 4px;
+      background: #0f172a;
+      border: 1px solid var(--border);
       display: block;
     }
-    .placeholder {
-      color: var(--muted);
-      font-size: 12px;
-      padding: 28px 8px;
-      text-align: center;
-      border: 1px dashed var(--border);
-      border-radius: 6px;
+    .zoom-hint {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-secondary);
+      pointer-events: none;
     }
-    .issues {
+    .empty {
+      text-align: center;
+      color: var(--text-muted);
+      padding: 28px 16px;
+      max-width: 300px;
+    }
+    .empty svg { color: var(--text-muted); margin-bottom: 6px; opacity: 0.7; }
+    .empty p { margin: 4px 0 0; font-size: 12px; }
+
+    .skeleton {
+      width: 100%;
+      height: 240px;
+      border-radius: 6px;
+      background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-hover) 50%, var(--bg-subtle) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.2s ease-in-out infinite;
+    }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .skeleton { animation: none; }
+      .rail-tab, .btn { transition: none; }
+    }
+
+    /* Audit issue list */
+    .filter-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .issue-list {
       list-style: none;
       margin: 0;
       padding: 0;
       display: flex;
       flex-direction: column;
       gap: 6px;
+      max-height: 360px;
+      overflow-y: auto;
     }
-    .issue {
+    .issue-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      cursor: pointer;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .issue-item:hover {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+    .issue-main {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      border: 1px solid transparent;
+    }
+    .badge.error { color: var(--err); background: var(--err-soft); border-color: var(--err-border); }
+    .badge.warning { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+    .badge.info { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+    .badge.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+    .issue-text { font-size: 12px; color: var(--text); word-break: break-word; }
+    .locate-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      font-size: 11px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Native epcb2 status box */
+    .result-banner {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 7px 10px;
-      border-radius: 6px;
-      background: var(--panel-2);
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      border-radius: 7px;
       border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      font-size: 12px;
+      margin-top: 8px;
+    }
+    .result-banner.ok { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok); }
+    .result-banner.warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn); }
+    .result-banner.err { background: var(--err-soft); border-color: var(--err-border); color: var(--err); }
+
+    /* Bottom deliverable strip */
+    .footer {
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      padding: 7px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .deliverables {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 1px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .deliverables[hidden] { display: none; }
+    .file-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text);
+      font-size: 11px;
+      white-space: nowrap;
       cursor: pointer;
     }
-    .issue:hover { border-color: var(--accent); }
-    .sev-error { color: var(--red); font-weight: 600; }
-    .sev-warning { color: var(--amber); font-weight: 600; }
-    .sev-info { color: var(--accent); font-weight: 600; }
-    .locate-tag {
-      font-size: 11px;
-      color: var(--accent);
-      border: 1px solid rgba(56, 189, 248, 0.4);
-      border-radius: 4px;
-      padding: 2px 6px;
-      white-space: nowrap;
+    .file-pill:hover { border-color: var(--accent-border); background: var(--accent-soft); }
+    .file-pill span.size { color: var(--text-muted); }
+    .status-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      min-width: 0;
     }
+    .status-msg {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+      flex: 1;
+    }
+    .status-msg.err { color: var(--err); font-weight: 500; }
+    .status-msg.ok { color: var(--ok); }
+
+    /* Native Lightbox dialog */
+    dialog#lightboxDialog {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0;
+      background: var(--bg-surface);
+      color: var(--text);
+      box-shadow: var(--shadow-dialog);
+      width: min(94vw, 1180px);
+      max-height: 92vh;
+      overflow: hidden;
+    }
+    dialog#lightboxDialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    dialog#lightboxDialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog#lightboxDialog::backdrop {
+      background: var(--backdrop);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .dlg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-surface);
+    }
+    .dlg-head h1 {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .dlg-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dlg-body {
+      flex: 1;
+      overflow: auto;
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+      background-size: 18px 18px;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 260px;
+    }
+    .dlg-body.zoom-actual {
+      align-items: flex-start;
+      justify-content: flex-start;
+    }
+    .dlg-body img {
+      max-width: 100%;
+      max-height: 76vh;
+      width: auto;
+      height: auto;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: block;
+    }
+    .dlg-body.zoom-actual img {
+      max-width: none;
+      max-height: none;
+    }
+
+    /* Narrow viewport (<= 640px) */
     @media (max-width: 640px) {
-      .hdr { flex-wrap: wrap; gap: 6px; }
-      .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .grid { grid-template-columns: 1fr; }
+      .topbar { padding: 0 8px; gap: 6px; }
+      .telemetry { display: none; }
+      .bridge-btn { padding: 0 7px; font-size: 11px; }
+      .body {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+      .split {
+        grid-template-columns: minmax(0, 1fr) !important;
+      }
+      .rail {
+        flex-direction: row;
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+        padding: 6px 8px;
+        overflow-x: auto;
+        overflow-y: hidden;
+      }
+      .rail-tab {
+        width: auto;
+        flex: 0 0 auto;
+        padding: 6px 10px;
+        font-size: 12px;
+      }
+      .rail-spacer, .rail-hint { display: none; }
+      .workspace { padding: 10px; overflow-x: hidden; }
+      .form-grid { grid-template-columns: 1fr; }
+      .stage img { max-width: 100%; }
     }
   </style>
 </head>
 <body>
-  <div class="hdr">
-    <div class="hdr-title">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2">
-        <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
-        <path d="M12 22V12M3 7l9 5 9-5"/>
-      </svg>
-      <span>JigCraft 智治 · 板壳与针床协同面板</span>
+  <div class="app">
+    <!-- Top telemetry bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+            <path d="M12 22V12M3 7l9 5 9-5"/>
+          </svg>
+        </div>
+        <span class="brand-name">JigCraft 智治</span>
+        <div class="telemetry" aria-label="当前板卡遥测信息">
+          <span class="chip" id="telProject"><strong>未加载工程</strong></span>
+          <span class="chip mono tabular" id="telSize">-- × -- mm</span>
+          <span class="chip tabular" id="telCounts">0 器件 · 0 焊盘 · 0 网络</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="bridge-btn" id="btnCheckBridge" title="点击重新检测本地桥接服务">
+          <span class="dot" id="bridgeDot"></span>
+          <span class="mono" id="bridgeLabel">检测桥接...</span>
+        </button>
+        <button type="button" class="icon-btn" id="btnRefreshBoard" title="重新读取当前 PCB 遥测" aria-label="刷新板卡遥测">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+            <path d="M16 16h5v5"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnThemeToggle" title="切换浅色 / 深色主题" aria-label="切换浅色或深色主题">
+          <svg id="themeIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main shell -->
+    <div class="body">
+      <nav class="rail" role="tablist" aria-label="机电协同工作区">
+        <button type="button" role="tab" class="rail-tab" id="tab-audit" aria-selected="true" tabindex="0" data-tab="audit">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="M20 20l-3.5-3.5"/>
+          </svg>
+          <span>机械审计</span>
+        </button>
+        <button type="button" role="tab" class="rail-tab" id="tab-jig" aria-selected="false" tabindex="-1" data-tab="jig">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <circle cx="8" cy="9" r="1.2"/>
+            <circle cx="16" cy="9" r="1.2"/>
+            <circle cx="8" cy="15" r="1.2"/>
+            <circle cx="16" cy="15" r="1.2"/>
+          </svg>
+          <span>单板针床</span>
+        </button>
+        <button type="button" role="tab" class="rail-tab" id="tab-panel" aria-selected="false" tabindex="-1" data-tab="panel">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="8" height="8" rx="1"/>
+            <rect x="13" y="3" width="8" height="8" rx="1"/>
+            <rect x="3" y="13" width="8" height="8" rx="1"/>
+            <rect x="13" y="13" width="8" height="8" rx="1"/>
+          </svg>
+          <span>拼板产测</span>
+        </button>
+        <button type="button" role="tab" class="rail-tab" id="tab-shell" aria-selected="false" tabindex="-1" data-tab="shell">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="M3.3 7 12 12l8.7-5"/>
+            <path d="M12 22V12"/>
+          </svg>
+          <span>外壳与翻模</span>
+        </button>
+        <button type="button" role="tab" class="rail-tab" id="tab-ai" aria-selected="false" tabindex="-1" data-tab="ai">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/>
+            <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>
+          </svg>
+          <span>AI 3D 塑壳</span>
+        </button>
+        <div class="rail-spacer"></div>
+        <div class="rail-hint">
+          <div>桥接地址</div>
+          <div class="mono">127.0.0.1:18765</div>
+          <div style="margin-top:4px;">点击工程图可进入高清灯箱放大核验。</div>
+        </div>
+      </nav>
+
+      <main class="workspace">
+        <!-- 1. Mechanical Audit -->
+        <section role="tabpanel" class="tabpanel" id="pane-audit" aria-labelledby="tab-audit">
+          <div class="tabpanel-inner">
+            <div class="pane-head">
+              <div>
+                <h2>机械与接口前置审计</h2>
+                <p class="pane-desc">检查板框完整性、器件包络重叠、侧插口朝向与定位孔，点击问题条目在画布交叉高亮缩放定位。</p>
+              </div>
+              <button type="button" class="btn primary" id="btnRunAudit">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <span>运行机械审计</span>
+              </button>
+            </div>
+
+            <div class="kpis" id="auditKpis">
+              <div class="kpi"><div class="kpi-label">审计结论</div><div class="kpi-val" id="kpiAuditStatus">待检测</div></div>
+              <div class="kpi"><div class="kpi-label">阻断错误</div><div class="kpi-val" id="kpiAuditErr">--</div></div>
+              <div class="kpi"><div class="kpi-label">风险警告</div><div class="kpi-val" id="kpiAuditWarn">--</div></div>
+              <div class="kpi"><div class="kpi-label">定位孔数量</div><div class="kpi-val" id="kpiAuditHoles">--</div></div>
+            </div>
+
+            <div class="surface" style="flex:1;">
+              <div class="filter-row">
+                <h3 style="margin:0;font-size:12.5px;">审计发现列表</h3>
+                <div class="seg" role="group" aria-label="按严重度筛选">
+                  <button type="button" data-filter="all" aria-pressed="true">全部</button>
+                  <button type="button" data-filter="error" aria-pressed="false">错误</button>
+                  <button type="button" data-filter="warning" aria-pressed="false">警告</button>
+                </div>
+              </div>
+              <ul class="issue-list" id="auditIssueList">
+                <li class="empty" style="margin:auto;">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  <p>点击右上角「运行机械审计」，系统将自动采集当前 PCB 并检查机械风险。</p>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Single-board DFT Jig -->
+        <section role="tabpanel" class="tabpanel" id="pane-jig" aria-labelledby="tab-jig" hidden>
+          <div class="tabpanel-inner">
+            <div class="pane-head">
+              <div>
+                <h2>单板 DFT 测试针床</h2>
+                <p class="pane-desc">自动规划底面弹簧探针、导出 2D 镜像核验 SVG、产线测试脚本，并可选生成 3D 针床夹具与 SolidWorks 协同包。</p>
+              </div>
+            </div>
+
+            <div class="split">
+              <div class="surface">
+                <div class="surface-title"><h3>针床规划参数</h3></div>
+                <div class="form-grid">
+                  <label class="field">探针规格
+                    <select id="jigProbeType">
+                      <option value="P75" selected>P75 (1.02mm 推荐)</option>
+                      <option value="P100">P100 (1.36mm 大电流)</option>
+                      <option value="P50">P50 (0.68mm 高密度)</option>
+                    </select>
+                  </label>
+                  <label class="field">生成模式
+                    <select id="jig3dMode">
+                      <option value="fast" selected>仅 2D SVG + 报告</option>
+                      <option value="cad">含 3D 针床夹具</option>
+                      <option value="enc">含 3D 保护外壳</option>
+                    </select>
+                  </label>
+                  <label class="field full">目标测试网络（逗号分隔，留空自动选择）
+                    <input type="text" id="jigNets" placeholder="例如 VCC,GND,TX,RX" />
+                  </label>
+                </div>
+                <div class="checks">
+                  <label class="check"><input type="checkbox" id="jigAllowVias" />允许探测底面开窗过孔</label>
+                  <label class="check"><input type="checkbox" id="jigAllowDowngrade" checked />遇间距冲突自动降级探针规格</label>
+                  <label class="check"><input type="checkbox" id="jigBuildReport" checked />同步导出 pinout.json / test_runner.py / report.html</label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn primary full" id="btnRunJig">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span>规划针床并预览</span>
+                  </button>
+                </div>
+                <div id="jigIssuesWrap" style="margin-top:10px;" hidden>
+                  <div class="group-label">规划告警</div>
+                  <ul class="issue-list" id="jigIssueList" style="max-height:130px;"></ul>
+                </div>
+              </div>
+
+              <div class="surface">
+                <div class="stage-toolbar">
+                  <div class="seg" role="group" aria-label="针床预览视图">
+                    <button type="button" data-jig-view="svg" aria-pressed="true">2D 镜像核验 SVG</button>
+                    <button type="button" data-jig-view="cad" aria-pressed="false">3D 治具预览</button>
+                  </div>
+                  <button type="button" class="btn sm" id="btnZoomJig" disabled>放大查看</button>
+                </div>
+                <div class="stage" id="jigStage">
+                  <div class="empty">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="10" r="1"/><circle cx="16" cy="10" r="1"/><circle cx="12" cy="15" r="1"/></svg>
+                    <p>运行针床规划后，可在此核验底面镜像探针点位并点击放大。</p>
+                  </div>
+                </div>
+                <div class="kpis" style="margin-top:10px;">
+                  <div class="kpi"><div class="kpi-label">命中探针</div><div class="kpi-val" id="kpiJigProbes">--</div></div>
+                  <div class="kpi"><div class="kpi-label">网络覆盖率</div><div class="kpi-val" id="kpiJigCov">--</div></div>
+                  <div class="kpi"><div class="kpi-label">定位策略</div><div class="kpi-val" id="kpiJigAlign" style="font-size:12px;">--</div></div>
+                  <div class="kpi"><div class="kpi-label">3D 干涉</div><div class="kpi-val" id="kpiJigInterf">--</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Panelized DFT -->
+        <section role="tabpanel" class="tabpanel" id="pane-panel" aria-labelledby="tab-panel" hidden>
+          <div class="tabpanel-inner">
+            <div class="pane-head">
+              <div>
+                <h2>多联拼板产测针床</h2>
+                <p class="pane-desc">将当前单板自动阵列展开为带上下工艺边与 Ø3.2mm 定位孔的拼板，输出全局探针规划与分槽测试脚本。</p>
+              </div>
+            </div>
+
+            <div class="split">
+              <div class="surface">
+                <div class="surface-title"><h3>拼板阵列参数</h3></div>
+                <div class="form-grid">
+                  <label class="field">列数 (Cols)
+                    <input type="number" id="panelCols" min="1" max="6" value="2" />
+                  </label>
+                  <label class="field">行数 (Rows)
+                    <input type="number" id="panelRows" min="1" max="6" value="2" />
+                  </label>
+                  <label class="field">X 间距 (mm)
+                    <input type="number" id="panelGapX" min="0" step="0.5" value="3.0" />
+                  </label>
+                  <label class="field">Y 间距 (mm)
+                    <input type="number" id="panelGapY" min="0" step="0.5" value="3.0" />
+                  </label>
+                  <label class="field">上下工艺边 (mm)
+                    <input type="number" id="panelRailY" min="0" step="0.5" value="5.0" />
+                  </label>
+                  <label class="field">探针规格
+                    <select id="panelProbeType">
+                      <option value="P75" selected>P75</option>
+                      <option value="P100">P100</option>
+                      <option value="P50">P50</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="checks">
+                  <label class="check"><input type="checkbox" id="panelGen3d" />同时生成一体式多联板 3D 针床治具（耗时较长）</label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn primary full" id="btnRunPanel">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span>生成拼板 DFT 方案</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="surface">
+                <div class="stage-toolbar">
+                  <span style="font-size:12px;font-weight:600;">拼板全局镜像 SVG 预览</span>
+                  <button type="button" class="btn sm" id="btnZoomPanel" disabled>放大查看</button>
+                </div>
+                <div class="stage" id="panelStage">
+                  <div class="empty">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
+                    <p>生成后将展示拼板轮廓、4×Ø3.2mm 定位孔与分槽探针分布。</p>
+                  </div>
+                </div>
+                <div class="kpis" style="margin-top:10px;">
+                  <div class="kpi"><div class="kpi-label">拼板尺寸</div><div class="kpi-val mono" id="kpiPanelSize">--</div></div>
+                  <div class="kpi"><div class="kpi-label">子板槽位</div><div class="kpi-val" id="kpiPanelSlots">--</div></div>
+                  <div class="kpi"><div class="kpi-label">总探针数</div><div class="kpi-val" id="kpiPanelProbes">--</div></div>
+                  <div class="kpi"><div class="kpi-label">单槽探针</div><div class="kpi-val" id="kpiPanelPerSlot">--</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Enclosure, Mold & Native .epcb2 -->
+        <section role="tabpanel" class="tabpanel" id="pane-shell" aria-labelledby="tab-shell" hidden>
+          <div class="tabpanel-inner">
+            <div class="pane-head">
+              <div>
+                <h2>外壳造型、两片式翻模与原生 .epcb2</h2>
+                <p class="pane-desc">生成带语义开孔与紧固结构的参数化外壳、拔模角热力图、翻模模具，并支持一键编译嘉立创EDA原生 3D 外壳。</p>
+              </div>
+            </div>
+
+            <div class="split">
+              <div class="surface">
+                <div class="surface-title"><h3>外壳与结构参数</h3></div>
+                <div class="form-grid">
+                  <label class="field">外观风格
+                    <select id="shellStyle">
+                      <option value="robot" selected>robot 机器人</option>
+                      <option value="handheld">handheld 掌机</option>
+                      <option value="puck">puck 圆饼</option>
+                    </select>
+                  </label>
+                  <label class="field">紧固结构
+                    <select id="shellFastener">
+                      <option value="pin" selected>定位孔 (pin)</option>
+                      <option value="m2_insert">M2 热熔螺母</option>
+                      <option value="m3_screw">M3 沉头螺钉</option>
+                      <option value="snap_fit">悬臂卡扣</option>
+                    </select>
+                  </label>
+                  <label class="field">壁厚 (mm)
+                    <input type="number" id="shellWall" min="1.0" max="6.0" step="0.2" value="2.2" />
+                  </label>
+                  <label class="field">安全间隙 (mm)
+                    <input type="number" id="shellClearance" min="0.2" max="4.0" step="0.1" value="0.6" />
+                  </label>
+                </div>
+                <div class="checks row">
+                  <label class="check"><input type="checkbox" id="shellVent" />散热栅格</label>
+                  <label class="check"><input type="checkbox" id="shellLed" checked />LED 导光窗</label>
+                  <label class="check"><input type="checkbox" id="shellAutoParting" checked />自动分型 Z</label>
+                </div>
+
+                <div class="field-group">
+                  <div class="group-label">两片式翻模模具</div>
+                  <div class="checks" style="margin-top:0;margin-bottom:6px;">
+                    <label class="check"><input type="checkbox" id="shellMold" />同时生成两片式模具</label>
+                  </div>
+                  <div class="form-grid">
+                    <label class="field">模具结构
+                      <select id="shellMoldMode">
+                        <option value="solid" selected>实心母模 (solid)</option>
+                        <option value="hollow">型腔+型芯 (hollow)</option>
+                      </select>
+                    </label>
+                    <label class="field">模具材质
+                      <select id="shellMoldType">
+                        <option value="silicone" selected>硅胶软模</option>
+                        <option value="rigid">刚性模</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="btn-row">
+                  <button type="button" class="btn primary full" id="btnRunShell">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span>生成异形外壳与预览</span>
+                  </button>
+                </div>
+
+                <div class="field-group">
+                  <div class="group-label">嘉立创EDA 原生 .epcb2 3D 外壳</div>
+                  <div class="form-grid">
+                    <label class="field full">壳体类型
+                      <select id="nativeShellType">
+                        <option value="T&B" selected>T&B 上下分壳</option>
+                        <option value="DRAWER">DRAWER 抽屉推盖</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="btn-row" style="margin-top:8px;">
+                    <button type="button" class="btn full" id="btnRunNativeShell">编译原生 .epcb2 并校验</button>
+                  </div>
+                  <div id="nativeShellBanner" class="result-banner" hidden></div>
+                </div>
+              </div>
+
+              <div class="surface">
+                <div class="stage-toolbar">
+                  <div class="seg" role="group" aria-label="外壳预览图层">
+                    <button type="button" data-shell-view="preview" aria-pressed="true">4 视图装配预览</button>
+                    <button type="button" data-shell-view="draft" aria-pressed="false">拔模角热力图</button>
+                  </div>
+                  <button type="button" class="btn sm" id="btnZoomShell" disabled>放大查看</button>
+                </div>
+                <div class="stage" id="shellStage">
+                  <div class="empty">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg>
+                    <p>生成后可切换查看 4 视图装配与拔模倒扣热力图，并点击放大核验细节。</p>
+                  </div>
+                </div>
+                <div class="kpis" style="margin-top:10px;">
+                  <div class="kpi"><div class="kpi-label">门禁状态</div><div class="kpi-val" id="kpiShellOk">--</div></div>
+                  <div class="kpi"><div class="kpi-label">3D 干涉体积</div><div class="kpi-val mono" id="kpiShellInterf">--</div></div>
+                  <div class="kpi"><div class="kpi-label">倒扣面积占比</div><div class="kpi-val mono" id="kpiShellUndercut">--</div></div>
+                  <div class="kpi"><div class="kpi-label">推荐分型 Z</div><div class="kpi-val mono" id="kpiShellParting">--</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. AI 3D Mesh to Enclosure -->
+        <section role="tabpanel" class="tabpanel" id="pane-ai" aria-labelledby="tab-ai" hidden>
+          <div class="tabpanel-inner">
+            <div class="pane-head">
+              <div>
+                <h2>AI 3D 塑壳端到端编译</h2>
+                <p class="pane-desc">将自然语言/外部 AI 网格（GLB/STL/OBJ）自动修复水密、按 PCB 尺寸缩放掏空分壳，并可选导出混合 B-Rep STEP。</p>
+              </div>
+            </div>
+
+            <div class="split">
+              <div class="surface">
+                <div class="surface-title"><h3>AI 网格与编译参数</h3></div>
+                <div class="form-grid">
+                  <label class="field">网格来源
+                    <select id="aiProvider">
+                      <option value="replay" selected>replay (内置实测样本)</option>
+                      <option value="file">file (本地 GLB/STL/OBJ)</option>
+                      <option value="hunyuan_http">hunyuan_http (Colab 端点)</option>
+                      <option value="tripo">tripo (API)</option>
+                      <option value="meshy">meshy (API)</option>
+                    </select>
+                  </label>
+                  <label class="field">朝上轴
+                    <select id="aiUpAxis">
+                      <option value="y" selected>Y 轴朝上 (glTF 常见)</option>
+                      <option value="z">Z 轴朝上 (CAD 常见)</option>
+                    </select>
+                  </label>
+                  <label class="field full">自然语言描述 (Prompt)
+                    <textarea id="aiPrompt">极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽</textarea>
+                  </label>
+                  <label class="field full" id="aiMeshPathField" hidden>本地网格路径
+                    <input type="text" id="aiMeshPath" placeholder="C:\path\to\model.glb" />
+                  </label>
+                  <label class="field full" id="aiEndpointField" hidden>HTTP 推理端点 URL
+                    <input type="text" id="aiEndpoint" placeholder="https://xxxx.trycloudflare.com" />
+                  </label>
+                  <label class="field">紧固结构
+                    <select id="aiFastener">
+                      <option value="pin" selected>定位孔 (pin)</option>
+                      <option value="m2_insert">M2 热熔螺母</option>
+                      <option value="m3_screw">M3 沉头螺钉</option>
+                      <option value="snap_fit">悬臂卡扣</option>
+                    </select>
+                  </label>
+                  <label class="field">壁厚 (mm)
+                    <input type="number" id="aiWall" min="1.2" max="6.0" step="0.2" value="2.2" />
+                  </label>
+                </div>
+                <div class="checks">
+                  <label class="check"><input type="checkbox" id="aiRepair" checked />自动修补非水密网格</label>
+                  <label class="check"><input type="checkbox" id="aiAutoParting" checked />自动搜索最小倒扣分型 Z</label>
+                  <label class="check"><input type="checkbox" id="aiHybridStep" />导出混合 B-Rep STEP（耗时较长）</label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn primary full" id="btnRunAi">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span>编译 AI 工程外壳</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="surface">
+                <div class="stage-toolbar">
+                  <div class="seg" role="group" aria-label="AI 外壳预览图层">
+                    <button type="button" data-ai-view="preview" aria-pressed="true">4 视图装配预览</button>
+                    <button type="button" data-ai-view="draft" aria-pressed="false">拔模角热力图</button>
+                  </div>
+                  <button type="button" class="btn sm" id="btnZoomAi" disabled>放大查看</button>
+                </div>
+                <div class="stage" id="aiStage">
+                  <div class="empty">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg>
+                    <p>默认可使用内置 Colab T4 实测样本一键体验 AI 网格掏空分壳闭环。</p>
+                  </div>
+                </div>
+                <div class="kpis" style="margin-top:10px;">
+                  <div class="kpi"><div class="kpi-label">原始网格面数</div><div class="kpi-val mono" id="kpiAiFaces">--</div></div>
+                  <div class="kpi"><div class="kpi-label">原始水密性</div><div class="kpi-val" id="kpiAiWatertight">--</div></div>
+                  <div class="kpi"><div class="kpi-label">3D 干涉体积</div><div class="kpi-val mono" id="kpiAiInterf">--</div></div>
+                  <div class="kpi"><div class="kpi-label">倒扣面积占比</div><div class="kpi-val mono" id="kpiAiUndercut">--</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
-    <span class="badge">v0.3.0 · 127.0.0.1:18765</span>
+
+    <!-- Bottom deliverable strip & status bar -->
+    <footer class="footer">
+      <div class="deliverables" id="deliverablesBar" hidden aria-label="最近生成产物">
+        <button type="button" class="btn sm" id="btnCopyDir" title="复制输出目录路径">复制目录</button>
+        <div id="filePills" style="display:flex;align-items:center;gap:6px;"></div>
+      </div>
+      <div class="status-line">
+        <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.4.0</span>
+      </div>
+    </footer>
   </div>
 
-  <div class="controls">
-    <label class="field">外观风格
-      <select id="selStyle">
-        <option value="robot">robot (桌面机器人)</option>
-        <option value="handheld">handheld (掌机握把)</option>
-        <option value="puck">puck (圆饼传感器)</option>
-      </select>
-    </label>
-    <label class="field">紧固结构
-      <select id="selFastener">
-        <option value="pin">pin (默认定位孔)</option>
-        <option value="m2_insert">m2_insert (M2 热熔螺母)</option>
-        <option value="m3_screw">m3_screw (M3 沉头螺钉)</option>
-        <option value="snap_fit">snap_fit (悬臂卡扣)</option>
-      </select>
-    </label>
-    <label class="field">模具模式
-      <select id="selMoldMode">
-        <option value="solid">solid (外型母模)</option>
-        <option value="hollow">hollow (型腔+型芯)</option>
-      </select>
-    </label>
-    <label class="field">本地桥接地址
-      <select id="selBridge">
-        <option value="http://127.0.0.1:18765">127.0.0.1:18765</option>
-      </select>
-    </label>
-    <div class="checks">
-      <label><input type="checkbox" id="chkMold" /> 生成两片式模具</label>
-      <label><input type="checkbox" id="chkAutoParting" checked /> 自动优化分型 Z</label>
-      <label><input type="checkbox" id="chkVentGrille" /> 顶部散热栅格</label>
+  <!-- Native Lightbox Dialog -->
+  <dialog id="lightboxDialog" closedby="any" aria-labelledby="lightboxTitle">
+    <div class="dlg-head">
+      <h1 id="lightboxTitle">工程图高清预览</h1>
+      <div class="dlg-tools">
+        <button type="button" class="btn sm" id="btnToggleZoom">原始大小 (100%)</button>
+        <form method="dialog" style="margin:0;">
+          <button type="submit" class="btn sm" autofocus>关闭</button>
+        </form>
+      </div>
     </div>
-    <div class="actions">
-      <button id="btnAudit">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
-        运行机械审计
-      </button>
-      <button id="btnGen" class="primary">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-        生成外壳并预览
-      </button>
-    </div>
-  </div>
-
-  <div class="status" id="statusBar">就绪：请先在终端启动 jigcraft serve，然后在上方点击操作按钮。</div>
-
-  <div class="grid">
-    <div class="card">
-      <h3>4 视图外壳与装配预览</h3>
-      <div id="previewBox" class="placeholder">点击「生成外壳并预览」加载渲染图</div>
-    </div>
-    <div class="card">
-      <h3>拔模角与倒扣热力图 (P1-1)</h3>
-      <div id="draftBox" class="placeholder">点击「生成外壳并预览」加载拔模热力图</div>
-    </div>
-  </div>
-
-  <div class="card">
-    <h3>机械审计发现项（点击条目在 PCB 画布高亮并缩放定位）</h3>
-    <ul id="issuesList" class="issues">
-      <li class="placeholder">尚无审计结果</li>
-    </ul>
-  </div>
+    <div class="dlg-body" id="lightboxBody"></div>
+  </dialog>
 
   <script>
-    const statusBar = document.getElementById('statusBar');
-    const previewBox = document.getElementById('previewBox');
-    const draftBox = document.getElementById('draftBox');
-    const issuesList = document.getElementById('issuesList');
+    const BRIDGE_BASE = 'http://127.0.0.1:18765';
+    window.state = {
+      activeTab: 'audit',
+      auditFilter: 'all',
+      auditIssues: [],
+      jigView: 'svg',
+      jigAssets: { svg: '', cad: '' },
+      panelAssets: { svg: '' },
+      shellView: 'preview',
+      shellAssets: { preview: '', draft: '' },
+      aiView: 'preview',
+      aiAssets: { preview: '', draft: '' },
+      lastOutputDir: '',
+      lightboxZoomActual: false,
+    };
+    const state = window.state;
 
-    function setStatus(msg) {
-      statusBar.textContent = msg;
+    const $ = id => document.getElementById(id);
+
+    function setStatus(msg, tone = '') {
+      const el = $('statusMsg');
+      el.textContent = msg;
+      el.className = 'status-msg' + (tone ? ' ' + tone : '');
     }
 
     function getEda() {
       return window.eda || (window.parent && window.parent.eda) || null;
     }
 
+    function applyTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      const icon = $('themeIcon');
+      if (theme === 'dark') {
+        icon.innerHTML = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>';
+      } else {
+        icon.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+      }
+      try { localStorage.setItem('jigcraft_theme', theme); } catch {}
+    }
+
+    function initTheme() {
+      let saved = 'light';
+      try { saved = localStorage.getItem('jigcraft_theme') || 'light'; } catch {}
+      applyTheme(saved === 'dark' ? 'dark' : 'light');
+    }
+
+    function updateTelemetry(board) {
+      if (!board) return;
+      $('telProject').innerHTML = `<strong>${escapeHtml(board.project_name || 'dut_pcb')}</strong>`;
+      $('telSize').textContent = `${Number(board.width_mm || 0).toFixed(1)} × ${Number(board.height_mm || 0).toFixed(1)} mm`;
+      $('telCounts').textContent = `${board.component_count || 0} 器件 · ${board.pad_count || 0} 焊盘 · ${board.net_count || 0} 网络`;
+      $('kpiAuditHoles').textContent = String(board.mounting_hole_count ?? '--');
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function setDeliverables(outputDir, files) {
+      state.lastOutputDir = outputDir || '';
+      const bar = $('deliverablesBar');
+      const wrap = $('filePills');
+      wrap.innerHTML = '';
+      if (!outputDir && (!files || files.length === 0)) {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      for (const f of (files || []).slice(0, 14)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'file-pill mono';
+        btn.title = f.path;
+        btn.innerHTML = `<span>${escapeHtml(f.name)}</span><span class="size">${Number(f.size_kb || 0).toFixed(1)}KB</span>`;
+        btn.addEventListener('click', () => copyText(f.path, `已复制文件路径: ${f.name}`));
+        wrap.appendChild(btn);
+      }
+    }
+
+    async function copyText(text, okMsg) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        setStatus(okMsg, 'ok');
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        setStatus(okMsg, 'ok');
+      }
+    }
+
+    async function requestBridge(path, method = 'GET', bodyObj = null) {
+      const api = getEda();
+      const url = `${BRIDGE_BASE}${path}`;
+      let resp;
+      if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
+        if (method === 'GET') {
+          resp = await api.sys_ClientUrl.request(url, 'GET');
+        } else {
+          resp = await api.sys_ClientUrl.request(url, 'POST', JSON.stringify(bodyObj || {}), {
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+      } else {
+        const opts = { method };
+        if (bodyObj !== null) {
+          opts.headers = { 'Content-Type': 'application/json' };
+          opts.body = JSON.stringify(bodyObj);
+        }
+        resp = await fetch(url, opts);
+      }
+      const data = JSON.parse(await resp.text());
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      return data;
+    }
+
+    async function checkBridge() {
+      const dot = $('bridgeDot');
+      const label = $('bridgeLabel');
+      try {
+        const h = await requestBridge('/health', 'GET');
+        dot.className = 'dot online';
+        label.textContent = `桥接在线 v${h.version || '?'}`;
+        return true;
+      } catch {
+        dot.className = 'dot offline';
+        label.textContent = '桥接未连接';
+        return false;
+      }
+    }
+
     async function collectSnapshot() {
       const api = getEda();
-      if (!api) throw new Error('未检测到嘉立创 EDA 扩展上下文 (window.eda)');
+      if (!api) {
+        throw new Error('当前不在嘉立创EDA上下文中；请在嘉立创EDA专业版内打开此面板');
+      }
       const projInfo = await api.dmt_Project.getCurrentProjectInfo();
-      if (!projInfo) throw new Error('请先打开一个包含 PCB 文档的工程');
-
+      if (!projInfo) {
+        throw new Error('请先打开一个包含 PCB 文档的工程');
+      }
       const allPolylines = await api.pcb_PrimitivePolyline.getAll();
       const outlines = [];
       for (const line of allPolylines || []) {
@@ -284,12 +1518,10 @@
         const poly = line.getState_Polygon();
         if (poly && typeof poly.getSource === 'function') outlines.push(poly.getSource());
       }
-
       const rawComps = await api.pcb_PrimitiveComponent.getAll();
       const components = [];
       const pads = [];
       const seenPadIds = new Set();
-
       for (const comp of rawComps || []) {
         const cid = comp.getState_PrimitiveId();
         const designator = comp.getState_Designator() || '';
@@ -331,7 +1563,6 @@
           });
         }
       }
-
       const standalonePads = api.pcb_PrimitivePad ? await api.pcb_PrimitivePad.getAll() : [];
       for (const p of standalonePads || []) {
         const pid = p.getState_PrimitiveId();
@@ -353,7 +1584,6 @@
           padType: Number(p.getState_PadType()),
         });
       }
-
       const rawVias = await api.pcb_PrimitiveVia.getAll();
       const vias = (rawVias || []).map(v => ({
         primitiveId: v.getState_PrimitiveId(),
@@ -364,10 +1594,9 @@
         holeDiameter: v.getState_HoleDiameter(),
         tentedBottom: true,
       }));
-
       return {
         schemaVersion: '1.0.0',
-        sourceExtension: 'eprj3-jigcraft-companion@0.3.0',
+        sourceExtension: 'eprj3-jigcraft-companion@0.4.0',
         projectName: projInfo.friendlyName || projInfo.name || 'dut_pcb',
         projectUuid: projInfo.uuid,
         outlines,
@@ -378,30 +1607,116 @@
       };
     }
 
-    async function postBridge(path, bodyObj) {
-      const base = document.getElementById('selBridge').value;
-      const api = getEda();
-      const url = `${base}${path}`;
-      const bodyStr = JSON.stringify(bodyObj);
-      let resp;
-      if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
-        resp = await api.sys_ClientUrl.request(url, 'POST', bodyStr, {
-          headers: { 'Content-Type': 'application/json' },
-        });
-      } else {
-        resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: bodyStr,
-        });
+    async function refreshTelemetry() {
+      const online = await checkBridge();
+      if (!online) return;
+      if (!getEda()) {
+        setStatus('独立预览模式：本地桥接已在线，连接嘉立创EDA画布后可采集真实 PCB。');
+        return;
       }
-      const data = JSON.parse(await resp.text());
-      if (!resp.ok || data.error) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+      try {
+        const snapshot = await collectSnapshot();
+        const data = await requestBridge('/api/inspect', 'POST', { snapshot });
+        updateTelemetry(data.board);
+        setStatus(`已同步工程遥测: ${data.project_name}`, 'ok');
+      } catch (err) {
+        setStatus(err && err.message ? err.message : String(err));
       }
-      return data;
     }
 
+    /* Tab switching (accessible roving tabindex) */
+    const tabBtns = Array.from(document.querySelectorAll('.rail-tab'));
+    function activateTab(tabName) {
+      state.activeTab = tabName;
+      for (const btn of tabBtns) {
+        const active = btn.dataset.tab === tabName;
+        btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
+        const pane = $(`pane-${btn.dataset.tab}`);
+        if (pane) pane.hidden = !active;
+        if (active) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+    tabBtns.forEach((btn, idx) => {
+      btn.addEventListener('click', () => activateTab(btn.dataset.tab));
+      btn.addEventListener('keydown', e => {
+        if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        let next = idx;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % tabBtns.length;
+        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (idx - 1 + tabBtns.length) % tabBtns.length;
+        if (e.key === 'Home') next = 0;
+        if (e.key === 'End') next = tabBtns.length - 1;
+        tabBtns[next].focus();
+        activateTab(tabBtns[next].dataset.tab);
+      });
+    });
+
+    /* Stage rendering & Lightbox */
+    function setStageLoading(stageEl) {
+      stageEl.classList.remove('has-image');
+      stageEl.onclick = null;
+      stageEl.innerHTML = '<div class="skeleton" aria-label="正在生成预览"></div>';
+    }
+
+    function renderStageImage(stageEl, zoomBtn, dataUri, title) {
+      if (!dataUri) {
+        stageEl.classList.remove('has-image');
+        stageEl.onclick = null;
+        if (zoomBtn) zoomBtn.disabled = true;
+        stageEl.innerHTML = '<div class="empty"><p>当前视图暂无渲染图像，请切换模式或重新生成。</p></div>';
+        return;
+      }
+      stageEl.classList.add('has-image');
+      const img = document.createElement('img');
+      img.src = dataUri;
+      img.alt = title;
+      stageEl.innerHTML = '';
+      stageEl.appendChild(img);
+      const hint = document.createElement('span');
+      hint.className = 'zoom-hint';
+      hint.textContent = '点击放大';
+      stageEl.appendChild(hint);
+      const openFn = () => openLightbox(dataUri, title);
+      stageEl.onclick = openFn;
+      if (zoomBtn) {
+        zoomBtn.disabled = false;
+        zoomBtn.onclick = openFn;
+      }
+    }
+
+    const lightbox = $('lightboxDialog');
+    function openLightbox(src, title) {
+      if (!src) return;
+      state.lightboxZoomActual = false;
+      $('lightboxTitle').textContent = title || '工程图高清预览';
+      const body = $('lightboxBody');
+      body.classList.remove('zoom-actual');
+      body.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = title || '工程图放大预览';
+      body.appendChild(img);
+      $('btnToggleZoom').textContent = '原始大小 (100%)';
+      lightbox.showModal();
+    }
+    $('btnToggleZoom').addEventListener('click', () => {
+      state.lightboxZoomActual = !state.lightboxZoomActual;
+      $('lightboxBody').classList.toggle('zoom-actual', state.lightboxZoomActual);
+      $('btnToggleZoom').textContent = state.lightboxZoomActual ? '适配窗口' : '原始大小 (100%)';
+    });
+    // Fallback light-dismiss for engines without closedby
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e, dlg) => {
+        const r = dlg.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOut = false;
+      lightbox.addEventListener('pointerdown', e => { pressedOut = outside(e, lightbox); });
+      lightbox.addEventListener('pointerup', e => { if (pressedOut && outside(e, lightbox)) lightbox.close(); });
+    }
+
+    /* Audit rendering */
     async function locateDesignator(designator) {
       if (!designator) return;
       const api = getEda();
@@ -411,83 +1726,306 @@
         if (api.dmt_EditorControl && typeof api.dmt_EditorControl.zoomToSelectedPrimitives === 'function') {
           await api.dmt_EditorControl.zoomToSelectedPrimitives();
         }
-        setStatus(`已在 PCB 画布高亮并缩放定位器件: ${designator}`);
+        setStatus(`已在 PCB 画布高亮并缩放定位: ${designator}`, 'ok');
       } catch (err) {
-        setStatus(`画布定位失败 (${designator}): ${err && err.message ? err.message : String(err)}`);
+        setStatus(`画布定位失败 (${designator}): ${err && err.message ? err.message : String(err)}`, 'err');
       }
     }
 
-    function renderIssues(issues) {
-      issuesList.innerHTML = '';
-      if (!issues || issues.length === 0) {
+    function renderAuditIssues() {
+      const list = $('auditIssueList');
+      list.innerHTML = '';
+      const filtered = state.auditIssues.filter(item => {
+        if (state.auditFilter === 'all') return true;
+        return String(item.severity || 'info').toLowerCase() === state.auditFilter;
+      });
+      if (filtered.length === 0) {
         const li = document.createElement('li');
-        li.className = 'placeholder';
-        li.textContent = '未发现机械或接口朝向异常。';
-        issuesList.appendChild(li);
+        li.className = 'empty';
+        li.style.margin = 'auto';
+        li.innerHTML = '<p>当前筛选条件下无机械审计发现项。</p>';
+        list.appendChild(li);
         return;
       }
-      for (const item of issues) {
+      for (const item of filtered) {
+        const sev = String(item.severity || 'info').toLowerCase();
         const li = document.createElement('li');
-        li.className = 'issue';
-        const left = document.createElement('div');
-        const sev = document.createElement('span');
-        sev.className = `sev-${item.severity || 'info'}`;
-        sev.textContent = `[${String(item.severity || 'info').toUpperCase()}] `;
-        const txt = document.createElement('span');
-        txt.textContent = item.message || '';
-        left.appendChild(sev);
-        left.appendChild(txt);
-        li.appendChild(left);
+        li.className = 'issue-item';
+        const main = document.createElement('div');
+        main.className = 'issue-main';
+        const badge = document.createElement('span');
+        badge.className = `badge ${sev === 'error' ? 'error' : sev === 'warning' ? 'warning' : 'info'}`;
+        badge.textContent = sev === 'error' ? '错误' : sev === 'warning' ? '警告' : '提示';
+        const text = document.createElement('span');
+        text.className = 'issue-text';
+        text.textContent = item.message || '';
+        main.appendChild(badge);
+        main.appendChild(text);
+        li.appendChild(main);
         if (item.designator) {
-          const tag = document.createElement('span');
-          tag.className = 'locate-tag';
-          tag.textContent = `定位 ${item.designator}`;
-          li.appendChild(tag);
+          const pill = document.createElement('span');
+          pill.className = 'locate-pill mono';
+          pill.textContent = `定位 ${item.designator}`;
+          li.appendChild(pill);
           li.addEventListener('click', () => locateDesignator(item.designator));
         }
-        issuesList.appendChild(li);
+        list.appendChild(li);
       }
     }
 
-    document.getElementById('btnAudit').addEventListener('click', async () => {
-      try {
-        setStatus('正在采集 PCB 快照并请求本地机械审计...');
-        const snapshot = await collectSnapshot();
-        const data = await postBridge('/api/audit', { snapshot });
-        renderIssues(data.issues || []);
-        setStatus(`审计完成: ${data.ok ? 'PASS' : 'FAIL'} (错误=${data.error_count}, 警告=${data.warning_count})`);
-      } catch (err) {
-        setStatus(`审计失败: ${err && err.message ? err.message : String(err)}`);
-      }
+    document.querySelectorAll('[data-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.auditFilter = btn.dataset.filter;
+        document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        renderAuditIssues();
+      });
     });
 
-    document.getElementById('btnGen').addEventListener('click', async () => {
-      try {
-        setStatus('正在采集 PCB 快照并生成外壳与拔模热力图...');
-        const snapshot = await collectSnapshot();
-        const data = await postBridge('/api/gen-form', {
-          snapshot,
-          style: document.getElementById('selStyle').value,
-          fastener_type: document.getElementById('selFastener').value,
-          mold: document.getElementById('chkMold').checked,
-          mold_mode: document.getElementById('selMoldMode').value,
-          auto_parting_z: document.getElementById('chkAutoParting').checked,
-          vent_grille: document.getElementById('chkVentGrille').checked,
-        });
-        if (data.preview_png_b64) {
-          previewBox.className = '';
-          previewBox.innerHTML = `<img src="data:image/png;base64,${data.preview_png_b64}" alt="4-View Shell Preview" />`;
-        }
-        if (data.draft_heatmap_b64) {
-          draftBox.className = '';
-          draftBox.innerHTML = `<img src="data:image/png;base64,${data.draft_heatmap_b64}" alt="Draft Heatmap" />`;
-        }
-        const interf = Number(data.interference_mm3 || 0).toFixed(4);
-        setStatus(`生成完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉=${interf} mm3 | 输出=${data.output_dir || ''}`);
-      } catch (err) {
-        setStatus(`生成失败: ${err && err.message ? err.message : String(err)}`);
-      }
+    /* View switchers */
+    document.querySelectorAll('[data-jig-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.jigView = btn.dataset.jigView;
+        document.querySelectorAll('[data-jig-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        const src = state.jigAssets[state.jigView];
+        const title = state.jigView === 'svg' ? '单板针床 2D 镜像核验 SVG' : '单板针床 3D 治具预览';
+        if (src) renderStageImage($('jigStage'), $('btnZoomJig'), src, title);
+      });
     });
+
+    document.querySelectorAll('[data-shell-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.shellView = btn.dataset.shellView;
+        document.querySelectorAll('[data-shell-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        const src = state.shellAssets[state.shellView];
+        const title = state.shellView === 'preview' ? '外壳与装配 4 视图预览' : '拔模角与倒扣热力图';
+        if (src) renderStageImage($('shellStage'), $('btnZoomShell'), src, title);
+      });
+    });
+
+    document.querySelectorAll('[data-ai-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.aiView = btn.dataset.aiView;
+        document.querySelectorAll('[data-ai-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+        const src = state.aiAssets[state.aiView];
+        const title = state.aiView === 'preview' ? 'AI 3D 塑壳 4 视图预览' : 'AI 3D 塑壳拔模热力图';
+        if (src) renderStageImage($('aiStage'), $('btnZoomAi'), src, title);
+      });
+    });
+
+    $('aiProvider').addEventListener('change', () => {
+      const p = $('aiProvider').value;
+      $('aiMeshPathField').hidden = p !== 'file';
+      $('aiEndpointField').hidden = p !== 'hunyuan_http';
+    });
+
+    /* Actions */
+    async function runWithBusy(btn, busyLabel, fn) {
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.textContent = busyLabel;
+      try {
+        await fn();
+      } catch (err) {
+        setStatus(err && err.message ? err.message : String(err), 'err');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+
+    $('btnRunAudit').addEventListener('click', () => runWithBusy($('btnRunAudit'), '审计中...', async () => {
+      setStatus('正在采集 PCB 快照并执行机械审计...');
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/audit', 'POST', { snapshot });
+      updateTelemetry(data.board);
+      state.auditIssues = data.issues || [];
+      const stEl = $('kpiAuditStatus');
+      stEl.textContent = data.ok ? 'PASS' : 'FAIL';
+      stEl.className = 'kpi-val ' + (data.ok ? 'ok' : 'err');
+      const errEl = $('kpiAuditErr');
+      errEl.textContent = String(data.error_count ?? 0);
+      errEl.className = 'kpi-val ' + ((data.error_count || 0) > 0 ? 'err' : 'ok');
+      const warnEl = $('kpiAuditWarn');
+      warnEl.textContent = String(data.warning_count ?? 0);
+      warnEl.className = 'kpi-val ' + ((data.warning_count || 0) > 0 ? 'warn' : '');
+      renderAuditIssues();
+      setStatus(`机械审计完成: ${data.ok ? 'PASS' : 'FAIL'}（错误 ${data.error_count ?? 0}，警告 ${data.warning_count ?? 0}）`, data.ok ? 'ok' : 'err');
+    }));
+
+    $('btnRunJig').addEventListener('click', () => runWithBusy($('btnRunJig'), '规划中...', async () => {
+      const mode = $('jig3dMode').value;
+      setStatus(mode === 'fast' ? '正在规划 DFT 弹簧探针与 2D 镜像 SVG...' : '正在规划 DFT 针床并编译 3D 夹具与干涉校验...');
+      setStageLoading($('jigStage'));
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/plan-jig', 'POST', {
+        snapshot,
+        probe_type: $('jigProbeType').value,
+        nets: $('jigNets').value.trim() || null,
+        allow_vias: $('jigAllowVias').checked,
+        allow_downgrade: $('jigAllowDowngrade').checked,
+        generate_3d: mode !== 'fast',
+        enclosure_mode: mode === 'enc',
+        build_report: $('jigBuildReport').checked,
+      });
+      updateTelemetry(data.board);
+      state.jigAssets.svg = data.overlay_svg_b64 ? `data:image/svg+xml;base64,${data.overlay_svg_b64}` : '';
+      state.jigAssets.cad = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
+      state.jigView = state.jigAssets[state.jigView] ? state.jigView : (state.jigAssets.svg ? 'svg' : 'cad');
+      document.querySelectorAll('[data-jig-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.jigView === state.jigView)));
+      renderStageImage($('jigStage'), $('btnZoomJig'), state.jigAssets[state.jigView], state.jigView === 'svg' ? '单板针床 2D 镜像核验 SVG' : '单板针床 3D 治具预览');
+
+      $('kpiJigProbes').textContent = `${data.probe_count} / ${data.target_net_count}`;
+      $('kpiJigCov').textContent = `${Math.round(Number(data.coverage_ratio || 0) * 100)}%`;
+      $('kpiJigAlign').textContent = data.alignment_strategy || '--';
+      $('kpiJigInterf').textContent = data.interference_mm3 == null ? '未执行' : `${Number(data.interference_mm3).toFixed(3)} mm³`;
+
+      const issWrap = $('jigIssuesWrap');
+      const issList = $('jigIssueList');
+      issList.innerHTML = '';
+      if (data.issues && data.issues.length > 0) {
+        issWrap.hidden = false;
+        for (const iss of data.issues) {
+          const li = document.createElement('li');
+          li.className = 'issue-item';
+          li.style.cursor = 'default';
+          li.innerHTML = `<div class="issue-main"><span class="badge ${iss.severity === 'error' ? 'error' : 'warning'}">${escapeHtml(iss.net || iss.code)}</span><span class="issue-text">${escapeHtml(iss.message)}</span></div>`;
+          issList.appendChild(li);
+        }
+      } else {
+        issWrap.hidden = true;
+      }
+      setDeliverables(data.output_dir, data.files);
+      setStatus(`针床规划完成: 命中 ${data.probe_count}/${data.target_net_count} (${Math.round(Number(data.coverage_ratio || 0) * 100)}%)`, data.ok ? 'ok' : 'err');
+    }));
+
+    $('btnRunPanel').addEventListener('click', () => runWithBusy($('btnRunPanel'), '展开拼板中...', async () => {
+      setStatus('正在生成多联拼板 DFT 针床与分槽产测脚本...');
+      setStageLoading($('panelStage'));
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/panel-dft', 'POST', {
+        snapshot,
+        cols: Number($('panelCols').value || 2),
+        rows: Number($('panelRows').value || 2),
+        gap_x_mm: Number($('panelGapX').value || 3.0),
+        gap_y_mm: Number($('panelGapY').value || 3.0),
+        rail_y_mm: Number($('panelRailY').value || 5.0),
+        probe_type: $('panelProbeType').value,
+        generate_3d: $('panelGen3d').checked,
+      });
+      updateTelemetry(data.board);
+      state.panelAssets.svg = data.overlay_svg_b64 ? `data:image/svg+xml;base64,${data.overlay_svg_b64}` : '';
+      renderStageImage($('panelStage'), $('btnZoomPanel'), state.panelAssets.svg, `${data.cols}×${data.rows} 拼板全局镜像 SVG`);
+      $('kpiPanelSize').textContent = `${Number(data.panel_width_mm || 0).toFixed(1)}×${Number(data.panel_height_mm || 0).toFixed(1)}`;
+      $('kpiPanelSlots').textContent = `${data.slot_count} (${data.cols}×${data.rows})`;
+      $('kpiPanelProbes').textContent = String(data.total_probes ?? 0);
+      $('kpiPanelPerSlot').textContent = String(data.probes_per_slot ?? 0);
+      setDeliverables(data.output_dir, data.files);
+      setStatus(`拼板 DFT 完成: ${data.cols}×${data.rows} 共 ${data.total_probes} 探针`, data.ok ? 'ok' : 'err');
+    }));
+
+    $('btnRunShell').addEventListener('click', () => runWithBusy($('btnRunShell'), '编译外壳中...', async () => {
+      setStatus('正在编译参数化异形外壳与拔模角分析...');
+      setStageLoading($('shellStage'));
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/gen-form', 'POST', {
+        snapshot,
+        style: $('shellStyle').value,
+        fastener_type: $('shellFastener').value,
+        wall_thickness_mm: Number($('shellWall').value || 2.2),
+        clearance_mm: Number($('shellClearance').value || 0.6),
+        vent_grille: $('shellVent').checked,
+        led_windows: $('shellLed').checked,
+        auto_parting_z: $('shellAutoParting').checked,
+        mold: $('shellMold').checked,
+        mold_mode: $('shellMoldMode').value,
+        mold_type: $('shellMoldType').value,
+      });
+      updateTelemetry(data.board);
+      state.shellAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
+      state.shellAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';
+      renderStageImage(
+        $('shellStage'),
+        $('btnZoomShell'),
+        state.shellAssets[state.shellView] || state.shellAssets.preview,
+        state.shellView === 'draft' ? '拔模角与倒扣热力图' : '外壳与装配 4 视图预览',
+      );
+      const okEl = $('kpiShellOk');
+      okEl.textContent = data.ok ? 'PASS' : 'FAIL';
+      okEl.className = 'kpi-val ' + (data.ok ? 'ok' : 'err');
+      $('kpiShellInterf').textContent = `${Number(data.interference_mm3 ?? 0).toFixed(4)} mm³`;
+      const dr = data.draft_report || {};
+      $('kpiShellUndercut').textContent = dr.undercut_area_ratio != null ? `${(Number(dr.undercut_area_ratio) * 100).toFixed(2)}%` : '--';
+      $('kpiShellParting').textContent = dr.recommended_parting_z_mm != null ? `${Number(dr.recommended_parting_z_mm).toFixed(2)} mm` : '--';
+      setDeliverables(data.output_dir, data.files);
+      setStatus(`外壳生成完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉 ${Number(data.interference_mm3 ?? 0).toFixed(4)} mm³`, data.ok ? 'ok' : 'err');
+    }));
+
+    $('btnRunNativeShell').addEventListener('click', () => runWithBusy($('btnRunNativeShell'), '编译 .epcb2...', async () => {
+      setStatus('正在生成嘉立创EDA原生 .epcb2 3D 外壳并校验...');
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/gen-shell', 'POST', {
+        snapshot,
+        shell_type: $('nativeShellType').value,
+        validate: true,
+      });
+      updateTelemetry(data.board);
+      const banner = $('nativeShellBanner');
+      banner.hidden = false;
+      const validOk = data.validation_ok === true;
+      banner.className = 'result-banner ' + (validOk ? 'ok' : 'warn');
+      const errDetail = data.validation_summary && data.validation_summary.error ? ` · ${data.validation_summary.error}` : '';
+      banner.textContent = `原生壳 ${data.shell_type} | 基准线=${data.crease_count} · 挖槽=${data.slot_count} · 校验=${validOk ? '通过' : '未通过'}${errDetail}`;
+      setDeliverables(data.output_dir, data.files);
+      setStatus(`原生 .epcb2 外壳已输出: ${data.epcb2_path}`, validOk ? 'ok' : '');
+    }));
+
+    $('btnRunAi').addEventListener('click', () => runWithBusy($('btnRunAi'), '编译 AI 塑壳...', async () => {
+      setStatus('正在执行 AI 3D 网格修补、掏空分壳与干涉门禁...');
+      setStageLoading($('aiStage'));
+      const snapshot = await collectSnapshot();
+      const data = await requestBridge('/api/ai-shell', 'POST', {
+        snapshot,
+        provider: $('aiProvider').value,
+        up_axis: $('aiUpAxis').value,
+        prompt: $('aiPrompt').value,
+        mesh_path: $('aiMeshPath').value.trim() || null,
+        endpoint_url: $('aiEndpoint').value.trim() || null,
+        fastener_type: $('aiFastener').value,
+        wall_thickness_mm: Number($('aiWall').value || 2.2),
+        auto_repair_mesh: $('aiRepair').checked,
+        auto_parting_z: $('aiAutoParting').checked,
+        export_hybrid_step: $('aiHybridStep').checked,
+      });
+      updateTelemetry(data.board);
+      state.aiAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
+      state.aiAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';
+      renderStageImage(
+        $('aiStage'),
+        $('btnZoomAi'),
+        state.aiAssets[state.aiView] || state.aiAssets.preview,
+        state.aiView === 'draft' ? 'AI 3D 塑壳拔模热力图' : 'AI 3D 塑壳 4 视图预览',
+      );
+      $('kpiAiFaces').textContent = String(data.faces_raw ?? '--');
+      const wtEl = $('kpiAiWatertight');
+      wtEl.textContent = data.raw_watertight ? '水密' : '已自动修补';
+      wtEl.className = 'kpi-val ' + (data.raw_watertight ? 'ok' : 'warn');
+      $('kpiAiInterf').textContent = `${Number(data.interference_mm3 ?? 0).toFixed(4)} mm³`;
+      const dr = data.draft_report || {};
+      $('kpiAiUndercut').textContent = dr.undercut_area_ratio != null ? `${(Number(dr.undercut_area_ratio) * 100).toFixed(2)}%` : '--';
+      setDeliverables(data.output_dir, data.files);
+      setStatus(`AI 3D 塑壳编译完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉 ${Number(data.interference_mm3 ?? 0).toFixed(4)} mm³`, data.ok ? 'ok' : 'err');
+    }));
+
+    $('btnCheckBridge').addEventListener('click', refreshTelemetry);
+    $('btnRefreshBoard').addEventListener('click', refreshTelemetry);
+    $('btnCopyDir').addEventListener('click', () => copyText(state.lastOutputDir, `已复制输出目录: ${state.lastOutputDir}`));
+    $('btnThemeToggle').addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme');
+      applyTheme(cur === 'dark' ? 'light' : 'dark');
+    });
+
+    initTheme();
+    refreshTelemetry();
   </script>
 </body>
 </html>

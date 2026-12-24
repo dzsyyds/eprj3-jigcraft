@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import urllib.request
 from pathlib import Path
@@ -34,7 +35,7 @@ def _sample_snapshot() -> dict:
                 "designator": "U1",
                 "padNumber": "1",
                 "net": "VCC",
-                "layer": 1,
+                "layer": 2,
                 "x": 750,
                 "y": 600,
                 "rotation": 0,
@@ -49,7 +50,7 @@ def _sample_snapshot() -> dict:
                 "designator": "U1",
                 "padNumber": "2",
                 "net": "GND",
-                "layer": 1,
+                "layer": 2,
                 "x": 850,
                 "y": 600,
                 "rotation": 0,
@@ -71,7 +72,7 @@ def _http_json(url: str, payload: dict | None = None) -> tuple[int, dict]:
         method="POST" if payload is not None else "GET",
         headers={"Content-Type": "application/json"} if payload is not None else {},
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.urlopen(req, timeout=120) as resp:
         return resp.status, json.loads(resp.read().decode("utf-8"))
 
 
@@ -85,11 +86,24 @@ def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
         st, h = _http_json(f"{base}/health")
         assert st == 200
         assert h["ok"] is True
+        assert h["version"] == "0.4.0"
+        assert "/api/plan-jig" in h["endpoints"]
+        assert "/api/panel-dft" in h["endpoints"]
+        assert "/api/gen-shell" in h["endpoints"]
+        assert "/api/ai-shell" in h["endpoints"]
+
+        st, insp = _http_json(f"{base}/api/inspect", {"snapshot": _sample_snapshot()})
+        assert st == 200
+        assert insp["ok"] is True
+        assert insp["board"]["width_mm"] > 0
+        assert insp["board"]["component_count"] == 1
+        assert insp["board"]["pad_count"] == 2
 
         st, audit = _http_json(f"{base}/api/audit", {"snapshot": _sample_snapshot()})
         assert st == 200
         assert audit["project_name"] == "BridgeTestBoard"
         assert audit["ok"] is True
+        assert "board" in audit
 
         out_dir = tmp_path / "bridge_form"
         st, gen = _http_json(
@@ -101,6 +115,65 @@ def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
         assert gen["interference_mm3"] == 0.0
         assert Path(gen["preview_png"]).exists()
         assert (out_dir / "top_shell_printable.stl").exists()
+        assert len(gen["files"]) > 0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=3)
+
+
+def test_bridge_server_extended_endpoints(tmp_path: Path) -> None:
+    """验证 /api/plan-jig、/api/panel-dft、/api/gen-shell 与 /api/ai-shell 全量闭环。"""
+    srv = create_bridge_server("127.0.0.1", 0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        snap = _sample_snapshot()
+
+        st, jig = _http_json(
+            f"{base}/api/plan-jig",
+            {"snapshot": snap, "probe_type": "P75", "generate_3d": False, "output_dir": str(tmp_path / "jig")},
+        )
+        assert st == 200
+        assert jig["ok"] is True
+        assert jig["probe_count"] == 2
+        assert len(jig["overlay_svg_b64"]) > 100
+        assert any(f["name"] == "report.html" for f in jig["files"])
+
+        st, panel = _http_json(
+            f"{base}/api/panel-dft",
+            {"snapshot": snap, "cols": 2, "rows": 2, "probe_type": "P75", "output_dir": str(tmp_path / "panel")},
+        )
+        assert st == 200
+        assert panel["ok"] is True
+        assert panel["slot_count"] == 4
+        assert panel["total_probes"] == 8
+        assert len(panel["overlay_svg_b64"]) > 100
+
+        st, shell = _http_json(
+            f"{base}/api/gen-shell",
+            {"snapshot": snap, "shell_type": "T&B", "validate": False, "output_dir": str(tmp_path / "shell")},
+        )
+        assert st == 200
+        assert shell["ok"] is True
+        assert Path(shell["epcb2_path"]).exists()
+        assert shell["shell_type"] == "T&B"
+
+        st, ai_res = _http_json(
+            f"{base}/api/ai-shell",
+            {
+                "snapshot": snap,
+                "provider": "replay",
+                "auto_parting_z": True,
+                "output_dir": str(tmp_path / "ai"),
+            },
+        )
+        assert st == 200
+        assert ai_res["provider"] == "replay"
+        assert ai_res["interference_mm3"] == 0.0
+        assert len(ai_res["preview_png_b64"]) > 1000
     finally:
         srv.shutdown()
         srv.server_close()
@@ -109,15 +182,12 @@ def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
 
 def test_bridge_server_chunked_transfer_encoding() -> None:
     """回归测试：嘉立创EDA V4 (Electron 41) 使用 Transfer-Encoding: chunked 无 Content-Length 发送 POST。"""
-    import socket
-
     srv = create_bridge_server("127.0.0.1", 0)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:
         payload = json.dumps({"snapshot": _sample_snapshot()}).encode("utf-8")
-        # 分两段 chunk 发送
         mid = len(payload) // 2
         c1, c2 = payload[:mid], payload[mid:]
         chunked_body = (
