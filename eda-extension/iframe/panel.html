@@ -3101,27 +3101,40 @@
         await api.pcb_PrimitivePad.create(12, pr.padNumber, pr.x, pr.y, 0, ['ELLIPSE', pr.padDiaMil, pr.padDiaMil], pr.net, ['ROUND', pr.drillDiaMil], 0, 0, 0, true, 0);
       }
       for (const hp of args.headerPadsMil || []) {
-        await api.pcb_PrimitivePad.create(12, hp.padNumber, hp.x, hp.y, 0, ['RECT', 67, 67], hp.net, ['ROUND', 39.4], 0, 0, 0, true, 0);
+        await api.pcb_PrimitivePad.create(12, hp.padNumber, hp.x, hp.y, 0, ['RECT', 67, 67, 0], hp.net, ['ROUND', 39.4], 0, 0, 0, true, 0);
       }
       for (const sp of args.silkscreenSpecs || []) {
         try {
           await api.pcb_PrimitiveString.create(3, sp.xMil, sp.yMil, sp.text, 'default', sp.fontSize, sp.lineWidth, sp.alignMode, sp.rotation, false, 0, false, false);
         } catch {}
       }
-      try { await api.dmt_Project.saveProject(); } catch {}
+      if (api.pcb_Document && typeof api.pcb_Document.save === 'function') {
+        try { await api.pcb_Document.save(); } catch {}
+      } else {
+        try { await api.dmt_Project.saveProject(); } catch {}
+      }
       let routeNote = '未自动布线';
-      if (args.runAutoroute && api.pcb_Autoroute && typeof api.pcb_Autoroute.start === 'function') {
+      if (args.runAutoroute && api.pcb_Document && typeof api.pcb_Document.autoRouting === 'function') {
         try {
-          const rr = await api.pcb_Autoroute.start();
+          const rr = await api.pcb_Document.autoRouting();
           routeNote = rr ? `布通 ${rr.successNetsCount ?? '?'}/${rr.totalNetsCount ?? '?'}` : '已触发自动布线';
         } catch (re) {
           routeNote = `自动布线跳过 (${re && re.message ? re.message : re})`;
         }
       }
+      if (api.pcb_Document && typeof api.pcb_Document.save === 'function') {
+        try { await api.pcb_Document.save(); } catch {}
+      } else {
+        try { await api.dmt_Project.saveProject(); } catch {}
+      }
       const drcOk = await api.pcb_Drc.check(true, false, false);
       const drcRaw = await api.pcb_Drc.check(true, false, true);
       const drcViolations = Array.isArray(drcRaw) ? drcRaw.length : 0;
-      try { await api.dmt_Project.saveProject(); } catch {}
+      if (api.pcb_Document && typeof api.pcb_Document.save === 'function') {
+        try { await api.pcb_Document.save(); } catch {}
+      } else {
+        try { await api.dmt_Project.saveProject(); } catch {}
+      }
       return { pcbUuid, carrierName, drcOk: Boolean(drcOk), drcViolations, routeNote };
     }
 
@@ -3597,12 +3610,16 @@
       await api.pcb_PrimitivePolyline.create('', 11, poly, 10, false);
       for (const pad of args.padsMil || []) {
         const layer = pad.holeMil > 0 ? 12 : (pad.layerId === 1 ? 1 : 2);
-        await api.pcb_PrimitivePad.create(layer, pad.padNumber, pad.xMil, pad.yMil, 0, ['ELLIPSE', pad.wMil, pad.hMil], pad.net, pad.holeMil > 0 ? ['ROUND', pad.holeMil] : undefined, 0, 0, 0, true, 0);
+        await api.pcb_PrimitivePad.create(layer, pad.padNumber, pad.xMil, pad.yMil, 0, ['ELLIPSE', pad.wMil, pad.hMil], pad.net, pad.holeMil > 0 ? ['ROUND', pad.holeMil] : null, 0, 0, 0, true, 0);
       }
       for (const mh of args.holesMil || []) {
         await api.pcb_PrimitivePad.create(12, mh.id, mh.xMil, mh.yMil, 0, ['ELLIPSE', mh.diaMil, mh.diaMil], '', ['ROUND', mh.diaMil], 0, 0, 0, false, 0);
       }
-      try { await api.dmt_Project.saveProject(); } catch {}
+      if (api.pcb_Document && typeof api.pcb_Document.save === 'function') {
+        try { await api.pcb_Document.save(); } catch {}
+      } else {
+        try { await api.dmt_Project.saveProject(); } catch {}
+      }
       const drcOk = await api.pcb_Drc.check(true, false, false);
       const drcRaw = await api.pcb_Drc.check(true, false, true);
       const viols = Array.isArray(drcRaw) ? drcRaw.length : 0;

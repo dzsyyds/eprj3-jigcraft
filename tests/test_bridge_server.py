@@ -260,3 +260,59 @@ def test_bridge_server_chunked_transfer_encoding() -> None:
         srv.shutdown()
         srv.server_close()
         t.join(timeout=3)
+
+
+def test_bridge_server_validation_errors_return_400_json(tmp_path: Path) -> None:
+    """非法枚举参数应返回 400 JSON，禁止抛出未捕获异常导致 RemoteDisconnected。"""
+    import urllib.error
+
+    def _post_allow_err(url: str, payload: dict) -> tuple[int, dict]:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    srv = create_bridge_server("127.0.0.1", 0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        snap = _sample_snapshot()
+
+        st, body = _post_allow_err(
+            f"{base}/api/gen-form",
+            {"snapshot": snap, "style": "capsule", "output_dir": str(tmp_path / "bad_form")},
+        )
+        assert st == 400 and body["ok"] is False and "invalid parameters" in body["error"]
+
+        st, body = _post_allow_err(
+            f"{base}/api/ai-shell",
+            {"snapshot": snap, "provider": "invalid_provider", "output_dir": str(tmp_path / "bad_ai")},
+        )
+        assert st == 400 and body["ok"] is False and "invalid parameters" in body["error"]
+
+        st, body = _post_allow_err(
+            f"{base}/api/ai-codegen",
+            {"snapshot": snap, "fastener_type": "glue", "output_dir": str(tmp_path / "bad_cg")},
+        )
+        assert st == 400 and body["ok"] is False and "invalid parameters" in body["error"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=3)
+
+    panel_html = (Path(__file__).resolve().parents[1] / "eda-extension" / "iframe" / "panel.html").read_text(
+        encoding="utf-8"
+    )
+    assert "['RECT', 67, 67]" not in panel_html
+    assert "['RECT', 67, 67, 0]" in panel_html
+    assert "pcb_Autoroute.start" not in panel_html
+    assert "pcb_Document.autoRouting" in panel_html

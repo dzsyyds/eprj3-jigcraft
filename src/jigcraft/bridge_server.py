@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from pydantic import ValidationError
+
 from jigcraft.ai.mesh_providers import MeshGenerationRequest, run_ai_prompt_to_enclosure
 from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
 from jigcraft.cad.code_sandbox import run_self_healing_codegen
@@ -401,6 +403,14 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         try:
+            self._handle_post()
+        except (ValidationError, ValueError, TypeError) as exc:
+            self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+        except Exception as exc:
+            self._send_json(500, {"ok": False, "error": f"internal server error: {exc}"})
+
+    def _handle_post(self) -> None:
+        try:
             raw = self._read_request_body()
             data = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception as exc:
@@ -580,7 +590,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 probe_type = "P75"
             allow_vias = bool(data.get("allow_vias", False))
             allow_downgrade = bool(data.get("allow_downgrade", True))
-            margin_mm = float(data.get("margin_mm", 8.0))
+            try:
+                margin_mm = float(data.get("margin_mm", 8.0))
+            except (ValueError, TypeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                return
             outline_mode = "rect" if str(data.get("outline_mode", "polygon")).lower() == "rect" else "polygon"
             run_autoroute = bool(data.get("run_autoroute", True))
             raw_carrier_name = data.get("carrier_name")
@@ -696,23 +710,27 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     self._send_json(400, {"ok": False, "error": f"invalid custom_recipe: {exc}"})
                     return
-            params = FormShellParams(
-                style=str(data.get("style", "robot")).lower(),  # type: ignore[arg-type]
-                custom_recipe=custom_recipe_obj,
-                wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
-                clearance_mm=float(data.get("clearance_mm", 0.6)),
-                led_windows=bool(data.get("led_windows", True)),
-                generate_mold=bool(data.get("mold", False)),
-                mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
-                mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
-                mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
-                allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
-                optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
-                fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                vent_grille=bool(data.get("vent_grille", False)),
-                auto_parting_z=bool(data.get("auto_parting_z", False)),
-                export_hybrid_step=bool(data.get("export_hybrid_step", False)),
-            )
+            try:
+                params = FormShellParams(
+                    style=str(data.get("style", "robot")).lower(),  # type: ignore[arg-type]
+                    custom_recipe=custom_recipe_obj,
+                    wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
+                    clearance_mm=float(data.get("clearance_mm", 0.6)),
+                    led_windows=bool(data.get("led_windows", True)),
+                    generate_mold=bool(data.get("mold", False)),
+                    mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
+                    mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
+                    mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
+                    allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
+                    optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+                    fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+                    vent_grille=bool(data.get("vent_grille", False)),
+                    auto_parting_z=bool(data.get("auto_parting_z", False)),
+                    export_hybrid_step=bool(data.get("export_hybrid_step", False)),
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                return
             try:
                 res = generate_form_enclosure(dut, out_dir, params)
             except Exception as exc:
@@ -753,16 +771,20 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             out_dir = self._resolve_out_dir(data, dut, "native_shell")
             shell_type = "DRAWER" if str(data.get("shell_type", "T&B")).upper() == "DRAWER" else "T&B"
             raw_margin = data.get("margin_mm")
-            margin_mm = float(raw_margin) if raw_margin not in (None, "") else None
-            raw_inner_h = data.get("enclosure_inner_height_mm")
-            inner_h = float(raw_inner_h) if raw_inner_h not in (None, "") else None
-            validate = bool(data.get("validate", True))
-            out_epcb2 = out_dir / "native_shell.epcb2"
-            params = JigParams(
-                margin_mm=margin_mm if margin_mm is not None else 8.0,
-                enclosure_mode=margin_mm is None,
-                enclosure_inner_height_mm=inner_h,
-            )
+            try:
+                margin_mm = float(raw_margin) if raw_margin not in (None, "") else None
+                raw_inner_h = data.get("enclosure_inner_height_mm")
+                inner_h = float(raw_inner_h) if raw_inner_h not in (None, "") else None
+                validate = bool(data.get("validate", True))
+                out_epcb2 = out_dir / "native_shell.epcb2"
+                params = JigParams(
+                    margin_mm=margin_mm if margin_mm is not None else 8.0,
+                    enclosure_mode=margin_mm is None,
+                    enclosure_inner_height_mm=inner_h,
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                return
             try:
                 res = export_native_shell_epcb2(
                     dut,
@@ -870,34 +892,38 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
 
-            raw_scale = data.get("scale")
-            scale_val = float(raw_scale) if raw_scale not in (None, "", 0, "0") else None
-            endpoint_raw = data.get("endpoint_url")
-            req = MeshGenerationRequest(
-                provider=provider,  # type: ignore[arg-type]
-                prompt=str(data.get("prompt") or "极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽"),
-                image_path=image_path_final,
-                mesh_path=mesh_path_final,
-                endpoint_url=str(endpoint_raw).strip() if endpoint_raw else None,
-                up_axis="z" if str(data.get("up_axis", "y")).lower() == "z" else "y",
-            )
-            params = FormShellParams(
-                auto_repair_mesh=bool(data.get("auto_repair_mesh", True)),
-                wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
-                clearance_mm=float(data.get("clearance_mm", 0.6)),
-                scale=scale_val,
-                mesh_rotate_z_deg=float(data.get("rotate_z_deg", 0.0)),
-                generate_mold=bool(data.get("mold", False)),
-                mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
-                mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
-                mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
-                fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                vent_grille=bool(data.get("vent_grille", False)),
-                auto_parting_z=bool(data.get("auto_parting_z", True)),
-                export_hybrid_step=bool(data.get("export_hybrid_step", False)),
-                allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
-                optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
-            )
+            try:
+                raw_scale = data.get("scale")
+                scale_val = float(raw_scale) if raw_scale not in (None, "", 0, "0") else None
+                endpoint_raw = data.get("endpoint_url")
+                req = MeshGenerationRequest(
+                    provider=provider,  # type: ignore[arg-type]
+                    prompt=str(data.get("prompt") or "极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽"),
+                    image_path=image_path_final,
+                    mesh_path=mesh_path_final,
+                    endpoint_url=str(endpoint_raw).strip() if endpoint_raw else None,
+                    up_axis="z" if str(data.get("up_axis", "y")).lower() == "z" else "y",
+                )
+                params = FormShellParams(
+                    auto_repair_mesh=bool(data.get("auto_repair_mesh", True)),
+                    wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
+                    clearance_mm=float(data.get("clearance_mm", 0.6)),
+                    scale=scale_val,
+                    mesh_rotate_z_deg=float(data.get("rotate_z_deg", 0.0)),
+                    generate_mold=bool(data.get("mold", False)),
+                    mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
+                    mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
+                    mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
+                    fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+                    vent_grille=bool(data.get("vent_grille", False)),
+                    auto_parting_z=bool(data.get("auto_parting_z", True)),
+                    export_hybrid_step=bool(data.get("export_hybrid_step", False)),
+                    allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
+                    optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                return
             try:
                 res = run_ai_prompt_to_enclosure(dut, out_dir, req, params)
             except Exception as exc:
@@ -943,20 +969,24 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             raw_code = data.get("code")
             initial_code = str(raw_code) if mode == "code" and raw_code is not None else None
             graft_outer = bool(data.get("graft_outer", False))
-            max_attempts = max(1, min(5, int(data.get("max_attempts", 3) or 3)))
-            timeout_sec = max(5.0, min(60.0, float(data.get("timeout_sec", 30.0) or 30.0)))
-            simulate_clash = bool(data.get("simulate_clash", False))
-            fp = FormShellParams(
-                wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
-                clearance_mm=float(data.get("clearance_mm", 0.6)),
-                fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                vent_grille=bool(data.get("vent_grille", False)),
-                led_windows=bool(data.get("led_windows", True)),
-                generate_mold=bool(data.get("mold", False)),
-                mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
-                mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
-                optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
-            )
+            try:
+                max_attempts = max(1, min(5, int(data.get("max_attempts", 3) or 3)))
+                timeout_sec = max(5.0, min(60.0, float(data.get("timeout_sec", 30.0) or 30.0)))
+                simulate_clash = bool(data.get("simulate_clash", False))
+                fp = FormShellParams(
+                    wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
+                    clearance_mm=float(data.get("clearance_mm", 0.6)),
+                    fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+                    vent_grille=bool(data.get("vent_grille", False)),
+                    led_windows=bool(data.get("led_windows", True)),
+                    generate_mold=bool(data.get("mold", False)),
+                    mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
+                    mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
+                    optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                return
             try:
                 loop_res = run_self_healing_codegen(
                     dut,
