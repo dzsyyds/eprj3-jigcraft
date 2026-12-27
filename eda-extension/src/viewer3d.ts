@@ -349,19 +349,38 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		renderer.render(scene, camera);
 	}
 
+	let lastW = 0;
+	let lastH = 0;
+	let resizeRafId: number | null = null;
+
 	function resize(): void {
 		if (disposed) {
 			return;
 		}
 		const w = Math.max(120, container.clientWidth || 480);
 		const h = Math.max(120, container.clientHeight || 300);
+		if (w === lastW && h === lastH) {
+			return;
+		}
+		lastW = w;
+		lastH = h;
 		camera.aspect = w / h;
 		camera.updateProjectionMatrix();
 		renderer.setSize(w, h, false);
 		renderer.render(scene, camera);
 	}
 
-	const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => resize()) : null;
+	const ro = typeof ResizeObserver === 'function'
+		? new ResizeObserver(() => {
+				if (resizeRafId !== null) {
+					return;
+				}
+				resizeRafId = requestAnimationFrame(() => {
+					resizeRafId = null;
+					resize();
+				});
+			})
+		: null;
 	if (ro) {
 		ro.observe(container);
 	}
@@ -379,6 +398,10 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	function dispose(): void {
 		disposed = true;
 		cancelAnimationFrame(rafId);
+		if (resizeRafId !== null) {
+			cancelAnimationFrame(resizeRafId);
+			resizeRafId = null;
+		}
 		if (ro) {
 			ro.disconnect();
 		}

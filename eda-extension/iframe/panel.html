@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>JigCraft 智治 v0.5.0 · 机电协同与自由定制工作台</title>
   <style id="jigcraft-style">
+    @property --fade-start {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
+    @property --fade-end {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
     :root,
     [data-theme="light"] {
       --bg-app: #f3f5f8;
@@ -360,6 +370,9 @@
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px;
+    }
+    .form-grid.carrier-grid {
+      grid-template-columns: 88px minmax(0, 1fr);
     }
     .field {
       display: flex;
@@ -1159,6 +1172,13 @@
       color: var(--text-secondary);
     }
 
+    @keyframes rail-fade-start {
+      to { --fade-start: var(--fade-size); }
+    }
+    @keyframes rail-fade-end {
+      from { --fade-end: var(--fade-size); }
+    }
+
     /* Narrow viewport (<= 640px) */
     @media (max-width: 640px) {
       .topbar { padding: 0 8px; gap: 6px; }
@@ -1176,18 +1196,41 @@
         border-right: 0;
         border-bottom: 1px solid var(--border);
         padding: 6px 8px;
+        gap: 4px;
         overflow-x: auto;
         overflow-y: hidden;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+        scroll-snap-type: inline proximity;
+        scroll-padding-inline: 28px;
+        --fade-size: 26px;
+        mask:
+          linear-gradient(black, black) no-clip subtract,
+          linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+          linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+        animation: rail-fade-start linear both, rail-fade-end linear both;
+        animation-timeline: scroll(self inline);
+        animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
       }
+      .rail::-webkit-scrollbar { display: none; }
       .rail-tab {
         width: auto;
-        flex: 0 0 auto;
-        padding: 6px 10px;
-        font-size: 12px;
+        flex: none;
+        padding: 6px 9px;
+        gap: 5px;
+        font-size: 11.5px;
+        scroll-snap-align: start;
+      }
+      .rail-tab[aria-selected="true"]::after {
+        content: "";
+        position: absolute;
+        inset: auto 8px 0;
+        border-block-end: 2px solid var(--accent);
       }
       .rail-spacer, .rail-hint { display: none; }
       .workspace { padding: 10px; overflow-x: hidden; }
-      .form-grid { grid-template-columns: 1fr; }
+      .form-grid,
+      .form-grid.carrier-grid { grid-template-columns: 1fr; }
       .stage img { max-width: 100%; }
     }
   </style>
@@ -1382,7 +1425,7 @@
 
                 <div class="field-group">
                   <div class="group-label">1:1 镜像测试底板 PCB (0-DRC)</div>
-                  <div class="form-grid">
+                  <div class="form-grid carrier-grid">
                     <label class="field">底板外扩 (mm)
                       <input type="number" id="carrierMargin" min="4" max="20" step="1" value="8" />
                     </label>
@@ -2281,7 +2324,7 @@
         btn.tabIndex = active ? 0 : -1;
         const pane = $(`pane-${btn.dataset.tab}`);
         if (pane) pane.hidden = !active;
-        if (active) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (active) btn.scrollIntoView({ block: 'nearest', inline: 'center' });
       }
     }
     tabBtns.forEach((btn, idx) => {

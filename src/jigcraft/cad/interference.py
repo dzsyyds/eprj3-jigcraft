@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import trimesh
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 from shapely.geometry import Polygon as ShapelyPolygon
 
@@ -98,6 +98,28 @@ def _bool_intersection_volume(a: trimesh.Trimesh, b: trimesh.Trimesh) -> float:
         return 0.0
 
 
+def _load_multiview_fonts() -> tuple[Any, Any, Any]:
+    candidates = [
+        ("C:/Windows/Fonts/msyh.ttc", (15, 13, 12)),
+        ("C:/Windows/Fonts/simhei.ttf", (15, 13, 12)),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", (15, 13, 12)),
+        ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", (15, 13, 12)),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", (14, 12, 11)),
+    ]
+    for path, (sz_t, sz_b, sz_s) in candidates:
+        if Path(path).exists():
+            try:
+                return (
+                    ImageFont.truetype(path, sz_t),
+                    ImageFont.truetype(path, sz_b),
+                    ImageFont.truetype(path, sz_s),
+                )
+            except Exception:
+                pass
+    d = ImageFont.load_default()
+    return d, d, d
+
+
 def render_multiview_png(
     dut_ir: DutIR,
     probe_plan: ProbePlan,
@@ -110,14 +132,15 @@ def render_multiview_png(
     w, h = 1200, 900
     img = Image.new("RGB", (w, h), (15, 23, 42))
     draw = ImageDraw.Draw(img)
+    font_title, font_body, font_small = _load_multiview_fonts()
 
     # 分割线与面板标题
     draw.line([(w // 2, 0), (w // 2, h)], fill=(51, 65, 85), width=2)
     draw.line([(0, h // 2), (w, h // 2)], fill=(51, 65, 85), width=2)
-    draw.text((20, 14), "1. Isometric 3D Assembly (Tray + DUT + Lid)", fill=(56, 189, 248))
-    draw.text((w // 2 + 20, 14), "2. Top Orthographic (Recess, Probes, M3 Holes)", fill=(52, 211, 153))
-    draw.text((20, h // 2 + 14), "3. X-Z Cross-Section (Height Clearance & Clash Check)", fill=(251, 191, 36))
-    draw.text((w // 2 + 20, h // 2 + 14), "4. B-Rep & Interference Gate Summary", fill=(248, 250, 252))
+    draw.text((20, 14), "1. Isometric 3D Assembly (Tray + DUT + Lid)", fill=(56, 189, 248), font=font_title)
+    draw.text((w // 2 + 20, 14), "2. Top Orthographic (Recess, Probes, M3 Holes)", fill=(52, 211, 153), font=font_title)
+    draw.text((20, h // 2 + 14), "3. X-Z Cross-Section (Height Clearance & Clash Check)", fill=(251, 191, 36), font=font_title)
+    draw.text((w // 2 + 20, h // 2 + 14), "4. B-Rep & Interference Gate Summary", fill=(248, 250, 252), font=font_title)
 
     d_min_x, d_min_y, d_max_x, d_max_y = dut_ir.outline.bbox_mm
     c_min_x = d_min_x - params.margin_mm
@@ -236,25 +259,27 @@ def render_multiview_png(
         c_tl, c_br = xz3(bx0, z1), xz3(bx1, z0)
         draw.rectangle([c_tl, c_br], fill=fill_c, outline=out_c, width=2 if is_clash else 1)
         if is_clash or comp.height_mm >= 3.0:
-            draw.text((c_tl[0], c_tl[1] - 14), f"{comp.designator}({comp.height_mm:.1f}mm)", fill=out_c)
+            draw.text((c_tl[0], c_tl[1] - 16), f"{comp.designator}({comp.height_mm:.1f}mm)", fill=out_c, font=font_small)
 
     # --- Panel 4: 指标面板 ---
     y_txt = h // 2 + 54
     status_str = "PASS (0.00 mm3 Interference)" if report.ok else f"CLASH DETECTED ({report.total_interference_volume_mm3:.2f} mm3)"
     status_col = (74, 222, 128) if report.ok else (248, 113, 113)
-    draw.text((w // 2 + 24, y_txt), f"Gate Status: {status_str}", fill=status_col)
+    draw.text((w // 2 + 24, y_txt), f"Gate Status: {status_str}", fill=status_col, font=font_body)
     y_txt += 30
     for pq in report.parts:
         draw.text(
             (w // 2 + 24, y_txt),
             f"- {pq.name}: watertight={pq.is_watertight}, vol={pq.volume_mm3:.1f} mm3, tris={pq.triangle_count}",
             fill=(203, 213, 225),
+            font=font_small,
         )
-        y_txt += 26
+        y_txt += 25
     draw.text(
         (w // 2 + 24, y_txt + 6),
         f"Inner Height: {cad_res.inner_height_mm:.2f} mm (Ceiling Z={z_ceil:.2f} mm)",
         fill=(148, 163, 184),
+        font=font_small,
     )
     y_txt += 24
     boss_cnt = len(getattr(cad_res, "clamp_bosses_mm", []))
@@ -263,6 +288,7 @@ def render_multiview_png(
         (w // 2 + 24, y_txt + 6),
         f"Clamp Bosses: {boss_cnt} | Magnet Pockets: {mag_cnt} | Poka-Yoke: {'YES' if getattr(cad_res, 'poka_yoke_notch_mm', None) else 'NO'}",
         fill=(148, 163, 184),
+        font=font_small,
     )
     y_txt += 30
     for cl in report.clashes[:5]:
@@ -270,10 +296,11 @@ def render_multiview_png(
             (w // 2 + 24, y_txt),
             f"! CLASH [{cl.part} <-> {cl.target_designator}]: {cl.volume_mm3:.2f} mm3 | Raise >= +{cl.min_raise_mm:.2f} mm",
             fill=(252, 165, 165),
+            font=font_small,
         )
         y_txt += 24
     for warn in report.warnings[:3]:
-        draw.text((w // 2 + 24, y_txt), f"* {warn[:72]}", fill=(253, 224, 71))
+        draw.text((w // 2 + 24, y_txt), f"* {warn[:68]}", fill=(253, 224, 71), font=font_small)
         y_txt += 22
 
     out_p = Path(out_png)

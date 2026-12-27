@@ -40,6 +40,10 @@ class DraftAnalysisReport(BaseModel):
 
 def _load_fonts() -> tuple[Any, Any, Any]:
     candidates = [
+        ("C:/Windows/Fonts/msyh.ttc", 14),
+        ("C:/Windows/Fonts/simhei.ttf", 14),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 13),
+        ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 13),
         ("C:/Windows/Fonts/consola.ttf", 14),
         ("C:/Windows/Fonts/segoeui.ttf", 14),
         ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 13),
