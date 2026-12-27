@@ -344,7 +344,7 @@ export function about(): void {
 		[
 			`${extensionConfig.displayName} v${extensionConfig.version}`,
 			'赛道: 嘉立创EDA AI驱动硬件开发工具生态热身赛 (#嘉立创EDA AI生态热身赛)',
-			'能力栈: .eext 伴侣插件(v0.5.0 双引擎自由定制外壳 + 拖拽上传 3D 模型 + 浅/深色 5 大模块协同工作台) + CLI + 10-Tool MCP Server + 原生 .epcb2 + 翻模模具',
+			'能力栈: .eext 伴侣插件(v0.7.0 机械审计定位 + 单板/拼板 DFT 针床 + 离线 Three.js 3D 视口与干涉红区 + 0-DRC 测试底板 + DXF 同步 + build123d 受限沙箱自愈与两片式翻模) + CLI + 10-Tool MCP Server + 原生 .epcb2',
 			`仓库: ${extensionConfig.homepage}`,
 		].join('\n'),
 		'关于 JigCraft 智治',

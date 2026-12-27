@@ -136,6 +136,9 @@ def test_eext_v030_manifest_iframe_and_package_contract() -> None:
     panel_html = (ext_dir / "iframe" / "panel.html").read_text(encoding="utf-8")
 
     assert manifest["version"] == "0.7.0"
+    assert manifest["categories"] == ["PCB", "Project"]
+    assert manifest["images"]["logo"] == "./images/logo.png"
+    assert manifest["images"]["banner"] == "./images/banner.jpg"
     assert re.fullmatch(r"[0-9a-f]{32}", manifest["uuid"])
     assert "export async function openWorkbench" in index_ts
     assert "doCrossProbeSelect" in index_ts
@@ -145,13 +148,30 @@ def test_eext_v030_manifest_iframe_and_package_contract() -> None:
 
     eext_path = ext_dir / "build" / "dist" / "eprj3-jigcraft-companion_v0.7.0.eext"
     if eext_path.exists():
+        import io
+        from PIL import Image
+
         with zipfile.ZipFile(eext_path, "r") as zf:
             names = set(zf.namelist())
             assert "iframe/panel.html" in names
             assert "dist/index.js" in names
             assert "extension.json" in names
+            assert "images/logo.png" in names
+            assert "images/banner.jpg" in names
+            assert "README.md" in names
+            assert "CHANGELOG.md" in names
             pkg_manifest = json.loads(zf.read("extension.json").decode("utf-8"))
             assert pkg_manifest["version"] == "0.7.0"
+            assert pkg_manifest["categories"] == ["PCB", "Project"]
+
+            logo_bytes = zf.read("images/logo.png")
+            assert len(logo_bytes) <= 5 * 1024 * 1024
+            with Image.open(io.BytesIO(logo_bytes)) as logo_img:
+                assert logo_img.width == logo_img.height >= 500
+
+            banner_bytes = zf.read("images/banner.jpg")
+            with Image.open(io.BytesIO(banner_bytes)) as banner_img:
+                assert abs((banner_img.width / banner_img.height) - (64 / 27)) < 0.01
 
 
 def test_hybrid_mesh_to_step_on_tc06(tmp_path: Path) -> None:
