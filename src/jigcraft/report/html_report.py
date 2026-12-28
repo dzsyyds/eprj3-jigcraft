@@ -172,7 +172,14 @@ def generate_html_report(
     artifact_rows.append(f'<tr><td>Pinout JSON</td><td class="mono path-cell">{_esc(out.parent / "pinout.json")}</td></tr>')
     artifact_rows.append(f'<tr><td>Test Runner Script</td><td class="mono path-cell">{_esc(out.parent / "test_runner.py")}</td></tr>')
 
-    pinout_json_escaped = json.dumps(pinout_data, ensure_ascii=False)
+    pinout_json_escaped = (
+        json.dumps(pinout_data, ensure_ascii=False)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     html_doc = f"""<!DOCTYPE html>
@@ -440,13 +447,23 @@ def generate_html_report(
 
   const copyBtn = document.getElementById('copyCsvBtn');
   if (copyBtn) {{
+    function csvCell(v) {{
+      let s = String(v == null ? '' : v);
+      if (/^[=+\\-@\\t\\r]/.test(s)) {{
+        s = "'" + s;
+      }}
+      if (/[",\\n\\r]/.test(s)) {{
+        return '"' + s.replace(/"/g, '""') + '"';
+      }}
+      return s;
+    }}
     copyBtn.addEventListener('click', function() {{
       const lines = ['header_pin,probe_index,net,net_class,probe_type,source,dut_x_mm,dut_y_mm,carrier_x_mm,carrier_y_mm'];
       (pinoutData.pins || []).forEach(function(p) {{
         lines.push([
           p.header_pin, 'P' + p.probe_index, p.net, p.net_class, p.probe_type,
           p.designator + '.' + p.pad_number, p.dut_x_mm, p.dut_y_mm, p.carrier_x_mm, p.carrier_y_mm
-        ].join(','));
+        ].map(csvCell).join(','));
       }});
       const text = lines.join('\\n');
       if (navigator.clipboard && navigator.clipboard.writeText) {{

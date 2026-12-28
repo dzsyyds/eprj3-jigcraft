@@ -326,6 +326,7 @@ def apply_dxf_to_ir(
 _LIVE_SYNC_CLONE_JS = r"""
 const projectUuid = ARGS.projectUuid;
 const pcbName = ARGS.pcbName;
+let dutPcbUuid = ARGS.dutPcbUuid || null;
 
 let curProj = null;
 try { curProj = await eda.dmt_Project.getCurrentProjectInfo(); } catch (_) {}
@@ -333,10 +334,19 @@ if (projectUuid && (!curProj || curProj.uuid !== projectUuid)) {
   await eda.dmt_Project.openProject(projectUuid);
   await eda.dmt_Project.waitForReady(projectUuid, 60000);
 }
+if (!dutPcbUuid) {
+  try {
+    const curPcb = await eda.dmt_Pcb.getCurrentPcbInfo();
+    if (curPcb && curPcb.uuid) dutPcbUuid = curPcb.uuid;
+  } catch (_) {}
+}
 
 const existingPcbs = await eda.dmt_Pcb.getAllPcbsInfo();
 for (const p of existingPcbs || []) {
   if (p.name === pcbName) {
+    if (dutPcbUuid && p.uuid === dutPcbUuid) {
+      throw new Error(`REFUSE_DELETE_DUT_PCB: 拒绝删除原 DUT PCB (${pcbName})`);
+    }
     await eda.dmt_Pcb.deletePcb(p.uuid);
     await eda.dmt_Project.waitForReady(projectUuid, 60000);
   }
@@ -520,6 +530,7 @@ def prepare_dxf_clone_args(
     }
     return {
         "projectUuid": project_uuid if project_uuid is not None else updated_ir.project_uuid,
+        "dutPcbUuid": updated_ir.pcb_uuid,
         "pcbName": pcb_name,
         "outlinePolyFlat": poly_flat,
         "outlineRectMil": outline_rect_mil,

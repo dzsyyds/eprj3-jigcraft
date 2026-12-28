@@ -1347,6 +1347,35 @@ def _parse_epru_stream(text: str) -> tuple[str, list[Any], list[dict[str, Any]],
     return pcb_title, outlines, pads, vias, components
 
 
+_MAX_ZIP_ENTRIES = 2_000
+_MAX_ZIP_ENTRY_BYTES = 50 * 1024 * 1024
+_MAX_ZIP_TOTAL_BYTES = 150 * 1024 * 1024
+_ZIP_CHUNK_BYTES = 65536
+
+
+def _safe_zip_read(zf: zipfile.ZipFile, name: str, remaining_budget: list[int]) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > _MAX_ZIP_ENTRY_BYTES:
+        raise LcedaCliError("ARCHIVE_TOO_LARGE", f"压缩包条目 {name} 解压大小超过上限 ({_MAX_ZIP_ENTRY_BYTES} bytes)")
+    if info.file_size > remaining_budget[0]:
+        raise LcedaCliError("ARCHIVE_TOO_LARGE", f"压缩包总解压大小超过上限 ({_MAX_ZIP_TOTAL_BYTES} bytes)")
+    chunks: list[bytes] = []
+    read_total = 0
+    with zf.open(info, "r") as fh:
+        while True:
+            chunk = fh.read(_ZIP_CHUNK_BYTES)
+            if not chunk:
+                break
+            read_total += len(chunk)
+            if read_total > _MAX_ZIP_ENTRY_BYTES:
+                raise LcedaCliError("ARCHIVE_TOO_LARGE", f"压缩包条目 {name} 实际解压大小超过上限 ({_MAX_ZIP_ENTRY_BYTES} bytes)")
+            remaining_budget[0] -= len(chunk)
+            if remaining_budget[0] < 0:
+                raise LcedaCliError("ARCHIVE_TOO_LARGE", f"压缩包总解压大小超过上限 ({_MAX_ZIP_TOTAL_BYTES} bytes)")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def extract_from_eprj3(path: str | Path, eda_cli_path: str | None = None) -> DutIR:
     """离线解析 .eprj3 文件夹、.epro/.epro2 压缩包或 .epcb2 行流文件为 DutIR。"""
     del eda_cli_path
@@ -1360,10 +1389,13 @@ def extract_from_eprj3(path: str | Path, eda_cli_path: str | None = None) -> Dut
     if p.is_file() and zipfile.is_zipfile(p):
         with zipfile.ZipFile(p, "r") as zf:
             names = zf.namelist()
+            if len(names) > _MAX_ZIP_ENTRIES:
+                raise LcedaCliError("ARCHIVE_TOO_LARGE", f"压缩包条目数超过上限 ({len(names)} > {_MAX_ZIP_ENTRIES})")
+            remaining_budget = [_MAX_ZIP_TOTAL_BYTES]
             epru_files = [n for n in names if n.lower().endswith(".epru")]
             if epru_files:
                 pcb_title, outlines, pads, vias, components = _parse_epru_stream(
-                    zf.read(epru_files[0]).decode("utf-8", errors="replace")
+                    _safe_zip_read(zf, epru_files[0], remaining_budget).decode("utf-8", errors="replace")
                 )
                 return _build_dut_ir_from_raw(
                     {
@@ -1388,13 +1420,13 @@ def extract_from_eprj3(path: str | Path, eda_cli_path: str | None = None) -> Dut
             for fn in names:
                 if fn.lower().endswith(".efoo"):
                     stem = Path(fn).stem
-                    title, fp_pads = _parse_efoo_pads(zf.read(fn).decode("utf-8", errors="replace"))
+                    title, fp_pads = _parse_efoo_pads(_safe_zip_read(zf, fn, remaining_budget).decode("utf-8", errors="replace"))
                     footprints[stem] = fp_pads
                     if title:
                         fp_titles[stem] = title
 
             outlines, pads, vias, components = _parse_epcb_stream(
-                zf.read(pcb_files[0]).decode("utf-8", errors="replace"),
+                _safe_zip_read(zf, pcb_files[0], remaining_budget).decode("utf-8", errors="replace"),
                 footprints,
                 fp_titles,
             )

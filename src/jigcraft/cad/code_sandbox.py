@@ -32,6 +32,7 @@ from jigcraft.cad.interference import ClashRecord, _build_component_mesh, _build
 from jigcraft.cad.mold_engine import FormShellParams, extract_pcb_features
 from jigcraft.cad.sandbox_worker import validate_sandbox_ast
 from jigcraft.ir.models import DutIR
+from jigcraft.net_guard import MAX_JSON_RESPONSE_BYTES, safe_urlopen
 
 _SAFE_ENV_KEYS = (
     "SYSTEMROOT",
@@ -43,12 +44,7 @@ _SAFE_ENV_KEYS = (
     "VIRTUAL_ENV",
     "CONDA_PREFIX",
     "PATHEXT",
-    "COMSPEC",
     "NUMBER_OF_PROCESSORS",
-    "HOME",
-    "USERPROFILE",
-    "LOCALAPPDATA",
-    "APPDATA",
     "OPENBLAS_NUM_THREADS",
 )
 
@@ -180,12 +176,21 @@ def build_dut_context(
     }
 
 
-def _sanitized_env() -> dict[str, str]:
+def _sanitized_env(sandbox_tmp_dir: Path | None = None) -> dict[str, str]:
     env: dict[str, str] = {}
     for key in _SAFE_ENV_KEYS:
         val = os.environ.get(key)
         if val is not None:
             env[key] = val
+    env["PYTHONNOUSERSITE"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if sandbox_tmp_dir is not None:
+        sandbox_tmp_dir.mkdir(parents=True, exist_ok=True)
+        tmp_str = str(sandbox_tmp_dir.resolve())
+        env["TEMP"] = tmp_str
+        env["TMP"] = tmp_str
+        env["HOME"] = tmp_str
+        env["USERPROFILE"] = tmp_str
     src_root = str(Path(__file__).resolve().parents[2])
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
@@ -404,7 +409,7 @@ def run_sandbox_script(
         proc = subprocess.run(
             cmd,
             cwd=str(attempt_dir),
-            env=_sanitized_env(),
+            env=_sanitized_env(attempt_dir / "_sandbox_tmp"),
             timeout=max(1.0, float(timeout_sec)),
             capture_output=True,
             text=True,
@@ -935,8 +940,8 @@ def _try_llm_generate_or_repair(
         method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
     )
-    with urllib.request.urlopen(req, timeout=25.0) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
+    raw_bytes, _ = safe_urlopen(req, timeout=25.0, max_bytes=MAX_JSON_RESPONSE_BYTES, allow_private=True)
+    raw = json.loads(raw_bytes.decode("utf-8"))
     content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
     code = _extract_python_code(content)
     return code if code.strip() else None

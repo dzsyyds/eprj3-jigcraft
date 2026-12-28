@@ -13,12 +13,88 @@ import json
 import math
 import sys
 import traceback
+import types
 from pathlib import Path
 from typing import Any
 
 MAX_CODE_CHARS = 32_000
 MAX_AST_NODES = 2_500
 ALLOWED_IMPORTS = {"build123d", "math"}
+ALLOWED_BUILD123D_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "Add",
+        "Align",
+        "Arc",
+        "Axis",
+        "Bezier",
+        "Box",
+        "BuildLine",
+        "BuildPart",
+        "BuildSketch",
+        "CenterArc",
+        "Circle",
+        "Compound",
+        "Cone",
+        "CounterBoreHole",
+        "CounterSinkHole",
+        "Cylinder",
+        "Edge",
+        "Ellipse",
+        "Face",
+        "GeomType",
+        "GridLocations",
+        "Hole",
+        "Keep",
+        "Kind",
+        "Line",
+        "Location",
+        "Locations",
+        "Mirror",
+        "Mode",
+        "Offset",
+        "Part",
+        "Plane",
+        "PolarLocations",
+        "Polygon",
+        "Polyline",
+        "RadiusArc",
+        "Rectangle",
+        "RectangleRounded",
+        "RegularPolygon",
+        "Rotation",
+        "Select",
+        "ShapeList",
+        "Shell",
+        "Sketch",
+        "SlotOverall",
+        "Solid",
+        "SortBy",
+        "Sphere",
+        "Spline",
+        "Split",
+        "Text",
+        "ThreePointArc",
+        "Torus",
+        "Vector",
+        "Vertex",
+        "Wedge",
+        "Wire",
+        "chamfer",
+        "extrude",
+        "fillet",
+        "loft",
+        "make_face",
+        "mirror",
+        "offset",
+        "revolve",
+        "scale",
+        "section",
+        "split",
+        "sweep",
+        "thicken",
+    }
+)
+ALLOWED_MATH_SYMBOLS: frozenset[str] = frozenset(k for k in dir(math) if not k.startswith("_"))
 FORBIDDEN_NAMES = {
     "eval",
     "exec",
@@ -51,6 +127,28 @@ FORBIDDEN_NAMES = {
     "shutil",
     "ctypes",
     "importlib",
+    "importers",
+    "exporters",
+    "mesher",
+    "export_step",
+    "export_stl",
+    "export_brep",
+    "export_gltf",
+    "import_step",
+    "import_stl",
+    "import_brep",
+    "import_svg",
+    "import_dxf",
+    "builtins",
+    "format",
+    "format_map",
+    "pickle",
+    "marshal",
+    "inspect",
+    "gc",
+    "signal",
+    "threading",
+    "multiprocessing",
 }
 
 
@@ -78,27 +176,103 @@ def validate_sandbox_ast(code: str) -> list[str]:
             break
         if isinstance(node, ast.Import):
             for alias in node.names:
-                root = (alias.name or "").split(".", 1)[0]
-                if root not in ALLOWED_IMPORTS:
-                    violations.append(f"禁止导入模块: {alias.name}")
+                name = alias.name or ""
+                if name not in ALLOWED_IMPORTS:
+                    violations.append(f"禁止导入模块: {name}")
+                asname = alias.asname or ""
+                if asname and (asname.startswith("_") or asname in FORBIDDEN_NAMES):
+                    violations.append(f"禁止使用危险别名: {asname}")
         elif isinstance(node, ast.ImportFrom):
             if node.level and node.level > 0:
                 violations.append("禁止相对导入")
                 continue
             mod = node.module or ""
-            root = mod.split(".", 1)[0]
-            if root not in ALLOWED_IMPORTS:
+            if mod not in ALLOWED_IMPORTS:
                 violations.append(f"禁止从模块导入: {mod}")
+                continue
+            allow_syms = ALLOWED_BUILD123D_SYMBOLS if mod == "build123d" else ALLOWED_MATH_SYMBOLS
+            for alias in node.names:
+                sym = alias.name or ""
+                if sym == "*":
+                    violations.append(f"禁止通配符导入: from {mod} import *")
+                elif sym.startswith("_") or sym not in allow_syms:
+                    violations.append(f"禁止从 {mod} 导入非白名单符号: {sym}")
+                asname = alias.asname or ""
+                if asname and (asname.startswith("_") or asname in FORBIDDEN_NAMES):
+                    violations.append(f"禁止使用危险别名: {asname}")
         elif isinstance(node, ast.Attribute):
             attr = node.attr or ""
-            if attr.startswith("__") or attr.endswith("__"):
-                violations.append(f"禁止访问双下划线属性: {attr}")
+            if attr.startswith("_"):
+                violations.append(f"禁止访问私有或双下划线属性: {attr}")
+            elif attr in FORBIDDEN_NAMES:
+                violations.append(f"禁止访问危险属性: {attr}")
         elif isinstance(node, ast.Name):
             if node.id in FORBIDDEN_NAMES:
                 violations.append(f"禁止使用危险标识符: {node.id}")
-            elif node.id.startswith("__") and node.id.endswith("__"):
+            elif node.id.startswith("__"):
                 violations.append(f"禁止使用双下划线变量: {node.id}")
     return list(dict.fromkeys(violations))
+
+
+class _SafeModuleProxy:
+    """只读模块白名单代理，屏蔽子模块与非几何 I/O 符号。"""
+
+    __slots__ = ("_name", "_members")
+
+    def __init__(self, name: str, members: dict[str, Any]) -> None:
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_members", dict(members))
+
+    def __getattribute__(self, key: str) -> Any:
+        if key.startswith("_"):
+            raise AttributeError(f"沙箱禁止访问私有属性: {key}")
+        members = object.__getattribute__(self, "_members")
+        if key in members:
+            return members[key]
+        name = object.__getattribute__(self, "_name")
+        raise AttributeError(f"沙箱禁止访问符号: {name}.{key}")
+
+    def __setattr__(self, key: str, value: Any) -> None:
+        raise TypeError("沙箱模块代理为只读，禁止修改")
+
+    def __delattr__(self, key: str) -> None:
+        raise TypeError("沙箱模块代理为只读，禁止删除")
+
+
+def _build_safe_bd_proxy(bd_mod: Any) -> _SafeModuleProxy:
+    members: dict[str, Any] = {}
+    for sym in sorted(ALLOWED_BUILD123D_SYMBOLS):
+        if hasattr(bd_mod, sym):
+            obj = getattr(bd_mod, sym)
+            if not isinstance(obj, types.ModuleType):
+                members[sym] = obj
+    return _SafeModuleProxy("build123d", members)
+
+
+def _make_safe_import(safe_bd: _SafeModuleProxy, safe_math: _SafeModuleProxy) -> Any:
+    allowed_proxies = {"build123d": safe_bd, "math": safe_math}
+
+    def _safe_import(
+        name: str,
+        globals: Any = None,
+        locals: Any = None,
+        fromlist: Any = (),
+        level: int = 0,
+    ) -> Any:
+        if level and level > 0:
+            raise SandboxSecurityError("禁止相对导入")
+        if name not in allowed_proxies:
+            raise SandboxSecurityError(f"运行时禁止导入模块: {name}")
+        proxy = allowed_proxies[name]
+        members = object.__getattribute__(proxy, "_members")
+        if fromlist:
+            for item in fromlist:
+                sym = str(item)
+                if sym == "*" or sym.startswith("_") or sym not in members:
+                    raise SandboxSecurityError(f"运行时禁止从 {name} 导入非白名单符号: {sym}")
+        return proxy
+
+    return _safe_import
 
 
 class _DutContextProxy:
@@ -146,15 +320,6 @@ class _DutContextProxy:
         if isinstance(val, list):
             return tuple(cls._wrap(v) for v in val)
         return val
-
-
-def _safe_import(name: str, globals: Any = None, locals: Any = None, fromlist: Any = (), level: int = 0) -> Any:
-    if level and level > 0:
-        raise SandboxSecurityError("禁止相对导入")
-    root = (name or "").split(".", 1)[0]
-    if root not in ALLOWED_IMPORTS:
-        raise SandboxSecurityError(f"运行时禁止导入模块: {name}")
-    return __import__(name, globals, locals, fromlist, level)
 
 
 def _unwrap_part(obj: Any) -> Any:
@@ -209,6 +374,9 @@ def _check_brep(name: str, shape: Any) -> dict[str, Any]:
 def _build_restricted_globals(dut_context: dict[str, Any]) -> dict[str, Any]:
     import build123d as bd
 
+    safe_bd = _build_safe_bd_proxy(bd)
+    safe_math = _SafeModuleProxy("math", {k: getattr(math, k) for k in ALLOWED_MATH_SYMBOLS if hasattr(math, k)})
+
     safe_builtins: dict[str, Any] = {
         "abs": abs,
         "all": all,
@@ -238,15 +406,16 @@ def _build_restricted_globals(dut_context: dict[str, Any]) -> dict[str, Any]:
         "TypeError": TypeError,
         "RuntimeError": RuntimeError,
         "ZeroDivisionError": ZeroDivisionError,
-        "__import__": _safe_import,
+        "__import__": _make_safe_import(safe_bd, safe_math),
     }
     env: dict[str, Any] = {
         "__builtins__": safe_builtins,
         "__name__": "__sandbox__",
-        "bd": bd,
-        "math": math,
+        "bd": safe_bd,
+        "math": safe_math,
         "dut": _DutContextProxy(dut_context),
     }
+    bd_members = object.__getattribute__(safe_bd, "_members")
     for sym in (
         "Align",
         "Axis",
@@ -280,8 +449,8 @@ def _build_restricted_globals(dut_context: dict[str, Any]) -> dict[str, Any]:
         "revolve",
         "sweep",
     ):
-        if hasattr(bd, sym):
-            env[sym] = getattr(bd, sym)
+        if sym in bd_members:
+            env[sym] = bd_members[sym]
     return env
 
 

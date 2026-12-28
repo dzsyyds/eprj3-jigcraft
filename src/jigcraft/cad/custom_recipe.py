@@ -15,6 +15,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from jigcraft.net_guard import MAX_JSON_RESPONSE_BYTES, safe_urlopen
+
 BodyShape = Literal["rounded_rect", "capsule", "octagon", "circle", "sloped_console"]
 MountFeature = Literal["none", "wall_ears", "lanyard_loop", "desk_feet"]
 OrnamentKind = Literal["none", "robot_ears", "cat_ears", "handheld_grips", "ribbed_sides"]
@@ -231,8 +233,8 @@ def _try_parse_by_llm(prompt: str) -> RecipeParseResult | None:
         method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
     )
-    with urllib.request.urlopen(req, timeout=12.0) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
+    raw_bytes, _ = safe_urlopen(req, timeout=12.0, max_bytes=MAX_JSON_RESPONSE_BYTES, allow_private=True)
+    raw = json.loads(raw_bytes.decode("utf-8"))
     content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
     parsed: dict[str, Any] = json.loads(content)
     recipe = CustomShellRecipe.model_validate(parsed.get("recipe") or {})

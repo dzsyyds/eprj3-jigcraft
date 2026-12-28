@@ -95,6 +95,9 @@ def _windows_registry_locations() -> list[str]:
     return candidates
 
 
+_ALLOWED_EDA_CLI_NAMES = frozenset({"lceda-pro", "lceda-pro.exe", "easyeda-pro", "easyeda-pro.exe"})
+
+
 def detect_eda_cli(explicit_path: str | None = None) -> EdaInstallation:
     """按优先级自动探测本机 `lceda-pro` 或 `easyeda-pro` 可执行文件。"""
     env_path = explicit_path or os.environ.get("JIGCRAFT_EDA_CLI")
@@ -102,6 +105,11 @@ def detect_eda_cli(explicit_path: str | None = None) -> EdaInstallation:
         p = Path(env_path)
         if not p.is_file():
             raise LcedaCliError("CLI_NOT_FOUND", f"指定的 EDA CLI 路径不存在: {env_path}")
+        if p.name.lower() not in _ALLOWED_EDA_CLI_NAMES:
+            raise LcedaCliError(
+                "INVALID_CLI_EXECUTABLE",
+                f"拒绝执行非嘉立创EDA/EasyEDA 可执行文件: {p.name}（仅允许 {sorted(_ALLOWED_EDA_CLI_NAMES)}）",
+            )
         edition = "lceda-pro" if "lceda" in p.name.lower() else "easyeda-pro"
         return EdaInstallation(
             executable=_normalize_path(p),

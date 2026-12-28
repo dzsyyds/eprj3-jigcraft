@@ -149,7 +149,7 @@ def test_custom_recipe_parametric_variants(tmp_path: Path) -> None:
 
 
 def test_bridge_v050_parse_custom_and_mesh_upload(tmp_path: Path) -> None:
-    srv = create_bridge_server("127.0.0.1", 0)
+    srv = create_bridge_server("127.0.0.1", 0, base_out_dir=tmp_path)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()

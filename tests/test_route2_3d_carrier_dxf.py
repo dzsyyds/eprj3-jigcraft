@@ -106,7 +106,7 @@ def _sample_snapshot() -> dict:
 
 
 def test_route2_bridge_viewer_carrier_and_dxf(tmp_path: Path) -> None:
-    srv = create_bridge_server("127.0.0.1", 0)
+    srv = create_bridge_server("127.0.0.1", 0, base_out_dir=tmp_path)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()

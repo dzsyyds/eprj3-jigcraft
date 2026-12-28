@@ -207,8 +207,11 @@ def _write_panel_test_runner(
         {"slot_index": s.slot_index, "col": s.col, "row": s.row, "net_prefix": s.net_prefix}
         for s in slots
     ]
+    import re as _re
+
+    safe_doc_project = _re.sub(r"[\r\n\x00-\x1f]+", " ", str(project_name)).replace("\\", "\\\\").replace('"""', "'''")
     code = f'''#!/usr/bin/env python3
-"""自动生成的多联拼板产线分槽测试模板 ({project_name})。"""
+"""自动生成的多联拼板产线分槽测试模板 ({safe_doc_project})。"""
 
 from __future__ import annotations
 

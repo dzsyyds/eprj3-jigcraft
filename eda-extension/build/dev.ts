@@ -80,7 +80,7 @@ async function main() {
 	fs.ensureDirSync(DIST_DIR);
 
 	// 启动 WebSocket 服务器
-	const wss = new WebSocketServer({ port: WEBSOCKET_PORT });
+	const wss = new WebSocketServer({ host: '127.0.0.1', port: WEBSOCKET_PORT });
 	console.log(`[Dev Mode] WebSocket server started: ws://localhost:${WEBSOCKET_PORT}`);
 
 	wss.on('connection', async (ws) => {

@@ -92,7 +92,7 @@ def _http_json(url: str, payload: dict | None = None) -> tuple[int, dict]:
 
 
 def test_bridge_server_v030_audit_highlight_and_form_b64(tmp_path: Path) -> None:
-    srv = create_bridge_server("127.0.0.1", 0)
+    srv = create_bridge_server("127.0.0.1", 0, base_out_dir=tmp_path)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()

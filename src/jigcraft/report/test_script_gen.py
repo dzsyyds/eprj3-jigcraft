@@ -93,10 +93,13 @@ def generate_test_script(
             }
         )
 
+    import re as _re
+
+    safe_doc_project = _re.sub(r"[\r\n\x00-\x1f]+", " ", str(dut_ir.project_name)).replace("\\", "\\\\").replace('"""', "'''")
     pins_literal = json.dumps(pins, ensure_ascii=False, indent=4)
 
     script = f'''#!/usr/bin/env python3
-"""自动生成的产线针床自动化测试脚本 — {dut_ir.project_name}
+"""自动生成的产线针床自动化测试脚本 — {safe_doc_project}
 
 由 eprj3-jigcraft 自动生成。支持：
   1. --backend dry-run（默认）：无硬件时执行自检并输出结构化测试报告，支持 --inject-fault short|voltage；

@@ -59,12 +59,11 @@ def extract_dut(
     output_path: str,
     project_uuid: str | None = None,
     pcb_uuid: str | None = None,
-    eda_cli: str | None = None,
     fetch_3d_heights: bool = True,
 ) -> dict[str, Any]:
     """从嘉立创EDA在线会话 ('live') 或离线 .eprj3 文件提取标准化 DutIR JSON。"""
     if source.lower() == "live":
-        client = LcedaClient.auto_detect(eda_cli)
+        client = LcedaClient.auto_detect()
         sid, opened = _open_or_reuse_session(client)
         try:
             dut = extract_from_cli(
@@ -78,7 +77,7 @@ def extract_dut(
             if opened:
                 client.close_session(sid, destroy=True)
     else:
-        dut = extract_from_eprj3(source, eda_cli_path=eda_cli)
+        dut = extract_from_eprj3(source)
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -143,12 +142,11 @@ def generate_carrier_pcb_tool(
     margin_mm: float = 8.0,
     run_autoroute: bool = True,
     outline_mode: str = "polygon",
-    eda_cli: str | None = None,
 ) -> dict[str, Any]:
     """在嘉立创EDA中生成 1:1 镜像针床测试底板 PCB 并执行严格模式 PCB_Drc 校验。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
     plan = ProbePlan.model_validate_json(Path(probe_plan_path).read_text(encoding="utf-8"))
-    client = LcedaClient.auto_detect(eda_cli)
+    client = LcedaClient.auto_detect()
     sid, opened = _open_or_reuse_session(client)
     try:
         res = generate_carrier_pcb(
@@ -221,13 +219,12 @@ def sync_dxf_tool(
     live_sync: bool = False,
     clone_name: str | None = None,
     regenerate_3d: bool = True,
-    eda_cli: str | None = None,
 ) -> dict[str, Any]:
     """执行 ECAD <-> MCAD DXF 反向同步、净距校验与可选 lceda-pro PCB 同步。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
     with contextlib.redirect_stdout(sys.stderr):
         if live_sync:
-            client = LcedaClient.auto_detect(eda_cli)
+            client = LcedaClient.auto_detect()
             sid, opened = _open_or_reuse_session(client)
             try:
                 res = sync_dxf_to_lceda(
@@ -318,7 +315,6 @@ def generate_native_shell_tool(
     margin_mm: float = 8.0,
     enclosure_inner_height_mm: float | None = None,
     validate: bool = True,
-    eda_cli: str | None = None,
 ) -> dict[str, Any]:
     """生成嘉立创EDA原生 .epcb2 3D 外壳 (SHELL + CREASE + SHELL_ENTITY) 并可选执行 format validate 校验。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
@@ -339,7 +335,7 @@ def generate_native_shell_tool(
         params=params,
         shell_type="DRAWER" if shell_type == "DRAWER" else "T&B",
         validate=validate,
-        eda_cli=eda_cli,
+        eda_cli=None,
     )
     return res.model_dump()
 

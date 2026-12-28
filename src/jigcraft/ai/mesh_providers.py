@@ -17,6 +17,11 @@ from pydantic import BaseModel, Field
 
 from jigcraft.cad.form_shell import FormShellParams, FormShellResult, generate_form_enclosure
 from jigcraft.ir.models import DutIR
+from jigcraft.net_guard import (
+    MAX_JSON_RESPONSE_BYTES,
+    MAX_MESH_DOWNLOAD_BYTES,
+    safe_urlopen,
+)
 
 MeshProviderName = Literal["replay", "file", "hunyuan_http", "tripo", "meshy"]
 
@@ -31,6 +36,7 @@ class MeshGenerationRequest(BaseModel):
     image_path: str | None = None
     mesh_path: str | None = None
     endpoint_url: str | None = None
+    allow_private_endpoint: bool = True
     up_axis: Literal["y", "z"] = "y"
     timeout_s: float = 180.0
 
@@ -77,6 +83,7 @@ def _http_json(
     payload: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
     timeout_s: float = 60.0,
+    allow_private: bool = False,
 ) -> dict[str, Any]:
     req_headers = {"Accept": "application/json", **(headers or {})}
     data = None
@@ -84,14 +91,19 @@ def _http_json(
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req_headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method="POST" if payload is not None else "GET", headers=req_headers)
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    raw, _ = safe_urlopen(req, timeout=timeout_s, max_bytes=MAX_JSON_RESPONSE_BYTES, allow_private=allow_private)
+    return json.loads(raw.decode("utf-8"))
 
 
-def _download_bytes(url: str, headers: dict[str, str] | None = None, timeout_s: float = 120.0) -> bytes:
+def _download_bytes(
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout_s: float = 120.0,
+    allow_private: bool = False,
+) -> bytes:
     req = urllib.request.Request(url, method="GET", headers=headers or {})
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return resp.read()
+    raw, _ = safe_urlopen(req, timeout=timeout_s, max_bytes=MAX_MESH_DOWNLOAD_BYTES, allow_private=allow_private)
+    return raw
 
 
 def _encode_image_b64(image_path: str | None) -> str | None:
@@ -160,15 +172,28 @@ def fetch_ai_mesh(req: MeshGenerationRequest, out_dir: Path | str) -> MeshGenera
             method="POST",
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(http_req, timeout=req.timeout_s) as resp:
-            ctype = (resp.headers.get("Content-Type") or "").lower()
-            raw = resp.read()
+        raw, resp_headers = safe_urlopen(
+            http_req,
+            timeout=req.timeout_s,
+            max_bytes=MAX_MESH_DOWNLOAD_BYTES,
+            allow_private=req.allow_private_endpoint,
+        )
+        ctype = (resp_headers.get("Content-Type") or resp_headers.get("content-type") or "").lower()
         if "json" in ctype or raw[:1] == b"{":
             meta = json.loads(raw.decode("utf-8"))
             if "glb_base64" in meta:
-                dest_glb.write_bytes(base64.b64decode(meta["glb_base64"]))
+                decoded = base64.b64decode(meta["glb_base64"])
+                if len(decoded) > MAX_MESH_DOWNLOAD_BYTES:
+                    raise ValueError(f"glb_base64 解码大小超过上限 ({MAX_MESH_DOWNLOAD_BYTES} bytes)")
+                dest_glb.write_bytes(decoded)
             elif "mesh_url" in meta:
-                dest_glb.write_bytes(_download_bytes(str(meta["mesh_url"]), timeout_s=req.timeout_s))
+                dest_glb.write_bytes(
+                    _download_bytes(
+                        str(meta["mesh_url"]),
+                        timeout_s=req.timeout_s,
+                        allow_private=req.allow_private_endpoint,
+                    )
+                )
             else:
                 raise RuntimeError(f"Hunyuan HTTP 响应缺少 glb_base64/mesh_url: {list(meta.keys())}")
         else:

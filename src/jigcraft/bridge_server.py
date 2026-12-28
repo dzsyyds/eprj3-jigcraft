@@ -62,6 +62,52 @@ _VIEWER_LOCK = threading.Lock()
 _VIEWER_BUNDLES: OrderedDict[str, dict[str, Path]] = OrderedDict()
 _VIEWER_MAX_BUNDLES = 32
 _MAX_DXF_BYTES = 10 * 1024 * 1024
+_MAX_BODY_BYTES = 48 * 1024 * 1024
+_MAX_CHUNK_HEADER_LINE = 4096
+_MAX_TRAILER_LINES = 32
+_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_ALLOWED_REMOTE_ORIGINS = frozenset(
+    {
+        "https://pro.lceda.cn",
+        "https://pro.easyeda.com",
+        "https://lceda.cn",
+        "https://easyeda.com",
+    }
+)
+
+
+class _PayloadTooLargeError(Exception):
+    """Raised when an incoming HTTP request body exceeds _MAX_BODY_BYTES."""
+
+
+def _extract_host_name(host_header: str) -> str:
+    h = (host_header or "").strip().lower()
+    if not h:
+        return ""
+    if h.startswith("["):
+        end = h.find("]")
+        if end == -1:
+            return ""
+        return h[1:end]
+    if ":" in h:
+        return h.rsplit(":", 1)[0].strip()
+    return h
+
+
+def _validate_origin(origin: str | None) -> tuple[bool, str | None]:
+    if origin is None or origin == "":
+        return True, None
+    cleaned = origin.strip()
+    if cleaned.lower() == "null":
+        return False, None
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme == "http" and host in _ALLOWED_HOSTS and not parsed.username and not parsed.password:
+        return True, cleaned
+    if cleaned in _ALLOWED_REMOTE_ORIGINS:
+        return True, cleaned
+    return False, None
 
 
 def _resolve_ui_html_path() -> Path | None:
@@ -162,7 +208,7 @@ def _snapshot_to_dut(snapshot: dict[str, Any]) -> DutIR:
 
 
 def _safe_stem(name: str) -> str:
-    cleaned = re.sub(r"[^\w.-]+", "_", name).strip("_")
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:64]
     return cleaned or "dut_pcb"
 
 
@@ -240,35 +286,75 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         te = (self.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
             chunks: list[bytes] = []
+            total = 0
             while True:
-                line = self.rfile.readline()
+                line = self.rfile.readline(_MAX_CHUNK_HEADER_LINE + 1)
                 if not line:
                     break
+                if len(line) > _MAX_CHUNK_HEADER_LINE or (not line.endswith(b"\n")):
+                    raise ValueError("chunk header line exceeds maximum length or is unterminated")
                 size_str = line.split(b";", 1)[0].strip()
                 if not size_str:
                     continue
                 size = int(size_str, 16)
+                if size < 0:
+                    raise ValueError("negative chunk size")
                 if size == 0:
-                    while True:
-                        trailer = self.rfile.readline()
+                    for _ in range(_MAX_TRAILER_LINES):
+                        trailer = self.rfile.readline(_MAX_CHUNK_HEADER_LINE + 1)
                         if not trailer or trailer in (b"\r\n", b"\n"):
                             break
                     break
+                total += size
+                if total > _MAX_BODY_BYTES:
+                    raise _PayloadTooLargeError(f"request body exceeds {_MAX_BODY_BYTES} bytes limit")
                 chunks.append(self.rfile.read(size))
-                self.rfile.readline()
+                self.rfile.readline(16)
             return b"".join(chunks)
         cl = self.headers.get("Content-Length")
         if cl is not None:
             length = int(cl or "0")
+            if length < 0:
+                raise ValueError("negative Content-Length")
+            if length > _MAX_BODY_BYTES:
+                raise _PayloadTooLargeError(f"request body exceeds {_MAX_BODY_BYTES} bytes limit")
             return self.rfile.read(length) if length > 0 else b"{}"
         return b"{}"
 
-    def _send_json(self, code: int, payload: dict[str, Any], extra_headers: dict[str, str] | None = None) -> None:
+    def _cors_headers_for_request(self) -> dict[str, str]:
+        ok, allowed_origin = _validate_origin(self.headers.get("Origin"))
+        if ok and allowed_origin:
+            return {"Access-Control-Allow-Origin": allowed_origin, "Vary": "Origin"}
+        return {}
+
+    def _guard_host_and_origin(self) -> bool:
+        host_header = self.headers.get("Host") or ""
+        if host_header:
+            host_name = _extract_host_name(host_header)
+            if host_name not in _ALLOWED_HOSTS:
+                self._send_json(403, {"ok": False, "error": "forbidden host"}, include_cors=False)
+                return False
+        origin_ok, _ = _validate_origin(self.headers.get("Origin"))
+        if not origin_ok:
+            self._send_json(403, {"ok": False, "error": "forbidden origin"}, include_cors=False)
+            return False
+        return True
+
+    def _send_json(
+        self,
+        code: int,
+        payload: dict[str, Any],
+        extra_headers: dict[str, str] | None = None,
+        *,
+        include_cors: bool = True,
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        if include_cors:
+            for k, v in self._cors_headers_for_request().items():
+                self.send_header(k, v)
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -277,12 +363,20 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_bytes(
-        self, code: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None
+        self,
+        code: int,
+        body: bytes,
+        content_type: str,
+        extra_headers: dict[str, str] | None = None,
+        *,
+        include_cors: bool = True,
     ) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        if include_cors:
+            for k, v in self._cors_headers_for_request().items():
+                self.send_header(k, v)
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -291,23 +385,36 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _resolve_out_dir(self, data: dict[str, Any], dut: DutIR, subdir: str) -> Path:
+        base_root = Path(
+            getattr(self.server, "base_out_dir", None)
+            or os.environ.get("JIGCRAFT_BRIDGE_OUT")
+            or (Path.cwd() / "jigcraft_bridge_out")
+        ).resolve()
         raw_out = data.get("output_dir")
         if raw_out:
-            p = Path(str(raw_out))
+            candidate = Path(str(raw_out))
+            resolved = (candidate if candidate.is_absolute() else (base_root / candidate)).resolve()
         else:
-            p = Path.cwd() / "jigcraft_bridge_out" / _safe_stem(dut.project_name) / subdir
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+            resolved = (base_root / _safe_stem(dut.project_name) / subdir).resolve()
+        if not resolved.is_relative_to(base_root):
+            raise ValueError("output_dir escapes bridge base output directory")
+        resolved.mkdir(parents=True, exist_ok=True)
+        return resolved
 
     def do_OPTIONS(self) -> None:
+        if not self._guard_host_and_origin():
+            return
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
+        for k, v in self._cors_headers_for_request().items():
+            self.send_header(k, v)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, j-trace-id, *")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, j-trace-id")
         self.send_header("Connection", "close")
         self.end_headers()
 
     def do_GET(self) -> None:
+        if not self._guard_host_and_origin():
+            return
         parsed_url = urlparse(self.path)
         path_only = parsed_url.path
         if path_only == "/health":
@@ -402,8 +509,16 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": f"unknown endpoint: {self.path}"})
 
     def do_POST(self) -> None:
+        if not self._guard_host_and_origin():
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})
+            return
         try:
             self._handle_post()
+        except _PayloadTooLargeError as exc:
+            self._send_json(413, {"ok": False, "error": str(exc)})
         except (ValidationError, ValueError, TypeError) as exc:
             self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
         except Exception as exc:
@@ -412,6 +527,12 @@ class _BridgeHandler(BaseHTTPRequestHandler):
     def _handle_post(self) -> None:
         try:
             raw = self._read_request_body()
+        except _PayloadTooLargeError:
+            raise
+        except Exception as exc:
+            self._send_json(400, {"ok": False, "error": f"invalid request body: {exc}"})
+            return
+        try:
             data = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception as exc:
             self._send_json(400, {"ok": False, "error": f"invalid JSON body: {exc}"})
@@ -854,10 +975,19 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             out_dir = self._resolve_out_dir(data, dut, "ai_shell")
             provider = str(data.get("provider", "replay")).lower()
             mesh_path_raw = data.get("mesh_path")
-            mesh_path_final = str(mesh_path_raw).strip() if mesh_path_raw else None
+            mesh_path_final: str | None = None
             image_path_final: str | None = None
 
             mesh_b64 = data.get("mesh_file_b64")
+            if not mesh_b64 and mesh_path_raw:
+                self._send_json(
+                    400,
+                    {"ok": False, "error": "server-side mesh_path is disabled on bridge API; upload mesh via mesh_file_b64"},
+                )
+                return
+            if provider == "file" and not mesh_b64:
+                self._send_json(400, {"ok": False, "error": "provider='file' requires mesh_file_b64 upload"})
+                return
             if mesh_b64:
                 raw_name = str(data.get("mesh_filename") or "uploaded.glb")
                 suffix = Path(raw_name).suffix.lower()
@@ -902,6 +1032,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     image_path=image_path_final,
                     mesh_path=mesh_path_final,
                     endpoint_url=str(endpoint_raw).strip() if endpoint_raw else None,
+                    allow_private_endpoint=(os.environ.get("JIGCRAFT_ALLOW_PRIVATE_ENDPOINTS", "").strip() == "1"),
                     up_axis="z" if str(data.get("up_axis", "y")).lower() == "z" else "y",
                 )
                 params = FormShellParams(
@@ -926,6 +1057,9 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 return
             try:
                 res = run_ai_prompt_to_enclosure(dut, out_dir, req, params)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": f"invalid ai-shell request: {exc}"})
+                return
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": f"ai-shell failed: {exc}"})
                 return
@@ -1150,13 +1284,27 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": f"unknown endpoint: {self.path}"})
 
 
-def create_bridge_server(host: str = "127.0.0.1", port: int = 18765) -> ThreadingHTTPServer:
+def create_bridge_server(
+    host: str = "127.0.0.1",
+    port: int = 18765,
+    *,
+    base_out_dir: str | Path | None = None,
+) -> ThreadingHTTPServer:
     """创建仅绑定本地环回地址的轻量 HTTP 桥接服务。"""
-    return ThreadingHTTPServer((host, port), _BridgeHandler)
+    srv = ThreadingHTTPServer((host, port), _BridgeHandler)
+    srv.base_out_dir = Path(  # type: ignore[attr-defined]
+        base_out_dir or os.environ.get("JIGCRAFT_BRIDGE_OUT") or (Path.cwd() / "jigcraft_bridge_out")
+    ).resolve()
+    return srv
 
 
-def run_bridge_server(host: str = "127.0.0.1", port: int = 18765) -> None:
-    srv = create_bridge_server(host, port)
+def run_bridge_server(
+    host: str = "127.0.0.1",
+    port: int = 18765,
+    *,
+    base_out_dir: str | Path | None = None,
+) -> None:
+    srv = create_bridge_server(host, port, base_out_dir=base_out_dir)
     try:
         srv.serve_forever()
     finally:

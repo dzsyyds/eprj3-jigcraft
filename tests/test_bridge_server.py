@@ -77,7 +77,7 @@ def _http_json(url: str, payload: dict | None = None) -> tuple[int, dict]:
 
 
 def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
-    srv = create_bridge_server("127.0.0.1", 0)
+    srv = create_bridge_server("127.0.0.1", 0, base_out_dir=tmp_path)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
@@ -125,7 +125,7 @@ def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
 
 def test_bridge_server_extended_endpoints(tmp_path: Path) -> None:
     """验证 /api/plan-jig、/api/panel-dft、/api/gen-shell 与 /api/ai-shell 全量闭环。"""
-    srv = create_bridge_server("127.0.0.1", 0)
+    srv = create_bridge_server("127.0.0.1", 0, base_out_dir=tmp_path)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
@@ -279,7 +279,7 @@ def test_bridge_server_validation_errors_return_400_json(tmp_path: Path) -> None
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read().decode("utf-8"))
 
-    srv = create_bridge_server("127.0.0.1", 0)
+    srv = create_bridge_server("127.0.0.1", 0, base_out_dir=tmp_path)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()

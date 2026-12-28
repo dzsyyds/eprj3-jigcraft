@@ -47,6 +47,7 @@ class CarrierPcbResult(BaseModel):
 _GEN_CARRIER_PCB_JS = r"""
 const projectUuid = ARGS.projectUuid;
 const carrierName = ARGS.carrierName;
+let dutPcbUuid = ARGS.dutPcbUuid || null;
 
 let curProj = null;
 try { curProj = await eda.dmt_Project.getCurrentProjectInfo(); } catch (_) {}
@@ -54,11 +55,20 @@ if (projectUuid && (!curProj || curProj.uuid !== projectUuid)) {
   await eda.dmt_Project.openProject(projectUuid);
   await eda.dmt_Project.waitForReady(projectUuid, 60000);
 }
+if (!dutPcbUuid) {
+  try {
+    const curPcb = await eda.dmt_Pcb.getCurrentPcbInfo();
+    if (curPcb && curPcb.uuid) dutPcbUuid = curPcb.uuid;
+  } catch (_) {}
+}
 
 // 清理同名旧底板 PCB，绝不触碰原 DUT PCB
 const existingPcbs = await eda.dmt_Pcb.getAllPcbsInfo();
 for (const p of existingPcbs || []) {
   if (p.name === carrierName) {
+    if (dutPcbUuid && p.uuid === dutPcbUuid) {
+      throw new Error(`REFUSE_DELETE_DUT_PCB: 拒绝删除原 DUT PCB (${carrierName})`);
+    }
     await eda.dmt_Pcb.deletePcb(p.uuid);
     await eda.dmt_Project.waitForReady(projectUuid, 60000);
   }
@@ -491,6 +501,7 @@ def prepare_carrier_pcb_args(
     silkscreen_specs = build_carrier_silkscreen_specs(dut_ir, probe_plan, geom)
     args: dict[str, Any] = {
         "projectUuid": dut_ir.project_uuid,
+        "dutPcbUuid": dut_ir.pcb_uuid,
         "carrierName": name,
         "outlineMil": geom["outline_rect_mil"],
         "outlinePolyFlat": geom["outline_poly_flat"] if outline_mode == "polygon" else [],

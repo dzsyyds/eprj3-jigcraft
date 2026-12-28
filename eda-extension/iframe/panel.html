@@ -2284,11 +2284,19 @@
         holeDiameter: v.getState_HoleDiameter(),
         tentedBottom: true,
       }));
+      let pcbUuid = null;
+      try {
+        if (api.dmt_Pcb && typeof api.dmt_Pcb.getCurrentPcbInfo === 'function') {
+          const pcbInfo = await api.dmt_Pcb.getCurrentPcbInfo();
+          if (pcbInfo && pcbInfo.uuid) pcbUuid = pcbInfo.uuid;
+        }
+      } catch {}
       return {
         schemaVersion: '1.0.0',
         sourceExtension: 'eprj3-jigcraft-companion@0.5.0',
         projectName: projInfo.friendlyName || projInfo.name || 'dut_pcb',
         projectUuid: projInfo.uuid,
+        pcbUuid,
         outlines,
         components,
         pads,
@@ -2361,15 +2369,22 @@
         return window.JigCraftViewer3D;
       }
       if (!viewer3dLoadingPromise) {
-        viewer3dLoadingPromise = (async () => {
-          const code = await fetchRemoteText(`/ui/viewer3d.js?t=${Date.now()}`);
-          const fn = new Function(code);
-          fn();
-          if (!window.JigCraftViewer3D) {
-            throw new Error('viewer3d.bundle.js 加载后未注册 JigCraftViewer3D');
-          }
-          return window.JigCraftViewer3D;
-        })().catch(err => {
+        viewer3dLoadingPromise = new Promise((resolve, reject) => {
+          const isStandalonePreview = window.location && window.location.origin === BRIDGE_BASE;
+          const src = isStandalonePreview ? `${BRIDGE_BASE}/ui/viewer3d.js` : './viewer3d.bundle.js';
+          const script = document.createElement('script');
+          script.src = src;
+          script.async = true;
+          script.onload = () => {
+            if (window.JigCraftViewer3D && typeof window.JigCraftViewer3D.createViewer === 'function') {
+              resolve(window.JigCraftViewer3D);
+            } else {
+              reject(new Error('viewer3d.bundle.js 加载后未注册 JigCraftViewer3D'));
+            }
+          };
+          script.onerror = () => reject(new Error(`无法加载本地 3D 查看器脚本: ${src}`));
+          document.head.appendChild(script);
+        }).catch(err => {
           viewer3dLoadingPromise = null;
           throw err;
         });
@@ -3063,11 +3078,21 @@
     async function createCarrierPcbInEda(api, args) {
       let curProj = null;
       try { curProj = await api.dmt_Project.getCurrentProjectInfo(); } catch {}
+      let curPcb = null;
+      try {
+        if (api.dmt_Pcb && typeof api.dmt_Pcb.getCurrentPcbInfo === 'function') {
+          curPcb = await api.dmt_Pcb.getCurrentPcbInfo();
+        }
+      } catch {}
       const projectUuid = args.projectUuid || (curProj && curProj.uuid) || '';
+      const dutPcbUuid = args.dutPcbUuid || (curPcb && curPcb.uuid) || '';
       const carrierName = args.carrierName;
       const existingPcbs = await api.dmt_Pcb.getAllPcbsInfo();
       for (const p of existingPcbs || []) {
         if (p.name === carrierName) {
+          if (dutPcbUuid && p.uuid === dutPcbUuid) {
+            throw new Error(`REFUSE_DELETE_DUT_PCB: 拒绝删除原 DUT PCB (${carrierName})`);
+          }
           await api.dmt_Pcb.deletePcb(p.uuid);
           if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
         }
@@ -3412,7 +3437,6 @@
         provider: state.aiUploadMeshB64 ? 'file' : $('aiProvider').value,
         up_axis: $('aiUpAxis').value,
         prompt: $('aiPrompt').value,
-        mesh_path: $('aiMeshPath').value.trim() || null,
         endpoint_url: $('aiEndpoint').value.trim() || null,
         rotate_z_deg: Number($('aiRotateZ').value || 0),
         scale: $('aiScale').value ? Number($('aiScale').value) : null,
@@ -3591,10 +3615,20 @@
       }
       let curProj = null;
       try { curProj = await api.dmt_Project.getCurrentProjectInfo(); } catch {}
+      let curPcb = null;
+      try {
+        if (api.dmt_Pcb && typeof api.dmt_Pcb.getCurrentPcbInfo === 'function') {
+          curPcb = await api.dmt_Pcb.getCurrentPcbInfo();
+        }
+      } catch {}
       const projectUuid = args.projectUuid || (curProj && curProj.uuid) || '';
+      const dutPcbUuid = args.dutPcbUuid || (curPcb && curPcb.uuid) || '';
       const existing = await api.dmt_Pcb.getAllPcbsInfo();
       for (const p of existing || []) {
         if (p.name === args.pcbName) {
+          if (dutPcbUuid && p.uuid === dutPcbUuid) {
+            throw new Error(`REFUSE_DELETE_DUT_PCB: 拒绝删除原 DUT PCB (${args.pcbName})`);
+          }
           await api.dmt_Pcb.deletePcb(p.uuid);
           if (projectUuid) await api.dmt_Project.waitForReady(projectUuid, 60000);
         }
@@ -3674,8 +3708,9 @@
     }
 
     async function bootWithHotReload() {
-      const skipHot = window.__JIGCRAFT_HOT_LOADED__ || (window.location.search || '').includes('nohot=1');
-      if (!skipHot) {
+      const search = window.location.search || '';
+      const allowHot = search.includes('dev_hot=1') && !window.__JIGCRAFT_HOT_LOADED__;
+      if (allowHot) {
         try {
           const remoteHtml = await fetchRemoteUiHtml();
           const parsed = new DOMParser().parseFromString(remoteHtml, 'text/html');

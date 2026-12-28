@@ -62,8 +62,10 @@ def test_fetch_ai_mesh_mocked_providers(tmp_path: Path, monkeypatch: pytest.Monk
         def __exit__(self, *args: object) -> None:
             return None
 
+    import ipaddress
+
     # 1) hunyuan_http returning raw binary .glb
-    with mock.patch("urllib.request.urlopen", return_value=_FakeResp(glb_bytes, "model/gltf-binary")):
+    with mock.patch("urllib.request.OpenerDirector.open", return_value=_FakeResp(glb_bytes, "model/gltf-binary")):
         res_h = fetch_ai_mesh(
             MeshGenerationRequest(
                 provider="hunyuan_http",
@@ -75,6 +77,7 @@ def test_fetch_ai_mesh_mocked_providers(tmp_path: Path, monkeypatch: pytest.Monk
         assert Path(res_h.mesh_path).exists()
         assert res_h.watertight_raw is True
 
+    fake_public_ips = [ipaddress.ip_address("93.184.216.34")]
     # 2) tripo create -> poll -> download
     monkeypatch.setenv("TRIPO_API_KEY", "dummy-tripo")
     tripo_seq = [
@@ -82,7 +85,10 @@ def test_fetch_ai_mesh_mocked_providers(tmp_path: Path, monkeypatch: pytest.Monk
         _FakeResp(json.dumps({"data": {"status": "success", "output": {"model": "https://cdn.example/m.glb"}}}).encode("utf-8")),
         _FakeResp(glb_bytes, "model/gltf-binary"),
     ]
-    with mock.patch("urllib.request.urlopen", side_effect=tripo_seq):
+    with (
+        mock.patch("jigcraft.net_guard._resolve_host_ips", return_value=fake_public_ips),
+        mock.patch("urllib.request.OpenerDirector.open", side_effect=tripo_seq),
+    ):
         res_t = fetch_ai_mesh(MeshGenerationRequest(provider="tripo", prompt="robot"), tmp_path / "tripo")
         assert res_t.provider == "tripo"
         assert res_t.faces_raw > 0
@@ -94,7 +100,10 @@ def test_fetch_ai_mesh_mocked_providers(tmp_path: Path, monkeypatch: pytest.Monk
         _FakeResp(json.dumps({"status": "SUCCEEDED", "model_urls": {"glb": "https://cdn.example/m2.glb"}}).encode("utf-8")),
         _FakeResp(glb_bytes, "model/gltf-binary"),
     ]
-    with mock.patch("urllib.request.urlopen", side_effect=meshy_seq):
+    with (
+        mock.patch("jigcraft.net_guard._resolve_host_ips", return_value=fake_public_ips),
+        mock.patch("urllib.request.OpenerDirector.open", side_effect=meshy_seq),
+    ):
         res_m = fetch_ai_mesh(MeshGenerationRequest(provider="meshy", prompt="robot"), tmp_path / "meshy")
         assert res_m.provider == "meshy"
         assert res_m.faces_raw > 0
