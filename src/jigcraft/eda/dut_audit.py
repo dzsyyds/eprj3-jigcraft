@@ -54,6 +54,7 @@ class DutAuditReport(BaseModel):
     error_count: int
     warning_count: int
     findings: list[AuditFinding] = Field(default_factory=list)
+    uncertain_components: list[dict[str, object]] = Field(default_factory=list)
 
 
 def classify_connector(
@@ -245,10 +246,31 @@ def audit_dut(
 
     error_count = sum(1 for f in findings if f.severity == "error")
     warning_count = sum(1 for f in findings if f.severity == "warning")
+    uncertain_components: list[dict[str, object]] = []
+    for comp in dut_ir.components:
+        if comp.height_source == "default_fallback" or comp.semantic_role in {
+            "header",
+            "shield",
+            "fpc",
+            "led",
+        }:
+            uncertain_components.append(
+                {
+                    "designator": comp.designator,
+                    "name": comp.name,
+                    "footprint": comp.footprint,
+                    "side": comp.side,
+                    "height_mm": round(float(comp.height_mm), 2),
+                    "height_source": comp.height_source,
+                    "semantic_role": comp.semantic_role,
+                    "keepout_action": comp.keepout_action,
+                }
+            )
     return DutAuditReport(
         project_name=dut_ir.project_name,
         passed=(error_count == 0),
         error_count=error_count,
         warning_count=warning_count,
         findings=findings,
+        uncertain_components=uncertain_components,
     )

@@ -120,13 +120,13 @@ def _extrude_rect(cx: float, cy: float, w: float, h: float, z_bot: float, z_top:
 
 
 def _build_keepout_part(dut_ir: DutIR, feat: PcbFeatureSummary, params: FormShellParams) -> bd.Part:
-    """构建精确的 PCB 本体 + 全部器件包络避让实体，确保装配干涉为 0.000 mm3。"""
-    from shapely.geometry import Polygon as ShapelyPolygon
+    """构建精确的 PCB 本体（支持内镂空 cutouts_mm）+ 双面器件包络避让实体。"""
+    from jigcraft.cad.interference import board_shapely_polygon
 
-    poly = ShapelyPolygon(dut_ir.outline.points_mm)
-    if not poly.is_valid:
-        poly = poly.buffer(0)
+    poly = board_shapely_polygon(dut_ir)
     fit_poly = poly.buffer(params.pcb_fit_mm)
+    if hasattr(fit_poly, "geoms"):
+        fit_poly = max(fit_poly.geoms, key=lambda g: g.area)
     pts = [(float(x), float(y)) for x, y in fit_poly.exterior.coords]
 
     with BuildPart() as kp:
@@ -832,12 +832,63 @@ def build_parametric_form_shell(
                 vx, vy + i * 3.6, vent_len, 1.6, 0.7, z_ceil - 0.3, max(z_top, z_top_eff) + 6.0
             )
 
+    # v0.8.0 语义级器件避让：top_cutout (如立式排针顶开窗)、side_slot (如 FPC 边沿扁平出线槽)
+    d_min_x, d_min_y, d_max_x, d_max_y = feat.bbox_mm
+    for comp in dut_ir.components:
+        if comp.bbox_mm is None:
+            continue
+        bx0, by0, bx1, by1 = comp.bbox_mm
+        ccx, ccy = (bx0 + bx1) * 0.5, (by0 + by1) * 0.5
+        cw, ch = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+        if comp.keepout_action == "top_cutout":
+            try:
+                top_part = top_part - _extrude_rect(
+                    ccx, ccy, cw + 1.0, ch + 1.0, z_ceil - 0.5, max(z_top, z_top_eff) + 6.0
+                )
+            except Exception:
+                pass
+        elif comp.keepout_action == "side_slot":
+            dists = {
+                "left": (abs(bx0 - d_min_x), -1.0, 0.0),
+                "right": (abs(d_max_x - bx1), 1.0, 0.0),
+                "bottom": (abs(by0 - d_min_y), 0.0, -1.0),
+                "top": (abs(d_max_y - by1), 0.0, 1.0),
+            }
+            _, nx, ny = min(dists.values(), key=lambda t: t[0])
+            slot_h = max(2.2, float(comp.height_mm) + 0.8)
+            slot_w = max(cw, ch) + 1.4
+            ang = math.degrees(math.atan2(ny, nx))
+            try:
+                with BuildPart() as fpc_slot:
+                    with Locations((ccx, ccy, feat.thickness_mm - 0.1)):
+                        with Locations(Rotation(0, 0, ang)):
+                            Box(
+                                cut_span,
+                                slot_w,
+                                slot_h,
+                                align=(Align.MIN, Align.CENTER, Align.MIN),
+                                mode=Mode.ADD,
+                            )
+                top_part = top_part - fpc_slot.part
+                bot_part = bot_part - fpc_slot.part
+            except Exception:
+                pass
+
     # 侧插接口开孔隧道（最后扣除，保证外部耳罩/装饰件绝不挡住 Type-C / 开关）
     for tunnel in _build_port_tunnel_parts(feat, cut_span):
         top_part = top_part - tunnel
         bot_part = bot_part - tunnel
 
-    # 四角紧固结构（pin / m2_insert / m3_screw / snap_fit）
+    # 四角紧固结构（pin / m2_insert / m3_screw / snap_fit），尊重 shield/no_snap 禁区
+    no_snap_boxes = [
+        (c.bbox_mm[0] - 1.5, c.bbox_mm[1] - 1.5, c.bbox_mm[2] + 1.5, c.bbox_mm[3] + 1.5)
+        for c in dut_ir.components
+        if c.bbox_mm is not None and (c.semantic_role == "shield" or c.keepout_action == "no_snap")
+    ]
+
+    def _in_no_snap(x: float, y: float) -> bool:
+        return any(ax0 <= x <= ax1 and ay0 <= y <= ay1 for ax0, ay0, ax1, ay1 in no_snap_boxes)
+
     fk = params.fastener_type
     fastener_spec: FastenerSpec
     if fk == "m2_insert":
@@ -878,14 +929,15 @@ def build_parametric_form_shell(
             kind="m3_screw", locations_mm=corner_holes, hole_diameter_mm=4.0, boss_outer_diameter_mm=6.6, depth_mm=round(bot_depth, 2)
         )
     elif fk == "snap_fit":
-        for hx, hy in corner_holes:
+        active_snap_locs = [(hx, hy) for hx, hy in corner_holes if not _in_no_snap(hx, hy)]
+        for hx, hy in active_snap_locs:
             tab = _extrude_rect(hx, hy, 3.6, 1.2, z_split - 0.2, z_split + 3.0)
             lip = _extrude_rect(hx, hy + 0.25, 3.6, 1.65, z_split + 2.1, z_split + 2.9)
             bot_part = (bot_part + tab + lip) - keepout
             pocket = _extrude_rect(hx, hy + 0.1, 4.1, 2.2, z_split - 0.2, z_split + 3.4)
             top_part = (top_part - pocket) - keepout
         fastener_spec = FastenerSpec(
-            kind="snap_fit", locations_mm=corner_holes, hole_diameter_mm=2.2, boss_outer_diameter_mm=3.6, depth_mm=3.2
+            kind="snap_fit", locations_mm=active_snap_locs, hole_diameter_mm=2.2, boss_outer_diameter_mm=3.6, depth_mm=3.2
         )
     else:
         for hx, hy in corner_holes:
@@ -905,6 +957,85 @@ def build_parametric_form_shell(
         fastener_spec = FastenerSpec(
             kind="pin", locations_mm=corner_holes, hole_diameter_mm=3.1, boss_outer_diameter_mm=5.6, depth_mm=round(z_top - z_bot, 2)
         )
+
+    # v0.8.0 产线级结构特征插件（全部默认关闭，按需独立开关）
+    feature_meta: dict[str, Any] = {}
+    battery_door_stl_path: str | None = None
+    recipe_ref = params.custom_recipe
+    use_oring = bool(params.oring_seal_groove or (recipe_ref and recipe_ref.oring_seal_groove))
+    use_batt = bool(params.battery_door or (recipe_ref and recipe_ref.battery_door))
+    use_led_tubes = bool(params.led_light_tubes or (recipe_ref and recipe_ref.led_light_tubes))
+    use_vent_pro = bool(params.vent_grille_pro or (recipe_ref and recipe_ref.vent_grille_pro))
+    engrave_txt = params.top_engrave_text or (recipe_ref.top_engrave_text if recipe_ref else "")
+    svg_polys = params.logo_svg_polylines or (recipe_ref.logo_svg_polylines if recipe_ref else None)
+    if use_oring or use_batt or use_led_tubes or use_vent_pro or svg_polys:
+        from jigcraft.cad.interference import board_shapely_polygon
+        from jigcraft.cad.shell_features import (
+            apply_battery_door,
+            apply_engrave_feature,
+            apply_led_light_tubes,
+            apply_oring_seal_groove,
+            apply_vent_grille,
+        )
+
+        if use_oring:
+            oring_cs = float(params.oring_cs_mm if params.oring_seal_groove else recipe_ref.oring_cs_mm)
+            oring_comp = float(
+                params.oring_compression_pct if params.oring_seal_groove else recipe_ref.oring_compression_pct
+            )
+            flange_poly = board_shapely_polygon(dut_ir).buffer(max(3.0, wall + params.pcb_fit_mm + 1.2))
+            if hasattr(flange_poly, "geoms"):
+                flange_poly = max(flange_poly.geoms, key=lambda g: g.area)
+            bot_part, top_part, oring_meta = apply_oring_seal_groove(
+                bot_part, top_part, flange_poly, z_split, cs_mm=oring_cs, compression_pct=oring_comp
+            )
+            feature_meta["oring"] = oring_meta
+
+        if use_batt:
+            bw_door = float(params.battery_door_width_mm if params.battery_door else recipe_ref.battery_door_width_mm)
+            bh_door = float(params.battery_door_height_mm if params.battery_door else recipe_ref.battery_door_height_mm)
+            bot_part, door_part, batt_meta = apply_battery_door(
+                bot_part, dut_ir, z_bot, wall, door_width_mm=bw_door, door_height_mm=bh_door
+            )
+            feature_meta["battery_door"] = batt_meta
+            if door_part is not None:
+                door_stl = out_dir / "battery_door.stl"
+                export_stl(door_part, str(door_stl), tolerance=0.02, angular_tolerance=0.12)
+                battery_door_stl_path = str(door_stl)
+
+        if use_led_tubes:
+            top_part, tube_meta = apply_led_light_tubes(
+                top_part,
+                dut_ir,
+                z_ceil,
+                z_top,
+                dia_mm=params.light_tube_dia_mm,
+                lens_mm=params.light_tube_lens_mm,
+            )
+            feature_meta["led_light_tubes"] = tube_meta
+
+        if use_vent_pro:
+            avoid = [(hx - 3.6, hy - 3.6, hx + 3.6, hy + 3.6) for hx, hy in corner_holes]
+            for l in feat.leds:
+                avoid.append((l.x_mm - 2.8, l.y_mm - 2.8, l.x_mm + 2.8, l.y_mm + 2.8))
+            vpat = params.vent_pattern if params.vent_grille_pro else recipe_ref.vent_pattern
+            top_part, vent_meta = apply_vent_grille(
+                top_part, dut_ir, z_ceil, z_top, avoid_zones=avoid, pattern=vpat
+            )
+            feature_meta["vent_grille_pro"] = vent_meta
+
+        if svg_polys or (engrave_txt and params.top_engrave_text):
+            eng_depth = float(params.engrave_depth_mm if params.top_engrave_text else (recipe_ref.engrave_depth_mm if recipe_ref else 0.4))
+            top_part, eng_meta = apply_engrave_feature(
+                top_part,
+                engrave_txt if params.top_engrave_text else "",
+                svg_polys,
+                z_ceil,
+                z_top,
+                safe_center=(feat.cx, feat.cy),
+                depth_mm=eng_depth,
+            )
+            feature_meta["engrave"] = eng_meta
 
     bot_step = out_dir / "bottom_shell.step"
     top_step = out_dir / "top_shell.step"
@@ -953,6 +1084,8 @@ def build_parametric_form_shell(
         fasteners=fastener_spec,
         alignment_pins_mm=corner_holes,
         warnings=list(feat.port_issues),
+        battery_door_stl=battery_door_stl_path,
+        feature_meta=feature_meta,
     )
 
 
@@ -1277,16 +1410,31 @@ def generate_form_enclosure(
     output_dir: str | Path,
     params: FormShellParams | None = None,
     custom_outer_solid: bd.Part | None = None,
+    progress_cb: Any = None,
+    cancel_event: Any = None,
 ) -> FormShellResult:
-    """统一入口：生成参数化异形外壳或自定义 3D 网格外壳 + 可选两片式翻模模具 + 干涉核验 + 渲染图。"""
+    """统一入口：生成参数化异形外壳或自定义 3D 网格外壳 + 可选两片式翻模模具 + 干涉核验 + 爆炸图/BOM。"""
     p = params or FormShellParams()
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    def _tick(stage: str, pct: int, msg: str) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            from jigcraft.job_manager import JobCancelledError
+
+            raise JobCancelledError("任务已中止")
+        if progress_cb is not None:
+            progress_cb(stage, pct, msg)
+
+    _tick("build_shell", 25, "正在构建外壳几何主体与特征…")
     if p.mesh_path and custom_outer_solid is None:
         res = build_mesh_enclosure(dut_ir, p.mesh_path, out_dir, p)
+        res.boolean_engine = "manifold3d"
     else:
         res = build_parametric_form_shell(dut_ir, out_dir, p, custom_outer_solid=custom_outer_solid)
+        res.boolean_engine = "build123d"
+
+    _tick("interference_check", 65, "正在执行 3D 干涉与拔模核验…")
 
     if p.export_hybrid_step and res.mode == "custom_mesh":
         from jigcraft.cad.hybrid_step import export_hybrid_assembly_step
@@ -1389,8 +1537,40 @@ def generate_form_enclosure(
         and report.passed
     )
 
+    _tick("render", 85, "正在渲染预览图、装配爆炸图与机械 BOM…")
     preview_path = render_form_preview_png(dut_ir, res, out_dir / "form_preview.png")
     res.preview_png = preview_path
+
+    # v0.8.0: 始终输出装配爆炸图与机械结构 BOM（Markdown + SA-04 公式中和 CSV）
+    try:
+        from jigcraft.cad.interference import _build_dut_pcb_mesh
+        from jigcraft.cad.shell_features import generate_mechanical_bom, render_exploded_view_png
+
+        bm_e = trimesh.load(res.bottom_shell_stl, force="mesh")
+        tm_e = trimesh.load(res.top_shell_stl, force="mesh")
+        pcb_e = _build_dut_pcb_mesh(dut_ir)
+        exp_parts: list[tuple[str, trimesh.Trimesh, tuple[int, int, int], float]] = [
+            ("底壳 (Bottom)", bm_e, (71, 85, 105), -25.0),
+            ("PCB (DUT)", pcb_e, (16, 185, 129), 0.0),
+            ("顶盖 (Top)", tm_e, (59, 130, 246), 25.0),
+        ]
+        bom_parts: list[tuple[str, trimesh.Trimesh]] = [
+            ("bottom_shell", bm_e),
+            ("top_shell", tm_e),
+        ]
+        if res.battery_door_stl and Path(res.battery_door_stl).exists():
+            door_e = trimesh.load(res.battery_door_stl, force="mesh")
+            exp_parts.append(("电池仓盖", door_e, (245, 158, 11), -45.0))
+            bom_parts.append(("battery_door", door_e))
+        res.exploded_view_png = render_exploded_view_png(exp_parts, out_dir / "exploded_view.png")
+        md_p, csv_p, bom_rows = generate_mechanical_bom(
+            dut_ir, p.fastener_type, res.feature_meta, bom_parts, out_dir
+        )
+        res.mechanical_bom_md = md_p
+        res.mechanical_bom_csv = csv_p
+        res.mechanical_bom = bom_rows
+    except Exception as exc:
+        res.warnings.append(f"exploded_view/bom skipped: {exc}")
 
     (out_dir / "form_result.json").write_text(res.model_dump_json(indent=2), encoding="utf-8")
     return res

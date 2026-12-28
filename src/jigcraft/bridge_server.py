@@ -25,20 +25,23 @@ from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import _build_component_mesh, _build_dut_pcb_mesh, check_interference
 from jigcraft.cad.sw_export import export_solidworks_bundle
-from jigcraft.eda.carrier_pcb import prepare_carrier_pcb_args
+from jigcraft.eda.carrier_pcb import export_carrier_fab_pack, prepare_carrier_pcb_args
 from jigcraft.eda.dut_audit import audit_dut
 from jigcraft.eda.dxf_sync import prepare_dxf_clone_args, sync_dxf_to_lceda
-from jigcraft.eda.extractor import extract_from_snapshot_json
-from jigcraft.eda.lceda_client import LcedaCliError
+from jigcraft.eda.extractor import apply_component_overrides, extract_from_snapshot_json
+from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError
 from jigcraft.eda.native_shell import export_native_shell_epcb2
-from jigcraft.ir.models import DutIR
+from jigcraft.ir.models import ComponentOverride, DutIR
+from jigcraft.job_manager import JobManager
 from jigcraft.report.html_report import generate_html_report
 from jigcraft.report.test_script_gen import export_pinout_json, generate_test_script
 from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.7.1"
+BRIDGE_VERSION = "0.8.0"
+API_VERSION = 2
+MIN_EXTENSION_VERSION = "0.7.1"
 _ENDPOINTS = [
     "/health",
     "/ui",
@@ -47,8 +50,10 @@ _ENDPOINTS = [
     "/api/viewer-mesh",
     "/api/inspect",
     "/api/audit",
+    "/api/component-overrides",
     "/api/plan-jig",
     "/api/plan-carrier-pcb",
+    "/api/export-carrier-fab",
     "/api/panel-dft",
     "/api/parse-recipe",
     "/api/gen-form",
@@ -56,7 +61,42 @@ _ENDPOINTS = [
     "/api/ai-shell",
     "/api/ai-codegen",
     "/api/sync-dxf",
+    "/api/jobs",
+    "/api/jobs/{id}",
+    "/api/jobs/{id}/events",
+    "/api/jobs/{id}/cancel",
+    "/api/jobs/{id}/thumb",
 ]
+
+
+def _parse_semver(raw: str | None) -> tuple[int, int, int] | None:
+    if not raw:
+        return None
+    m = re.match(r"^\s*v?(\d+)\.(\d+)\.(\d+)", str(raw))
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _ext_version_upgrade_error(raw_ver: str | None) -> dict[str, Any] | None:
+    """若请求显式携带过旧的 X-JigCraft-Ext-Version，返回 426 升级提示载荷；未携带则放行。"""
+    if not raw_ver or not raw_ver.strip():
+        return None
+    parsed = _parse_semver(raw_ver)
+    min_parsed = _parse_semver(MIN_EXTENSION_VERSION)
+    if parsed is None or min_parsed is None:
+        return None
+    if parsed < min_parsed:
+        return {
+            "ok": False,
+            "code": "UPGRADE_REQUIRED",
+            "current_version": raw_ver.strip(),
+            "min_extension_version": MIN_EXTENSION_VERSION,
+            "bridge_version": BRIDGE_VERSION,
+            "api_version": API_VERSION,
+            "message": f"当前扩展版本 ({raw_ver.strip()}) 过旧，请升级至 v{BRIDGE_VERSION}（最低要求 v{MIN_EXTENSION_VERSION}）",
+        }
+    return None
 
 _VIEWER_LOCK = threading.Lock()
 _VIEWER_BUNDLES: OrderedDict[str, dict[str, Path]] = OrderedDict()
@@ -194,7 +234,7 @@ def _register_viewer_bundle(
 _ALLOWED_MESH_EXTS = {".glb", ".gltf", ".stl", ".obj", ".3mf"}
 _ALLOWED_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 _MAX_UPLOAD_BYTES = 30 * 1024 * 1024
-_ARTIFACT_EXTS = {".stl", ".step", ".stp", ".epcb2", ".svg", ".png", ".json", ".py", ".html", ".3mf"}
+_ARTIFACT_EXTS = {".stl", ".step", ".stp", ".epcb2", ".svg", ".png", ".json", ".py", ".html", ".3mf", ".csv", ".md", ".zip"}
 
 
 def _snapshot_to_dut(snapshot: dict[str, Any]) -> DutIR:
@@ -408,15 +448,60 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         for k, v in self._cors_headers_for_request().items():
             self.send_header(k, v)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, j-trace-id")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, j-trace-id, X-JigCraft-Ext-Version")
         self.send_header("Connection", "close")
         self.end_headers()
+
+    def _base_out_root(self) -> Path:
+        return Path(
+            getattr(self.server, "base_out_dir", None)
+            or os.environ.get("JIGCRAFT_BRIDGE_OUT")
+            or (Path.cwd() / "jigcraft_bridge_out")
+        ).resolve()
+
+    def _get_job_manager(self) -> JobManager:
+        jm = getattr(self.server, "job_manager", None)
+        if jm is None:
+            jm = JobManager(self._base_out_root(), max_workers=2)
+            self.server.job_manager = jm  # type: ignore[attr-defined]
+        return jm
+
+    def _overrides_file(self, project_key: str) -> Path:
+        ov_dir = (self._base_out_root() / "_overrides").resolve()
+        ov_dir.mkdir(parents=True, exist_ok=True)
+        return ov_dir / f"{_safe_stem(project_key)}.json"
+
+    def _load_overrides(self, project_key: str) -> list[dict[str, Any]]:
+        fp = self._overrides_file(project_key)
+        if not fp.exists():
+            return []
+        try:
+            raw = json.loads(fp.read_text(encoding="utf-8"))
+            return list(raw.get("overrides") or []) if isinstance(raw, dict) else []
+        except Exception:
+            return []
+
+    def _save_overrides(self, project_key: str, overrides: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        validated = [ComponentOverride.model_validate(o).model_dump() for o in overrides]
+        fp = self._overrides_file(project_key)
+        fp.write_text(json.dumps({"project": project_key, "overrides": validated}, ensure_ascii=False, indent=2), encoding="utf-8")
+        return validated
+
+    def _check_version_gate(self, path_only: str) -> bool:
+        if path_only.startswith("/api/"):
+            err = _ext_version_upgrade_error(self.headers.get("X-JigCraft-Ext-Version"))
+            if err is not None:
+                self._send_json(426, err)
+                return False
+        return True
 
     def do_GET(self) -> None:
         if not self._guard_host_and_origin():
             return
         parsed_url = urlparse(self.path)
         path_only = parsed_url.path
+        if not self._check_version_gate(path_only):
+            return
         if path_only == "/health":
             self._send_json(
                 200,
@@ -424,6 +509,9 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "service": "eprj3-jigcraft",
                     "version": BRIDGE_VERSION,
+                    "bridge_version": BRIDGE_VERSION,
+                    "api_version": API_VERSION,
+                    "min_extension_version": MIN_EXTENSION_VERSION,
                     "endpoints": _ENDPOINTS,
                 },
             )
@@ -437,10 +525,85 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             digest = hashlib.sha256(raw).hexdigest()[:16]
             self._send_json(
                 200,
-                {"ok": True, "version": BRIDGE_VERSION, "sha256": digest, "bytes": len(raw)},
+                {
+                    "ok": True,
+                    "version": BRIDGE_VERSION,
+                    "bridge_version": BRIDGE_VERSION,
+                    "api_version": API_VERSION,
+                    "min_extension_version": MIN_EXTENSION_VERSION,
+                    "sha256": digest,
+                    "bytes": len(raw),
+                },
                 extra_headers={"Cache-Control": "no-store"},
             )
             return
+        if path_only == "/api/component-overrides":
+            qs = parse_qs(parsed_url.query)
+            project_key = (qs.get("project") or [""])[0].strip()
+            self._send_json(
+                200,
+                {"ok": True, "project": project_key, "overrides": self._load_overrides(project_key) if project_key else []},
+            )
+            return
+        if path_only == "/api/jobs":
+            jm = self._get_job_manager()
+            self._send_json(200, {"ok": True, "jobs": jm.list_jobs()})
+            return
+        if path_only.startswith("/api/jobs/"):
+            rest = path_only[len("/api/jobs/") :].strip("/")
+            parts = rest.split("/")
+            job_id = parts[0] if parts else ""
+            if not re.match(r"^[A-Za-z0-9_-]{4,64}$", job_id):
+                self._send_json(400, {"ok": False, "error": "invalid job_id"})
+                return
+            jm = self._get_job_manager()
+            if len(parts) == 1:
+                job = jm.get_job(job_id, include_result=True)
+                if job is None:
+                    self._send_json(404, {"ok": False, "error": "job not found"})
+                    return
+                self._send_json(200, {"ok": True, "job": job})
+                return
+            if len(parts) == 2 and parts[1] == "thumb":
+                thumb = jm.get_thumbnail_path(job_id)
+                if thumb is None:
+                    self._send_json(404, {"ok": False, "error": "thumbnail not found"})
+                    return
+                self._send_bytes(200, thumb.read_bytes(), "image/png", extra_headers={"Cache-Control": "no-store"})
+                return
+            if len(parts) == 2 and parts[1] == "events":
+                sub_q = jm.subscribe(job_id)
+                if sub_q is None:
+                    self._send_json(404, {"ok": False, "error": "job not found"})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                for k, v in self._cors_headers_for_request().items():
+                    self.send_header(k, v)
+                self.end_headers()
+                try:
+                    import queue as _q
+
+                    while True:
+                        try:
+                            pkt = sub_q.get(timeout=10.0)
+                        except _q.Empty:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                            continue
+                        if pkt is None:
+                            break
+                        ev_name = str(pkt.get("event") or "progress")
+                        payload = json.dumps(pkt.get("data") or {}, ensure_ascii=False)
+                        self.wfile.write(f"event: {ev_name}\ndata: {payload}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    jm.unsubscribe(job_id, sub_q)
+                return
         if path_only == "/ui":
             ui_path = _resolve_ui_html_path()
             if ui_path is None:
@@ -459,7 +622,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 },
             )
             return
-        if path_only == "/ui/viewer3d.js":
+        if path_only in {"/ui/viewer3d.js", "/viewer3d.bundle.js"}:
             js_path = _resolve_viewer3d_js_path()
             if js_path is None:
                 self._send_json(404, {"ok": False, "error": "viewer3d.bundle.js not found"})
@@ -511,6 +674,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._guard_host_and_origin():
             return
+        if not self._check_version_gate(urlparse(self.path).path):
+            return
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if ctype != "application/json":
             self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})
@@ -536,6 +701,270 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             data = json.loads(raw.decode("utf-8")) if raw else {}
         except Exception as exc:
             self._send_json(400, {"ok": False, "error": f"invalid JSON body: {exc}"})
+            return
+
+        if self.path.startswith("/api/jobs/") and self.path.endswith("/cancel"):
+            job_id = self.path[len("/api/jobs/") : -len("/cancel")].strip("/")
+            jm = self._get_job_manager()
+            cancelled = jm.cancel(job_id)
+            if cancelled is None:
+                self._send_json(404, {"ok": False, "error": "job not found"})
+                return
+            self._send_json(200, {"ok": True, "job": cancelled})
+            return
+
+        if self.path == "/api/component-overrides":
+            project_key = str((data or {}).get("project") or (data or {}).get("project_name") or "").strip()
+            if not project_key:
+                self._send_json(400, {"ok": False, "error": "missing project key"})
+                return
+            raw_ovs = (data or {}).get("overrides") or []
+            if not isinstance(raw_ovs, list):
+                self._send_json(400, {"ok": False, "error": "overrides must be a list"})
+                return
+            saved = self._save_overrides(project_key, raw_ovs)
+            self._send_json(200, {"ok": True, "project": project_key, "overrides": saved})
+            return
+
+        if self.path == "/api/export-carrier-fab":
+            stem = _safe_stem(str((data or {}).get("stem") or "carrier_pcb"))
+            carrier_uuid = (data or {}).get("carrier_pcb_uuid")
+            requested_sid = str((data or {}).get("session_id") or "").strip()
+            out_dir = self._base_out_root() / stem / "carrier_fab"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                client = LcedaClient.auto_detect()
+                sessions = [
+                    s for s in client.session_list()
+                    if str(s.get("status") or "").lower() not in {"closed", "error"}
+                ]
+                chosen = None
+                if requested_sid:
+                    chosen = next((s for s in sessions if str(s.get("sessionId")) == requested_sid), None)
+                if chosen is None:
+                    chosen = next((s for s in sessions if s.get("path")), sessions[0] if sessions else None)
+                sid = str(chosen["sessionId"]) if chosen else client.open_session(headless=False)
+                opened = chosen is None
+                try:
+                    res = export_carrier_fab_pack(
+                        client,
+                        sid,
+                        out_dir,
+                        stem=stem,
+                        carrier_pcb_uuid=str(carrier_uuid) if carrier_uuid else None,
+                    )
+                finally:
+                    if opened:
+                        client.close_session(sid, destroy=True)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"export-carrier-fab failed: {exc}"})
+                return
+            self._send_json(200, res)
+            return
+
+        if self.path == "/api/jobs":
+            if not isinstance(data, dict):
+                self._send_json(400, {"ok": False, "error": "job payload must be an object"})
+                return
+            kind = str(data.get("kind") or "").strip().lower()
+            if kind not in {"ai_codegen", "ai_shell", "gen_form", "plan_jig"}:
+                self._send_json(400, {"ok": False, "error": f"unsupported job kind: {kind}"})
+                return
+            snap = data.get("snapshot")
+            if not isinstance(snap, dict):
+                self._send_json(400, {"ok": False, "error": "snapshot payload must be a JSON object"})
+                return
+            try:
+                dut_job = _snapshot_to_dut(snap)
+                persisted_ov = self._load_overrides(dut_job.project_uuid or dut_job.project_name)
+                inline_ov = data.get("component_overrides") if isinstance(data.get("component_overrides"), list) else []
+                apply_component_overrides(dut_job, persisted_ov + inline_ov)
+            except Exception as exc:
+                self._send_json(422, {"ok": False, "error": f"snapshot extraction failed: {exc}"})
+                return
+            jm = self._get_job_manager()
+            prompt_str = str(data.get("prompt") or "")
+            resume_job_id = str(data.get("resume_from_job_id") or "").strip()
+            resume_attempt = data.get("resume_attempt_index")
+            initial_code_override: str | None = None
+            if resume_job_id and resume_attempt is not None:
+                initial_code_override = jm.get_attempt_code(resume_job_id, int(resume_attempt))
+            out_dir_job = self._resolve_out_dir(data, dut_job, f"job_{kind}")
+            job_data = dict(data)
+
+            def _worker(
+                _jid: str,
+                cancel_ev: threading.Event,
+                progress_cb: Any,
+                reg_proc: Any,
+                unreg_proc: Any,
+            ) -> dict[str, Any]:
+                if kind == "gen_form":
+                    fp_j = FormShellParams(
+                        style=str(job_data.get("style", "robot")).lower(),  # type: ignore[arg-type]
+                        wall_thickness_mm=float(job_data.get("wall_thickness_mm", 2.2)),
+                        clearance_mm=float(job_data.get("clearance_mm", 0.6)),
+                        led_windows=bool(job_data.get("led_windows", True)),
+                        generate_mold=bool(job_data.get("mold", False)),
+                        fastener_type=str(job_data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+                        vent_grille=bool(job_data.get("vent_grille", False)),
+                        vent_grille_pro=bool(job_data.get("vent_grille_pro", False)),
+                        vent_pattern=str(job_data.get("vent_pattern", "louver")).lower(),  # type: ignore[arg-type]
+                        led_light_tubes=bool(job_data.get("led_light_tubes", False)),
+                        top_engrave_text=str(job_data.get("top_engrave_text") or ""),
+                        battery_door=bool(job_data.get("battery_door", False)),
+                        oring_seal_groove=bool(job_data.get("oring_seal_groove", False)),
+                        oring_cs_mm=float(job_data.get("oring_cs_mm", 1.5)),
+                        oring_compression_pct=float(job_data.get("oring_compression_pct", 20.0)),
+                    )
+                    res_j = generate_form_enclosure(
+                        dut_job, out_dir_job, fp_j, progress_cb=progress_cb, cancel_event=cancel_ev
+                    )
+                    vb = _register_viewer_bundle(
+                        dut_job,
+                        out_dir_job,
+                        [
+                            ("bottom", "下壳", "#38bdf8", -1.0, res_j.bottom_shell_stl),
+                            ("top", "上壳", "#f59e0b", 1.0, res_j.top_shell_stl),
+                        ],
+                    )
+                    return {
+                        "ok": res_j.ok,
+                        "kind": kind,
+                        "project_name": dut_job.project_name,
+                        "output_dir": str(out_dir_job.resolve()),
+                        "preview_png": res_j.preview_png,
+                        "preview_png_b64": _file_to_b64(res_j.preview_png),
+                        "exploded_view_png": res_j.exploded_view_png,
+                        "mechanical_bom_csv": res_j.mechanical_bom_csv,
+                        "mechanical_bom_md": res_j.mechanical_bom_md,
+                        "interference_mm3": res_j.total_interference_volume_mm3,
+                        "viewer_bundle": vb,
+                        "files": _collect_artifact_files(out_dir_job),
+                    }
+                if kind == "ai_codegen":
+                    preset_j = str(job_data.get("preset") or "").strip() or None
+                    code_in = initial_code_override if initial_code_override is not None else (
+                        str(job_data["code"]) if str(job_data.get("mode", "prompt")).lower() == "code" and job_data.get("code") is not None else None
+                    )
+                    fp_c = FormShellParams(
+                        wall_thickness_mm=float(job_data.get("wall_thickness_mm", 2.2)),
+                        clearance_mm=float(job_data.get("clearance_mm", 0.6)),
+                        fastener_type=str(job_data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+                        vent_grille_pro=bool(job_data.get("vent_grille_pro", False)),
+                        led_light_tubes=bool(job_data.get("led_light_tubes", False)),
+                        battery_door=bool(job_data.get("battery_door", False)),
+                        oring_seal_groove=bool(job_data.get("oring_seal_groove", False)),
+                    )
+                    loop_j = run_self_healing_codegen(
+                        dut_job,
+                        out_dir_job,
+                        prompt=prompt_str or "圆角工业盒",
+                        initial_code=code_in,
+                        preset=preset_j,
+                        enable_vision_reflection=bool(job_data.get("enable_vision_reflection", False)),
+                        graft_outer=bool(job_data.get("graft_outer", False)),
+                        max_attempts=max(1, min(5, int(job_data.get("max_attempts", 3) or 3))),
+                        timeout_sec=max(5.0, min(60.0, float(job_data.get("timeout_sec", 30.0) or 30.0))),
+                        form_params=fp_c,
+                        cancel_event=cancel_ev,
+                        progress_cb=progress_cb,
+                        process_reg=reg_proc,
+                        process_unreg=unreg_proc,
+                    )
+                    fin = loop_j.attempts[-1] if loop_j.attempts else None
+                    vb = None
+                    if fin:
+                        specs = []
+                        if fin.bottom_shell_stl:
+                            specs.append(("bottom", "下壳", "#38bdf8", -1.0, fin.bottom_shell_stl))
+                        if fin.top_shell_stl:
+                            specs.append(("top", "上壳", "#f59e0b", 1.0, fin.top_shell_stl))
+                        if not specs and fin.outer_solid_stl:
+                            specs.append(("outer", "外廓", "#38bdf8", 0.0, fin.outer_solid_stl, 0.72, False))
+                        if specs:
+                            vb = _register_viewer_bundle(dut_job, out_dir_job, specs)
+                    return {
+                        "ok": loop_j.ok,
+                        "kind": kind,
+                        "project_name": dut_job.project_name,
+                        "output_dir": str(out_dir_job.resolve()),
+                        "preview_png": fin.preview_png if fin else None,
+                        "preview_png_b64": _file_to_b64(fin.preview_png if fin else None),
+                        "final_code": loop_j.final_code,
+                        "attempts": [a.model_dump() for a in loop_j.attempts],
+                        "viewer_bundle": vb,
+                        "files": _collect_artifact_files(out_dir_job),
+                    }
+                if kind == "ai_shell":
+                    req_j = MeshGenerationRequest(
+                        provider=str(job_data.get("provider", "replay")).lower(),  # type: ignore[arg-type]
+                        prompt=prompt_str or "极简圆润桌面小机器人外壳",
+                        export_step=bool(job_data.get("export_step", False)),
+                        allow_private_endpoint=(os.environ.get("JIGCRAFT_ALLOW_PRIVATE_ENDPOINTS", "").strip() == "1"),
+                    )
+                    ai_j = run_ai_prompt_to_enclosure(
+                        dut_job,
+                        out_dir_job,
+                        req_j,
+                        FormShellParams(auto_repair_mesh=True, optimize_print_orientation=True),
+                        progress_cb=progress_cb,
+                        cancel_event=cancel_ev,
+                    )
+                    fr_j = ai_j.form_result
+                    vb = _register_viewer_bundle(
+                        dut_job,
+                        out_dir_job,
+                        [
+                            ("bottom", "下壳", "#38bdf8", -1.0, fr_j.bottom_shell_stl),
+                            ("top", "上壳", "#f59e0b", 1.0, fr_j.top_shell_stl),
+                        ],
+                    )
+                    return {
+                        "ok": fr_j.ok,
+                        "kind": kind,
+                        "project_name": dut_job.project_name,
+                        "boolean_engine": fr_j.boolean_engine,
+                        "output_dir": str(out_dir_job.resolve()),
+                        "preview_png": fr_j.preview_png,
+                        "preview_png_b64": _file_to_b64(fr_j.preview_png),
+                        "viewer_bundle": vb,
+                        "files": _collect_artifact_files(out_dir_job),
+                    }
+                # plan_jig
+                progress_cb("plan_probes", 25, "正在规划探针阵列…")
+                plan_j = plan_probes(dut_job, probe_type=str(job_data.get("probe_type", "P75")).upper())  # type: ignore[arg-type]
+                progress_cb("build_jig", 60, "正在生成 3D 针床与干涉核验…")
+                cad_j = export_cad_outputs(dut_job, plan_j, out_dir_job, JigParams(margin_mm=float(job_data.get("margin_mm", 8.0))))
+                inter_j = check_interference(dut_job, plan_j, cad_j, JigParams(margin_mm=float(job_data.get("margin_mm", 8.0))), preview_png_path=out_dir_job / "preview_views.png")
+                vb = _register_viewer_bundle(
+                    dut_job,
+                    out_dir_job,
+                    [("bottom", "下托盘", "#38bdf8", -1.0, cad_j.tray_stl), ("top", "上压盖", "#f59e0b", 1.0, cad_j.lid_stl)],
+                )
+                return {
+                    "ok": inter_j.ok,
+                    "kind": kind,
+                    "project_name": dut_job.project_name,
+                    "output_dir": str(out_dir_job.resolve()),
+                    "preview_png": inter_j.preview_png,
+                    "preview_png_b64": _file_to_b64(inter_j.preview_png),
+                    "interference_mm3": inter_j.total_interference_volume_mm3,
+                    "viewer_bundle": vb,
+                    "files": _collect_artifact_files(out_dir_job),
+                }
+
+            rec = jm.submit(kind, _worker, project_name=dut_job.project_name, prompt=prompt_str)  # type: ignore[arg-type]
+            self._send_json(
+                202,
+                {
+                    "ok": True,
+                    "job_id": rec["job_id"],
+                    "status": rec["status"],
+                    "status_url": f"/api/jobs/{rec['job_id']}",
+                    "events_url": f"/api/jobs/{rec['job_id']}/events",
+                },
+            )
             return
 
         if self.path == "/api/parse-recipe":
@@ -566,6 +995,10 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         try:
             dut = _snapshot_to_dut(snapshot)
+            if isinstance(data, dict):
+                persisted_ov = self._load_overrides(dut.project_uuid or dut.project_name)
+                inline_ov = data.get("component_overrides") if isinstance(data.get("component_overrides"), list) else []
+                apply_component_overrides(dut, persisted_ov + inline_ov)
         except Exception as exc:
             self._send_json(422, {"ok": False, "error": f"snapshot extraction failed: {exc}"})
             return
@@ -588,11 +1021,13 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 {
                     "ok": report.passed,
                     "project_name": report.project_name,
+                    "project_key": dut.project_uuid or dut.project_name,
                     "board": board,
                     "error_count": report.error_count,
                     "warning_count": report.warning_count,
                     "highlight_designators": highlight_designators,
                     "issues": [f.model_dump() for f in report.findings],
+                    "uncertain_components": report.uncertain_components,
                 },
             )
             return
@@ -717,6 +1152,10 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
                 return
             outline_mode = "rect" if str(data.get("outline_mode", "polygon")).lower() == "rect" else "polygon"
+            breakout_tpl = str(data.get("breakout_template", "header_254")).lower()
+            if breakout_tpl not in {"header_254", "xh_254", "typec_debug", "bnc_banana"}:
+                breakout_tpl = "header_254"
+            enable_gnd_pour = bool(data.get("enable_gnd_pour", True))
             run_autoroute = bool(data.get("run_autoroute", True))
             raw_carrier_name = data.get("carrier_name")
             carrier_name = str(raw_carrier_name).strip() if raw_carrier_name else None
@@ -745,6 +1184,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     margin_mm=margin_mm,
                     run_autoroute=run_autoroute,
                     outline_mode=outline_mode,  # type: ignore[arg-type]
+                    breakout_template=breakout_tpl,  # type: ignore[arg-type]
+                    enable_gnd_pour=enable_gnd_pour,
                 )
                 svg_path = out_dir / "carrier_overlay_verify.svg"
                 render_overlay_svg(dut, probe_plan, svg_path)
@@ -848,6 +1289,14 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     vent_grille=bool(data.get("vent_grille", False)),
                     auto_parting_z=bool(data.get("auto_parting_z", False)),
                     export_hybrid_step=bool(data.get("export_hybrid_step", False)),
+                    vent_grille_pro=bool(data.get("vent_grille_pro", False)),
+                    vent_pattern=str(data.get("vent_pattern", "louver")).lower(),  # type: ignore[arg-type]
+                    led_light_tubes=bool(data.get("led_light_tubes", False)),
+                    top_engrave_text=str(data.get("top_engrave_text") or ""),
+                    battery_door=bool(data.get("battery_door", False)),
+                    oring_seal_groove=bool(data.get("oring_seal_groove", False)),
+                    oring_cs_mm=float(data.get("oring_cs_mm", 1.5)),
+                    oring_compression_pct=float(data.get("oring_compression_pct", 20.0)),
                 )
             except (ValidationError, ValueError, TypeError) as exc:
                 self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
@@ -882,6 +1331,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "interference_mm3": res.total_interference_volume_mm3,
                     "warnings": res.warnings,
                     "dfam_orientations": res.dfam_orientations,
+                    "exploded_view_png": res.exploded_view_png,
+                    "mechanical_bom_md": res.mechanical_bom_md,
+                    "mechanical_bom_csv": res.mechanical_bom_csv,
+                    "feature_meta": res.feature_meta,
+                    "boolean_engine": res.boolean_engine,
                     "viewer_bundle": viewer_bundle,
                     "files": _collect_artifact_files(out_dir),
                 },
@@ -1034,6 +1488,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     endpoint_url=str(endpoint_raw).strip() if endpoint_raw else None,
                     allow_private_endpoint=(os.environ.get("JIGCRAFT_ALLOW_PRIVATE_ENDPOINTS", "").strip() == "1"),
                     up_axis="z" if str(data.get("up_axis", "y")).lower() == "z" else "y",
+                    export_step=bool(data.get("export_step", False)),
                 )
                 params = FormShellParams(
                     auto_repair_mesh=bool(data.get("auto_repair_mesh", True)),
@@ -1084,7 +1539,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "faces_raw": mg.faces_raw,
                     "vertices_raw": mg.vertices_raw,
                     "interference_mm3": fr.total_interference_volume_mm3,
+                    "boolean_engine": fr.boolean_engine,
                     "preview_png_b64": _file_to_b64(fr.preview_png),
+                    "exploded_view_png": fr.exploded_view_png,
+                    "mechanical_bom_csv": fr.mechanical_bom_csv,
+                    "mechanical_bom_md": fr.mechanical_bom_md,
                     "draft_heatmap_b64": _file_to_b64(fr.draft_heatmap_png),
                     "draft_report": fr.draft_report,
                     "assembly_step": fr.assembly_step,
@@ -1127,6 +1586,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     out_dir,
                     prompt=prompt,
                     initial_code=initial_code,
+                    preset=(str(data.get("preset") or "").strip() or None),
+                    enable_vision_reflection=bool(data.get("enable_vision_reflection", False)),
                     graft_outer=graft_outer,
                     max_attempts=max_attempts,
                     timeout_sec=timeout_sec,
@@ -1292,9 +1753,11 @@ def create_bridge_server(
 ) -> ThreadingHTTPServer:
     """创建仅绑定本地环回地址的轻量 HTTP 桥接服务。"""
     srv = ThreadingHTTPServer((host, port), _BridgeHandler)
-    srv.base_out_dir = Path(  # type: ignore[attr-defined]
+    root = Path(
         base_out_dir or os.environ.get("JIGCRAFT_BRIDGE_OUT") or (Path.cwd() / "jigcraft_bridge_out")
     ).resolve()
+    srv.base_out_dir = root  # type: ignore[attr-defined]
+    srv.job_manager = JobManager(root, max_workers=2)  # type: ignore[attr-defined]
     return srv
 
 
@@ -1308,4 +1771,7 @@ def run_bridge_server(
     try:
         srv.serve_forever()
     finally:
+        jm = getattr(srv, "job_manager", None)
+        if jm is not None:
+            jm.shutdown()
         srv.server_close()

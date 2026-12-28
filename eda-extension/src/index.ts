@@ -8,6 +8,12 @@
  */
 import extensionConfig from '../extension.json' with { type: 'json' };
 
+const EXT_VERSION = '0.8.0';
+const BRIDGE_REQ_HEADERS = {
+	'Content-Type': 'application/json',
+	'X-JigCraft-Ext-Version': EXT_VERSION,
+};
+
 interface SerializedPad {
 	primitiveId: string;
 	componentId: string;
@@ -170,7 +176,7 @@ export async function exportPcbSnapshot(): Promise<void> {
 export async function openWorkbench(): Promise<void> {
 	try {
 		await eda.sys_IFrame.openIFrame('/iframe/panel.html', 980, 720, 'jigcraft-panel', {
-			title: 'JigCraft 智治 v0.5.0 · 机电协同与自由定制工作台',
+			title: 'JigCraft 智治 v0.8.0 · 机电协同与自由定制工作台',
 			maximizeButton: true,
 			minimizeButton: true,
 		});
@@ -190,10 +196,12 @@ export async function runLocalAudit(): Promise<void> {
 			`${BRIDGE_BASE_URL}/api/audit`,
 			'POST',
 			JSON.stringify({ snapshot: collected.payload }),
-			{ headers: { 'Content-Type': 'application/json' } },
+			{ headers: BRIDGE_REQ_HEADERS },
 		);
 		const data = JSON.parse(await resp.text()) as {
 			ok: boolean;
+			code?: string;
+			message?: string;
 			error?: string;
 			project_name?: string;
 			error_count?: number;
@@ -201,6 +209,13 @@ export async function runLocalAudit(): Promise<void> {
 			highlight_designators?: string[];
 			issues?: Array<{ severity: string; designator?: string; message: string }>;
 		};
+		if (resp.status === 426 || data.code === 'UPGRADE_REQUIRED') {
+			eda.sys_Dialog.showInformationMessage(
+				data.message || `扩展版本 (v${EXT_VERSION}) 过旧，请更新或重新导入最新 .eext 扩展包。`,
+				'JigCraft 智治 · 需要升级扩展',
+			);
+			return;
+		}
 		if (!resp.ok || data.error) {
 			eda.sys_Dialog.showInformationMessage(
 				`审计服务返回错误 (HTTP ${resp.status}):\n${data.error || '未知错误'}`,
@@ -249,10 +264,12 @@ export async function runLocalFormShell(): Promise<void> {
 			`${BRIDGE_BASE_URL}/api/gen-form`,
 			'POST',
 			JSON.stringify({ snapshot: collected.payload, style: 'robot', mold: false }),
-			{ headers: { 'Content-Type': 'application/json' } },
+			{ headers: BRIDGE_REQ_HEADERS },
 		);
 		const data = JSON.parse(await resp.text()) as {
 			ok: boolean;
+			code?: string;
+			message?: string;
 			error?: string;
 			project_name?: string;
 			output_dir?: string;
@@ -260,6 +277,13 @@ export async function runLocalFormShell(): Promise<void> {
 			interference_mm3?: number;
 			warnings?: string[];
 		};
+		if (resp.status === 426 || data.code === 'UPGRADE_REQUIRED') {
+			eda.sys_Dialog.showInformationMessage(
+				data.message || `扩展版本 (v${EXT_VERSION}) 过旧，请更新或重新导入最新 .eext 扩展包。`,
+				'JigCraft 智治 · 需要升级扩展',
+			);
+			return;
+		}
 		if (!resp.ok || data.error) {
 			eda.sys_Dialog.showInformationMessage(
 				`生成外壳失败 (HTTP ${resp.status}):\n${data.error || '未知错误'}`,

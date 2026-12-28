@@ -2,6 +2,17 @@
 
 本文件记录 `JigCraft 智治 · 嘉立创EDA专业版伴侣扩展` (`eprj3-jigcraft-companion`) 的主要版本演进。
 
+## [0.8.0] - 2026-12-28
+
+### 新增
+- **版本握手与 426 门禁**：`/ui/meta` 与 `/health` 暴露 `api_version` 与 `min_extension_version`；扩展端请求携带 `X-JigCraft-Ext-Version`，不兼容旧版返回结构化 `HTTP 426` 并展示升级引导横幅。
+- **异步任务引擎 (`JobManager`)**：新增 `/api/jobs`（`max_workers=2`）、SSE 实时流（`/api/jobs/{id}/events` + 轮询兜底）、真实子进程取消（`/api/jobs/{id}/cancel`）与持久化历史记录（`jobs_index.json`）；面板新增进度条、取消按钮与历史任务抽屉（含缩略图与「从此轮微调」）。
+- **缺失 3D 高度审计与交互覆写表**：审计结果输出 `uncertain_components`，面板支持按器件编辑高度与避让策略（`avoid` / `top_cutout` / `side_slot` / `no_snap`）并按工程持久化。
+- **复杂板形与 `manifold3d` 极速引擎**：支持带内镂空 `cutouts_mm` 与弦高 ≤0.1mm 圆弧细分、双面器件与语义避让；`ai-shell` 默认走 `manifold3d` 水密布尔（`export_step` 按需开启）。
+- **产线级外壳结构特征（全部默认关闭）**：支持散热格栅（百叶/蜂窝）、LED 导光柱遮光筒、顶盖文字/SVG 凹刻、可拆滑轨电池仓盖、ISO 3601 O-Ring 密封槽（默认 1.5mm / 20% 压紧率），并自动产出 `exploded_view.png` 与 `mechanical_bom.md/.csv`。
+- **`ai-codegen` 参数化积木库与视觉反思**：新增 6 个稳健 `primitives` 积木函数与 6 套免 API Key 预设模板，并支持按需勾选 OpenAI 兼容多模态视觉反思。
+- **测试底板增强与一键制造包**：支持 `0.8mm` 电源粗线、`GND` 底层铺铜、差分对邻脚标注、4 种引出模板（2.54 排母 / XH2.54 / Type-C / BNC 香蕉柱）与一键调用 `lceda-pro` CLI 导出 `carrier_fab_pack.zip`（Gerber + 钻孔 + BOM + 贴片坐标）。
+
 ## [0.7.1] - 2026-12-28
 
 ### 安全加固

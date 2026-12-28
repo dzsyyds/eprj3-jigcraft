@@ -48,14 +48,25 @@ class InterferenceReport(BaseModel):
     preview_png: str | None = None
 
 
+def board_shapely_polygon(dut_ir: DutIR) -> ShapelyPolygon:
+    """构造带内镂空孔洞 (cutouts_mm) 的标准化 Shapely 板框多边形。"""
+    holes = [h for h in (dut_ir.outline.cutouts_mm or []) if len(h) >= 3]
+    poly = ShapelyPolygon(dut_ir.outline.points_mm, holes=holes if holes else None)
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    if hasattr(poly, "geoms"):
+        poly = max(poly.geoms, key=lambda g: g.area)
+    return poly
+
+
 def _build_dut_pcb_mesh(dut_ir: DutIR) -> trimesh.Trimesh:
     from shapely.geometry import Point
 
-    poly = ShapelyPolygon(dut_ir.outline.points_mm)
-    if not poly.is_valid:
-        poly = poly.buffer(0)
+    poly = board_shapely_polygon(dut_ir)
     # 收缩 0.01mm 避免共面贴合浮点伪干涉，任何 >0.01mm 实体穿透均可检出
     body = poly.buffer(-0.01)
+    if hasattr(body, "geoms"):
+        body = max(body.geoms, key=lambda g: g.area)
     for mh in dut_ir.mounting_holes:
         hole_r = max(0.2, mh.diameter_mm * 0.5 - 0.01)
         body = body.difference(Point(mh.x_mm, mh.y_mm).buffer(hole_r))

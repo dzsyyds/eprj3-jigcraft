@@ -16,6 +16,7 @@ from shapely.ops import polygonize, unary_union
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError
 from jigcraft.ir.models import (
     BoardOutline,
+    ComponentOverride,
     ComponentRecord,
     DutIR,
     MountingHole,
@@ -29,9 +30,12 @@ MIL_TO_MM = 0.0254
 PACKAGE_HEIGHT_TABLE_MM: list[tuple[re.Pattern[str], float]] = [
     (re.compile(r"TYPE[-_]?C|USB[-_]?C", re.I), 3.26),
     (re.compile(r"PH2\.0|JST[-_]?PH|XH2\.54|B\d+B[-_]?PH|PH[-_]?K[-_]?S", re.I), 6.00),
+    (re.compile(r"FPC|FFC", re.I), 2.20),
+    (re.compile(r"SHIELD|RF[-_]?CAN", re.I), 3.20),
     (re.compile(r"MSK12C02|SW[-_]?SLIDE|SLIDE[-_]?SW", re.I), 1.60),
-    (re.compile(r"TACT|SW[-_]?PUSH|TS-1187", re.I), 2.50),
+    (re.compile(r"TACT|SW[-_]?PUSH|TS-1187", re.I), 4.30),
     (re.compile(r"HDR|HEADER|PIN[-_]?2\.54|2\.54[-_]?1X", re.I), 8.50),
+    (re.compile(r"ELEC|ECAP|CAP[-_]?AL|CP[-_]?ELEC", re.I), 8.00),
     (re.compile(r"ESP32[-_]?WROOM|ESP[-_]?12", re.I), 3.30),
     (re.compile(r"SOP[-_]?8|SOIC[-_]?8", re.I), 1.75),
     (re.compile(r"SOP[-_]?16|SOIC[-_]?16", re.I), 1.75),
@@ -42,13 +46,73 @@ PACKAGE_HEIGHT_TABLE_MM: list[tuple[re.Pattern[str], float]] = [
     (re.compile(r"SOT[-_]?23", re.I), 1.15),
     (re.compile(r"SOT[-_]?223", re.I), 1.80),
     (re.compile(r"LED[-_]?0805|0805", re.I), 1.10),
-    (re.compile(r"0603", re.I), 0.85),
+    (re.compile(r"LED[-_]?0603|0603", re.I), 0.85),
+    (re.compile(r"LED", re.I), 1.00),
     (re.compile(r"0402", re.I), 0.55),
     (re.compile(r"1206", re.I), 1.25),
     (re.compile(r"SOD[-_]?123|SMA|SMB", re.I), 2.20),
 ]
 
 DEFAULT_COMPONENT_HEIGHT_MM = 2.00
+
+_ROLE_LED_RE = re.compile(r"\bLED\b|WS2812|NEOPIXEL|SK6812", re.I)
+_ROLE_FPC_RE = re.compile(r"FPC|FFC", re.I)
+_ROLE_SHIELD_RE = re.compile(r"SHIELD|RF[-_]?CAN|ESP32[-_]?WROOM", re.I)
+_ROLE_HEADER_RE = re.compile(r"HDR|HEADER|PIN[-_]?HEADER|PIN[-_]?2\.54|2\.54[-_]?1X|2\.54[-_]?2X", re.I)
+_ROLE_POWER_RE = re.compile(r"MCU|STM32|ESP32|RP2040|PMIC|LDO|DC[-_]?DC|BUCK|BOOST|MOSFET|REGULATOR|AMS1117|LM2596", re.I)
+_ROLE_CONN_RE = re.compile(r"TYPE[-_]?C|USB|HDMI|JST|PH2\.0|XH2\.54|BNC|JACK|CONN", re.I)
+
+
+def classify_component_semantic_role(footprint: str, name: str = "", designator: str = "") -> str:
+    """根据封装、名称与位号识别器件机械语义角色。"""
+    probe = f"{footprint} {name}".strip()
+    des = (designator or "").strip().upper()
+    if _ROLE_FPC_RE.search(probe) or des.startswith("FPC"):
+        return "fpc"
+    if _ROLE_SHIELD_RE.search(probe):
+        return "shield"
+    if _ROLE_HEADER_RE.search(probe):
+        return "header"
+    if _ROLE_LED_RE.search(probe) or re.match(r"^(?:LED|D)\d*$", des) and "DIODE" not in probe.upper() and "SOD" not in probe.upper() and "SMA" not in probe.upper():
+        return "led"
+    if _ROLE_POWER_RE.search(probe):
+        return "power"
+    if _ROLE_CONN_RE.search(probe) or re.match(r"^(?:USB|TYPE[-_]?C|J)\d*$", des):
+        return "connector"
+    return "generic"
+
+
+def default_keepout_action_for_role(role: str) -> str:
+    if role == "fpc":
+        return "side_slot"
+    if role == "shield":
+        return "no_snap"
+    return "avoid"
+
+
+def apply_component_overrides(
+    dut_ir: DutIR,
+    overrides: list[ComponentOverride | dict[str, Any]] | None,
+) -> int:
+    """将用户覆写的器件高度与避让策略应用到 DutIR，返回命中的器件数。"""
+    if not overrides:
+        return 0
+    ov_map: dict[str, ComponentOverride] = {}
+    for raw in overrides:
+        ov = raw if isinstance(raw, ComponentOverride) else ComponentOverride.model_validate(raw)
+        ov_map[ov.designator.strip().upper()] = ov
+    updated = 0
+    for comp in dut_ir.components:
+        key = (comp.designator or "").strip().upper()
+        if not key or key not in ov_map:
+            continue
+        ov = ov_map[key]
+        if ov.height_mm is not None:
+            comp.height_mm = round(float(ov.height_mm), 3)
+            comp.height_source = "user_override"
+        comp.keepout_action = ov.keepout_action
+        updated += 1
+    return updated
 
 
 def estimate_package_height_mm(footprint: str, name: str = "") -> tuple[float, str]:
@@ -116,9 +180,10 @@ def _arc_points_mm(
     x1_mm: float,
     y1_mm: float,
     angle_deg: float,
-    steps: int = 8,
+    steps: int | None = None,
+    max_chord_err_mm: float = 0.1,
 ) -> list[tuple[float, float]]:
-    """根据起终点与圆心角离散圆弧为 mm 点列。"""
+    """根据起终点与圆心角离散圆弧为 mm 点列（自适应弦高误差 <= 0.1mm）。"""
     dx = x1_mm - x0_mm
     dy = y1_mm - y0_mm
     chord = math.hypot(dx, dy)
@@ -129,6 +194,14 @@ def _arc_points_mm(
     if abs(half_sin) < 1e-6:
         return [(x0_mm, y0_mm), (x1_mm, y1_mm)]
     radius = chord / (2.0 * half_sin)
+    if steps is None:
+        if radius > max_chord_err_mm:
+            cos_arg = max(-1.0, min(1.0, 1.0 - max_chord_err_mm / radius))
+            max_step_rad = max(1e-3, 2.0 * math.acos(cos_arg))
+            steps = int(math.ceil(abs(rad) / max_step_rad))
+        else:
+            steps = 8
+        steps = max(8, min(128, steps))
     dist_mid = math.sqrt(max(0.0, radius * radius - (chord * 0.5) ** 2))
     mx, my = (x0_mm + x1_mm) * 0.5, (y0_mm + y1_mm) * 0.5
     nx, ny = -dy / chord, dx / chord
@@ -359,20 +432,46 @@ def _extract_hole_mm(hole_raw: Any) -> float:
 def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
     warnings: list[str] = list(raw.get("warnings") or [])
 
-    # 1. 板框
+    # 1. 板框（支持外环 + 内部镂空/槽孔 cutouts_mm）
     outlines_raw = raw.get("outlines") or []
-    best_pts: list[tuple[float, float]] = []
-    best_raw: list[Any] | None = None
-    best_area = -1.0
+    candidate_loops: list[tuple[float, list[tuple[float, float]], list[Any] | None]] = []
     for item in outlines_raw:
         pts = _parse_polygon_to_points_mm(item)
         if len(pts) >= 3:
-            min_x, min_y, max_x, max_y = _compute_bbox(pts)
-            area = (max_x - min_x) * (max_y - min_y)
-            if area > best_area:
-                best_area = area
-                best_pts = pts
-                best_raw = item if isinstance(item, list) else None
+            try:
+                sp = ShapelyPolygon(pts)
+                if not sp.is_valid:
+                    sp = sp.buffer(0)
+                area = float(sp.area) if sp.area > 0 else 0.0
+            except Exception:
+                min_x, min_y, max_x, max_y = _compute_bbox(pts)
+                area = (max_x - min_x) * (max_y - min_y)
+            if area > 0.1:
+                candidate_loops.append((area, pts, item if isinstance(item, list) else None))
+
+    best_pts: list[tuple[float, float]] = []
+    best_raw: list[Any] | None = None
+    cutouts_mm: list[list[tuple[float, float]]] = []
+    if candidate_loops:
+        candidate_loops.sort(key=lambda t: t[0], reverse=True)
+        _, best_pts, best_raw = candidate_loops[0]
+        outer_poly = ShapelyPolygon(best_pts)
+        if not outer_poly.is_valid:
+            outer_poly = outer_poly.buffer(0)
+        outer_poly = orient(outer_poly, sign=1.0)
+        best_pts = [(round(float(x), 4), round(float(y), 4)) for x, y in list(outer_poly.exterior.coords)[:-1]]
+        for _, h_pts, _ in candidate_loops[1:]:
+            try:
+                hp = ShapelyPolygon(h_pts)
+                if not hp.is_valid:
+                    hp = hp.buffer(0)
+                if hp.area > 0.25 and outer_poly.contains(hp.representative_point()):
+                    cw = orient(hp, sign=-1.0)
+                    cutouts_mm.append(
+                        [(round(float(x), 4), round(float(y), 4)) for x, y in list(cw.exterior.coords)[:-1]]
+                    )
+            except Exception:
+                continue
 
     if len(best_pts) < 3 and outlines_raw:
         open_segs = [pts for item in outlines_raw if len(pts := _parse_polygon_to_points_mm(item)) >= 2]
@@ -381,12 +480,33 @@ def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
             if len(stitched) >= 3:
                 best_pts = stitched
 
+    # 同时兼容显式 cutouts_mm / cutouts 字段
+    for raw_hole in raw.get("cutouts_mm") or []:
+        if isinstance(raw_hole, list) and len(raw_hole) >= 3:
+            try:
+                hole_pts = [(round(float(p[0]), 4), round(float(p[1]), 4)) for p in raw_hole]
+                cutouts_mm.append(hole_pts)
+            except Exception:
+                continue
+    for raw_hole in raw.get("cutouts") or []:
+        h_pts = _parse_polygon_to_points_mm(raw_hole)
+        if len(h_pts) >= 3:
+            try:
+                hp = orient(ShapelyPolygon(h_pts).buffer(0), sign=-1.0)
+                if hp.area > 0.25:
+                    cutouts_mm.append(
+                        [(round(float(x), 4), round(float(y), 4)) for x, y in list(hp.exterior.coords)[:-1]]
+                    )
+            except Exception:
+                continue
+
     if len(best_pts) < 3:
         raise LcedaCliError("OUTLINE_NOT_FOUND", "未在板框层 (Layer 11) 提取到有效闭合板框轮廓。")
 
     bbox = _compute_bbox(best_pts)
     outline = BoardOutline(
         points_mm=best_pts,
+        cutouts_mm=cutouts_mm,
         bbox_mm=bbox,
         width_mm=round(bbox[2] - bbox[0], 4),
         height_mm=round(bbox[3] - bbox[1], 4),
@@ -498,10 +618,13 @@ def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
         else:
             comp_bbox = (round(cx - 1.0, 4), round(cy - 1.0, 4), round(cx + 1.0, 4), round(cy + 1.0, 4))
 
+        des_str = str(c.get("designator") or "")
+        role = classify_component_semantic_role(fp, name, des_str)
+        keepout_action = default_keepout_action_for_role(role)
         components.append(
             ComponentRecord(
                 primitive_id=cid,
-                designator=str(c.get("designator") or ""),
+                designator=des_str,
                 name=name,
                 footprint=fp,
                 side=side,  # type: ignore[arg-type]
@@ -511,6 +634,8 @@ def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
                 bbox_mm=comp_bbox,
                 height_mm=height_mm,
                 height_source=h_src,  # type: ignore[arg-type]
+                semantic_role=role,  # type: ignore[arg-type]
+                keepout_action=keepout_action,  # type: ignore[arg-type]
                 has_3d_model=has_3d,
                 supplier_id=str(c.get("supplierId") or ""),
             )

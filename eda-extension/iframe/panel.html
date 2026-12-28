@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>JigCraft 智治 v0.5.0 · 机电协同与自由定制工作台</title>
+  <title>JigCraft 智治 v0.8.0 · 机电协同与自由定制工作台</title>
   <style id="jigcraft-style">
     @property --fade-start {
       syntax: "<length>";
@@ -1233,9 +1233,126 @@
       .form-grid.carrier-grid { grid-template-columns: 1fr; }
       .stage img { max-width: 100%; }
     }
+
+    /* v0.8.0: Version Upgrade Banner, Async Progress Bar, History Drawer & Override Table */
+    .upgrade-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 14px; background: #fef2f2; color: #991b1b;
+      border-bottom: 1px solid #fecaca; font-size: 12px; font-weight: 500;
+    }
+    .upgrade-banner[hidden] { display: none; }
+    .job-bar {
+      display: flex; align-items: center; gap: 10px; padding: 6px 14px;
+      background: var(--bg-elevated, #f8fafc); border-bottom: 1px solid var(--border, #e2e8f0);
+      font-size: 12px;
+    }
+    .job-bar[hidden] { display: none; }
+    .job-bar progress {
+      appearance: none; border: 0 solid; overflow: clip; flex: 1; min-width: 100px;
+      height: 8px; border-radius: 1e5px; container-type: inline-size;
+      --progress-bar-radius: 1e5px;
+      --progress-bar-indeterminate-size: 30%;
+      --progress-bar-indeterminate-animation-duration: 1.5s;
+      background: var(--border, #e2e8f0);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .job-bar progress { --progress-bar-indeterminate-animation-duration: 10s; }
+    }
+    .job-bar progress::-webkit-progress-bar { background: transparent; }
+    .job-bar progress::-webkit-progress-value {
+      background: var(--accent, #2563eb); border-radius: var(--progress-bar-radius);
+      transition: inline-size 0.3s; animation: var(--progress-bar-animation, revert-rule);
+    }
+    .job-bar progress::-moz-progress-bar {
+      background: var(--accent, #2563eb); border-radius: var(--progress-bar-radius);
+      transition: inline-size 0.3s; animation: var(--progress-bar-animation, revert-rule);
+    }
+    .job-bar progress:indeterminate {
+      --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear;
+    }
+    @keyframes progress-bar-indeterminate {
+      from, to { inline-size: var(--progress-bar-indeterminate-size); margin-right: auto; }
+      from { translate: -100%; }
+      to { translate: 100cqi; }
+    }
+
+    .Drawer {
+      --drawer-width: min(26em, 88dvw, 100dvw - 24px);
+      --drawer-backdrop: 0;
+      inset: 0; width: auto; height: auto; max-width: none; max-height: none;
+      margin: 0; padding: 0; background: transparent; border: 0; overflow: visible;
+    }
+    .Drawer::backdrop { background: #0f172a; opacity: calc(var(--drawer-backdrop) / 2); }
+    .Drawer-scroller {
+      position: relative; display: grid; grid-template-columns: var(--drawer-width) 100%;
+      overflow-x: scroll; overscroll-behavior: none; scrollbar-width: none; scroll-snap-type: x mandatory;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .Drawer-scroller { scroll-behavior: smooth; }
+    }
+    .Drawer-scroller::after { content: ''; scroll-snap-align: end; scroll-initial-target: nearest; }
+    .Drawer-sheet {
+      display: grid; grid-template-rows: auto 1fr; height: 100svh;
+      background: var(--bg-panel, #ffffff); color: var(--fg, #0f172a);
+      overflow-y: auto; scroll-snap-align: start; border-right: 1px solid var(--border, #e2e8f0);
+      padding: 12px; gap: 10px;
+    }
+    @supports (animation-timeline: scroll()) {
+      .Drawer { timeline-scope: --drawer-fade; animation: fade-drawer-backdrop linear both; animation-timeline: --drawer-fade; }
+      .Drawer-scroller { scroll-timeline: --drawer-fade x; }
+      @property --drawer-backdrop { syntax: '<number>'; inherits: true; initial-value: 0; }
+      @keyframes fade-drawer-backdrop { 0% { --drawer-backdrop: 1 } 100% { --drawer-backdrop: 0 } }
+    }
+    .history-list { display: flex; flex-direction: column; gap: 8px; }
+    .history-card {
+      border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px;
+      display: grid; grid-template-columns: 64px 1fr; gap: 8px; cursor: pointer;
+      background: var(--bg-elevated, #f8fafc);
+    }
+    .history-card:hover { border-color: var(--accent, #2563eb); }
+    .history-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 4px; background: #e2e8f0; }
+
+    .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: min(320px, 60vh); container-type: inline-size; }
+    .override-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+    .override-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--bg-elevated, #f1f5f9); }
+    .override-table th, .override-table td { padding: 6px 8px; border-bottom: 1px solid var(--border, #e2e8f0); text-align: left; }
+    .override-table tbody th { position: sticky; inset-inline-start: 0; background: var(--bg-panel, #fff); }
+    .override-table tr.is-fallback td, .override-table tr.is-fallback th { background: rgba(245, 158, 11, 0.08); }
+    .override-table input[type="number"] { width: 64px; padding: 3px 5px; }
+    .override-table select { padding: 3px 5px; }
+    @container (width < 520px) {
+      .override-table, .override-table thead, .override-table tbody, .override-table tr, .override-table th, .override-table td { display: block; }
+      .override-table thead { display: none; }
+      .override-table tr { margin-block-end: 8px; border: 1px solid var(--border, #e2e8f0); border-radius: 6px; padding: 6px; }
+    }
+    .feat-details { margin-top: 8px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px 10px; }
+    .feat-details summary { cursor: pointer; font-size: 12px; font-weight: 600; }
   </style>
 </head>
 <body>
+  <div id="versionUpgradeBanner" class="upgrade-banner" role="alert" hidden>
+    <span id="versionUpgradeText">检测到扩展版本过旧，请升级扩展后继续使用。</span>
+  </div>
+  <div id="jobProgressBarWrap" class="job-bar" hidden>
+    <progress id="jobProgressBar" max="100" value="0" aria-label="后台任务进度"></progress>
+    <span id="jobStageText" role="status" aria-live="polite">准备中…</span>
+    <span id="jobElapsedText" class="mono tabular">0.0s</span>
+    <button type="button" class="btn sm" id="btnCancelJob">中止任务</button>
+  </div>
+  <dialog class="Drawer" id="historyDrawer" aria-label="历史任务记录">
+    <div class="Drawer-scroller">
+      <aside class="Drawer-sheet">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <strong style="font-size:14px;">历史任务记录</strong>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn sm" id="btnRefreshHistory">刷新</button>
+            <button type="button" class="btn sm" id="btnCloseHistory" aria-label="关闭历史抽屉" autofocus>关闭</button>
+          </div>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </aside>
+    </div>
+  </dialog>
   <div class="app">
     <!-- Top telemetry bar -->
     <header class="topbar">
@@ -1254,6 +1371,7 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button type="button" class="btn sm" id="btnOpenHistory" aria-expanded="false" aria-controls="historyDrawer" title="查看持久化历史任务与缩略图">历史任务</button>
         <button type="button" class="bridge-btn" id="btnCheckBridge" title="点击重新检测本地桥接服务">
           <span class="dot" id="bridgeDot"></span>
           <span class="mono" id="bridgeLabel">检测桥接...</span>
@@ -1372,6 +1490,21 @@
                 </li>
               </ul>
             </div>
+
+            <div class="surface" id="uncertainCompCard" hidden>
+              <div class="surface-title" style="display:flex;justify-content:space-between;align-items:center;">
+                <h3>缺失 3D 高度与特殊器件覆写表</h3>
+                <button type="button" class="btn sm primary" id="btnSaveOverrides">保存覆写</button>
+              </div>
+              <div tabindex="0" role="region" aria-label="缺失3D高度与特殊器件覆写表" class="table-wrapper">
+                <table class="override-table">
+                  <thead>
+                    <tr><th>位号</th><th>封装/角色</th><th>来源</th><th>高度 (mm)</th><th>避让策略</th></tr>
+                  </thead>
+                  <tbody id="uncertainCompBody"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1435,12 +1568,22 @@
                         <option value="rect">圆角矩形 (rect)</option>
                       </select>
                     </label>
+                    <label class="field">引出接插件模板
+                      <select id="carrierTemplate">
+                        <option value="header_254" selected>2.54mm 排针/排母</option>
+                        <option value="xh_254">XH2.54 防呆端子</option>
+                        <option value="typec_debug">Type-C 供电/调试口</option>
+                        <option value="bnc_banana">BNC/4mm 香蕉大电流柱</option>
+                      </select>
+                    </label>
                   </div>
                   <div class="checks" style="margin-top:6px;">
                     <label class="check"><input type="checkbox" id="carrierAutoroute" checked />新建后自动布线并执行 DRC 校验</label>
+                    <label class="check"><input type="checkbox" id="carrierGndPour" checked />底层 GND 实心铺铜（0.8mm 电源粗线）</label>
                   </div>
                   <div class="btn-row" style="margin-top:8px;">
                     <button type="button" class="btn full" id="btnGenCarrierPcb">生成 1:1 镜像测试底板 PCB</button>
+                    <button type="button" class="btn full" id="btnExportCarrierFab">一键导出打板包 (Gerber/BOM/坐标)</button>
                   </div>
                   <div id="carrierBanner" class="result-banner" hidden></div>
                 </div>
@@ -1674,6 +1817,27 @@
                   </div>
                 </div>
 
+                <details class="feat-details">
+                  <summary>产线级结构特征（默认全部关闭，按需开启）</summary>
+                  <div class="checks" style="margin-top:6px;">
+                    <label class="check"><input type="checkbox" id="shellVentPro" />散热格栅阵列</label>
+                    <label class="check"><input type="checkbox" id="shellLedTubes" />LED 导光柱遮光筒</label>
+                    <label class="check"><input type="checkbox" id="shellBatteryDoor" />可拆滑轨电池仓盖</label>
+                    <label class="check"><input type="checkbox" id="shellOringGroove" />ISO 3601 O-Ring 密封槽 (1.5mm/20%)</label>
+                  </div>
+                  <div class="form-grid" style="margin-top:6px;">
+                    <label class="field">散热格栅样式
+                      <select id="shellVentPattern">
+                        <option value="louver" selected>百叶条槽 (louver)</option>
+                        <option value="hex">蜂窝六角 (hex)</option>
+                      </select>
+                    </label>
+                    <label class="field">顶盖凹刻文字
+                      <input type="text" id="shellEngraveText" maxlength="20" placeholder="可选，如 JIG-V1" />
+                    </label>
+                  </div>
+                </details>
+
                 <div class="btn-row">
                   <button type="button" class="btn primary full" id="btnRunShell">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
@@ -1850,10 +2014,22 @@
                   <label class="field">单轮超时 (s)
                     <input type="number" id="cgTimeout" min="5" max="60" value="30" />
                   </label>
+                  <label class="field full">免 Key 参数化积木预设
+                    <select id="cgPreset">
+                      <option value="" selected>自由描述（自动匹配/LLM）</option>
+                      <option value="handheld_console">掌机人体工学壳 (Handheld)</option>
+                      <option value="sloped_bench_meter">斜面桌面仪表 (Sloped Console)</option>
+                      <option value="pebble_wearable">圆润鹅卵石 (Pebble)</option>
+                      <option value="din_industrial_box">工业导轨方盒 (Industrial Box)</option>
+                      <option value="wall_sensor_pod">挂耳传感器盒 (Wall Sensor)</option>
+                      <option value="mecha_ribbed_case">机甲防滑风 (Mecha Ribbed)</option>
+                    </select>
+                  </label>
                 </div>
                 <div class="checks">
                   <label class="check"><input type="checkbox" id="cgGraftOuter" />外廓嫁接模式（outer_solid → 全套工程掏腔/接口/紧固）</label>
                   <label class="check"><input type="checkbox" id="cgMold" />嫁接模式同时生成两片式翻模</label>
+                  <label class="check"><input type="checkbox" id="cgVisionReflect" />启用多视角视觉反思（需视觉模型 Key）</label>
                   <label class="check"><input type="checkbox" id="cgSimClash" checked />演示首轮干涉红区与自动自愈（无 Key 可体验）</label>
                 </div>
                 <div class="btn-row">
@@ -2000,7 +2176,7 @@
       </div>
       <div class="status-line">
         <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
-        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.7.0</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.8.0</span>
       </div>
     </footer>
   </div>
@@ -2023,6 +2199,34 @@
   <script id="jigcraft-app">
   (() => {
     const BRIDGE_BASE = 'http://127.0.0.1:18765';
+    const EXT_VERSION = '0.8.0';
+    let activeJobId = null;
+    let activeJobEs = null;
+    let activeJobPoll = null;
+    let activeJobTimer = null;
+    let activeJobStartMs = 0;
+
+    function parseSemver(v) {
+      const m = String(v || '').match(/(\d+)\.(\d+)\.(\d+)/);
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    }
+
+    function isVersionOlder(cur, minVer) {
+      const a = parseSemver(cur);
+      const b = parseSemver(minVer);
+      if (!a || !b) return false;
+      for (let i = 0; i < 3; i++) {
+        if (a[i] !== b[i]) return a[i] < b[i];
+      }
+      return false;
+    }
+
+    function showUpgradeBanner(msg) {
+      const ban = $('versionUpgradeBanner');
+      const txt = $('versionUpgradeText');
+      if (txt) txt.textContent = msg;
+      if (ban) ban.hidden = false;
+    }
     window.state = {
       activeTab: 'audit',
       auditFilter: 'all',
@@ -2153,24 +2357,30 @@
     async function requestBridge(path, method = 'GET', bodyObj = null) {
       const api = getEda();
       const url = `${BRIDGE_BASE}${path}`;
+      const baseHeaders = { 'X-JigCraft-Ext-Version': EXT_VERSION };
       let resp;
       if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
         if (method === 'GET') {
-          resp = await api.sys_ClientUrl.request(url, 'GET');
+          resp = await api.sys_ClientUrl.request(url, 'GET', undefined, { headers: baseHeaders });
         } else {
           resp = await api.sys_ClientUrl.request(url, 'POST', JSON.stringify(bodyObj || {}), {
-            headers: { 'Content-Type': 'application/json' },
+            headers: { ...baseHeaders, 'Content-Type': 'application/json' },
           });
         }
       } else {
-        const opts = { method };
+        const opts = { method, headers: { ...baseHeaders } };
         if (bodyObj !== null) {
-          opts.headers = { 'Content-Type': 'application/json' };
+          opts.headers['Content-Type'] = 'application/json';
           opts.body = JSON.stringify(bodyObj);
         }
         resp = await fetch(url, opts);
       }
       const data = JSON.parse(await resp.text());
+      if (resp.status === 426 || data.code === 'UPGRADE_REQUIRED') {
+        const msg = data.message || `扩展版本 (v${EXT_VERSION}) 过旧，请更新或重新导入最新 .eext 扩展包。`;
+        showUpgradeBanner(msg);
+        throw new Error(msg);
+      }
       if (!resp.ok || data.error) {
         throw new Error(data.error || `HTTP ${resp.status}`);
       }
@@ -2184,11 +2394,120 @@
         const h = await requestBridge('/health', 'GET');
         dot.className = 'dot online';
         label.textContent = `桥接在线 v${h.version || '?'}`;
+        try {
+          const meta = await requestBridge('/ui/meta', 'GET');
+          if (meta && meta.min_extension_version && isVersionOlder(EXT_VERSION, meta.min_extension_version)) {
+            showUpgradeBanner(`当前面板版本 v${EXT_VERSION} 低于桥接最低要求 v${meta.min_extension_version}（桥接 v${meta.bridge_version || h.version}），请重新导入最新 .eext。`);
+          }
+        } catch {}
         return true;
       } catch {
         dot.className = 'dot offline';
         label.textContent = '桥接未连接';
         return false;
+      }
+    }
+
+    function stopActiveJobWatch() {
+      if (activeJobEs) { try { activeJobEs.close(); } catch {} activeJobEs = null; }
+      if (activeJobPoll) { clearInterval(activeJobPoll); activeJobPoll = null; }
+      if (activeJobTimer) { clearInterval(activeJobTimer); activeJobTimer = null; }
+    }
+
+    function updateJobBar(pct, stageText) {
+      const wrap = $('jobProgressBarWrap');
+      const bar = $('jobProgressBar');
+      const st = $('jobStageText');
+      if (wrap) wrap.hidden = false;
+      if (bar) {
+        if (pct == null || pct <= 0) {
+          bar.removeAttribute('value');
+        } else {
+          bar.value = Math.min(100, Math.max(0, Number(pct)));
+        }
+      }
+      if (st) st.textContent = stageText || '执行中…';
+    }
+
+    async function runAsyncJob(kind, payload, onComplete) {
+      stopActiveJobWatch();
+      const submitted = await requestBridge('/api/jobs', 'POST', { kind, ...payload });
+      activeJobId = submitted.job_id;
+      activeJobStartMs = Date.now();
+      updateJobBar(5, '任务已提交，正在排队…');
+      activeJobTimer = setInterval(() => {
+        const el = $('jobElapsedText');
+        if (el) el.textContent = `${((Date.now() - activeJobStartMs) / 1000).toFixed(1)}s`;
+      }, 250);
+
+      const handleTerminal = async (job) => {
+        stopActiveJobWatch();
+        activeJobId = null;
+        if (job.status === 'cancelled') {
+          updateJobBar(0, '任务已中止');
+          setStatus('后台任务已中止', 'warn');
+          setTimeout(() => { if (!activeJobId) $('jobProgressBarWrap').hidden = true; }, 1200);
+          return;
+        }
+        if (job.status === 'failed') {
+          updateJobBar(100, '任务失败');
+          setStatus(`任务失败: ${job.error || job.message || '未知错误'}`, 'err');
+          return;
+        }
+        updateJobBar(100, '已完成');
+        setTimeout(() => { if (!activeJobId) $('jobProgressBarWrap').hidden = true; }, 1200);
+        let fullJob = job;
+        if (!fullJob.result) {
+          try {
+            const fetched = await requestBridge(`/api/jobs/${job.job_id}`, 'GET');
+            fullJob = fetched.job || job;
+          } catch {}
+        }
+        if (onComplete) onComplete(fullJob.result || fullJob, fullJob);
+      };
+
+      const startPolling = () => {
+        if (activeJobPoll) return;
+        activeJobPoll = setInterval(async () => {
+          if (!activeJobId) { stopActiveJobWatch(); return; }
+          try {
+            const resp = await requestBridge(`/api/jobs/${activeJobId}`, 'GET');
+            const j = resp.job;
+            if (!j) return;
+            updateJobBar(j.progress_pct, j.message || j.stage);
+            if (['completed', 'failed', 'cancelled'].includes(j.status)) {
+              await handleTerminal(j);
+            }
+          } catch {}
+        }, 800);
+      };
+
+      if (typeof EventSource === 'function') {
+        try {
+          const es = new EventSource(`${BRIDGE_BASE}/api/jobs/${activeJobId}/events`);
+          activeJobEs = es;
+          es.addEventListener('progress', (ev) => {
+            try {
+              const j = JSON.parse(ev.data);
+              updateJobBar(j.progress_pct, j.message || j.stage);
+            } catch {}
+          });
+          es.addEventListener('done', async (ev) => {
+            try {
+              const j = JSON.parse(ev.data);
+              await handleTerminal(j);
+            } catch { startPolling(); }
+          });
+          es.onerror = () => {
+            try { es.close(); } catch {}
+            activeJobEs = null;
+            startPolling();
+          };
+        } catch {
+          startPolling();
+        }
+      } else {
+        startPolling();
       }
     }
 
@@ -2968,6 +3287,9 @@
         timeout_sec: Number($('cgTimeout').value || 30),
         wall_thickness_mm: Number($('cgWall').value || 2.2),
         fastener_type: $('cgFastener').value,
+        preset: $('cgPreset') ? $('cgPreset').value : '',
+        enable_vision_reflection: $('cgVisionReflect') ? $('cgVisionReflect').checked : false,
+        component_overrides: state.componentOverrides || [],
       };
       const data = await requestBridge('/api/ai-codegen', 'POST', payload);
       updateTelemetry(data.board);
@@ -3010,6 +3332,8 @@
       const data = await requestBridge('/api/audit', 'POST', { snapshot });
       updateTelemetry(data.board);
       state.auditIssues = data.issues || [];
+      state.auditProjectKey = data.project_key || (data.board && data.board.project_name) || '';
+      renderUncertainOverrides(data.uncertain_components || []);
       const stEl = $('kpiAuditStatus');
       stEl.textContent = data.ok ? 'PASS' : 'FAIL';
       stEl.className = 'kpi-val ' + (data.ok ? 'ok' : 'err');
@@ -3174,6 +3498,8 @@
         allow_downgrade: $('jigAllowDowngrade').checked,
         margin_mm: Number($('carrierMargin').value || 8),
         outline_mode: $('carrierOutlineMode').value,
+        breakout_template: $('carrierTemplate') ? $('carrierTemplate').value : 'header_254',
+        enable_gnd_pour: $('carrierGndPour') ? $('carrierGndPour').checked : true,
         run_autoroute: $('carrierAutoroute').checked,
       });
       updateTelemetry(data.board);
@@ -3379,6 +3705,13 @@
         mold: $('shellMold').checked,
         mold_mode: $('shellMoldMode').value,
         mold_type: $('shellMoldType').value,
+        vent_grille_pro: $('shellVentPro') ? $('shellVentPro').checked : false,
+        vent_pattern: $('shellVentPattern') ? $('shellVentPattern').value : 'louver',
+        led_light_tubes: $('shellLedTubes') ? $('shellLedTubes').checked : false,
+        battery_door: $('shellBatteryDoor') ? $('shellBatteryDoor').checked : false,
+        oring_seal_groove: $('shellOringGroove') ? $('shellOringGroove').checked : false,
+        top_engrave_text: $('shellEngraveText') ? $('shellEngraveText').value.trim() : '',
+        component_overrides: state.componentOverrides || [],
       };
       if (style === 'custom') {
         body.custom_recipe = buildCustomRecipePayload();
@@ -3444,7 +3777,9 @@
         wall_thickness_mm: Number($('aiWall').value || 2.2),
         auto_repair_mesh: $('aiRepair').checked,
         auto_parting_z: $('aiAutoParting').checked,
+        export_step: $('aiHybridStep').checked,
         export_hybrid_step: $('aiHybridStep').checked,
+        component_overrides: state.componentOverrides || [],
       };
       if (state.aiUploadMeshB64) {
         payload.mesh_file_b64 = state.aiUploadMeshB64;
@@ -3755,6 +4090,161 @@
         setStatus(`${cur} · 已从本地桥接热加载最新界面`, 'ok');
       }
     }
+
+    /* v0.8.0: Cancel job, History Drawer & Uncertain Component Override Table */
+    const cancelBtn = $('btnCancelJob');
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', async () => {
+        if (!activeJobId) return;
+        try {
+          await requestBridge(`/api/jobs/${activeJobId}/cancel`, 'POST', {});
+        } catch {}
+      });
+    }
+
+    function renderUncertainOverrides(items) {
+      const card = $('uncertainCompCard');
+      const body = $('uncertainCompBody');
+      if (!card || !body) return;
+      body.innerHTML = '';
+      if (!items || items.length === 0) {
+        card.hidden = true;
+        return;
+      }
+      card.hidden = false;
+      for (const c of items) {
+        const tr = document.createElement('tr');
+        if (c.height_source === 'default_fallback') tr.className = 'is-fallback';
+        tr.dataset.designator = c.designator || '';
+        tr.innerHTML = `
+          <th class="mono">${escapeHtml(c.designator || '-')}</th>
+          <td>${escapeHtml(c.footprint || c.name || '-')} <span class="badge">${escapeHtml(c.semantic_role || 'generic')}</span></td>
+          <td>${escapeHtml(c.height_source || '')}</td>
+          <td><input type="number" step="0.1" min="0.1" max="120" value="${Number(c.height_mm || 2).toFixed(2)}" data-ov-h /></td>
+          <td>
+            <select data-ov-act>
+              <option value="avoid" ${c.keepout_action === 'avoid' ? 'selected' : ''}>普通避让</option>
+              <option value="top_cutout" ${c.keepout_action === 'top_cutout' ? 'selected' : ''}>顶部开窗</option>
+              <option value="side_slot" ${c.keepout_action === 'side_slot' ? 'selected' : ''}>边沿出线槽</option>
+              <option value="no_snap" ${c.keepout_action === 'no_snap' ? 'selected' : ''}>禁止卡扣</option>
+            </select>
+          </td>
+        `;
+        body.appendChild(tr);
+      }
+    }
+
+    const saveOvBtn = $('btnSaveOverrides');
+    if (saveOvBtn) {
+      saveOvBtn.addEventListener('click', () => runWithBusy(saveOvBtn, '保存中...', async () => {
+        const rows = Array.from(document.querySelectorAll('#uncertainCompBody tr'));
+        const overrides = rows.map(tr => ({
+          designator: tr.dataset.designator,
+          height_mm: Number(tr.querySelector('[data-ov-h]').value || 2.0),
+          keepout_action: tr.querySelector('[data-ov-act]').value,
+        })).filter(o => o.designator);
+        state.componentOverrides = overrides;
+        if (state.auditProjectKey) {
+          await requestBridge('/api/component-overrides', 'POST', { project: state.auditProjectKey, overrides });
+        }
+        setStatus(`已保存 ${overrides.length} 条器件高度/避让覆写`, 'ok');
+      }));
+    }
+
+    const exportFabBtn = $('btnExportCarrierFab');
+    if (exportFabBtn) {
+      exportFabBtn.addEventListener('click', () => runWithBusy(exportFabBtn, '导出打板包...', async () => {
+        const stem = (state.auditProjectKey || 'carrier_pcb').replace(/[^\w-]+/g, '_');
+        const res = await requestBridge('/api/export-carrier-fab', 'POST', { stem });
+        setStatus(res.ok ? `已导出打板包: ${res.zip_path}` : '打板包导出未返回文件', res.ok ? 'ok' : 'err');
+      }));
+    }
+
+    const drawer = $('historyDrawer');
+    const openHistoryBtn = $('btnOpenHistory');
+    const closeHistoryBtn = $('btnCloseHistory');
+    const refreshHistoryBtn = $('btnRefreshHistory');
+    if (drawer && openHistoryBtn) {
+      const scroller = drawer.querySelector('.Drawer-scroller');
+      const sheet = drawer.querySelector('.Drawer-sheet');
+      const openDrawer = async () => {
+        drawer.showModal();
+        if (!CSS.supports('scroll-initial-target', 'nearest')) {
+          scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }
+        scroller.scrollTo({ left: 0, behavior: 'auto' });
+        await loadHistoryList();
+      };
+      const closeDrawer = () => {
+        scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+      };
+      if (!CSS.supports('animation-timeline: scroll()')) {
+        scroller.addEventListener('scroll', () => {
+          const ratio = 1 - scroller.scrollLeft / Math.max(1, sheet.offsetWidth);
+          drawer.style.setProperty('--drawer-backdrop', String(Math.max(0, Math.min(1, ratio))));
+        });
+      }
+      const visThreshold = 1 / Math.max(1, window.innerWidth);
+      const obs = new IntersectionObserver((entries) => {
+        const entry = entries.at(-1);
+        if (entry.intersectionRatio < visThreshold) {
+          drawer.close();
+          openHistoryBtn.setAttribute('aria-expanded', 'false');
+        }
+        if (entry.intersectionRatio === 1) {
+          openHistoryBtn.setAttribute('aria-expanded', 'true');
+        }
+      }, { root: drawer, threshold: [visThreshold, 1] });
+      obs.observe(sheet);
+      openHistoryBtn.addEventListener('click', openDrawer);
+      if (closeHistoryBtn) closeHistoryBtn.addEventListener('click', closeDrawer);
+      drawer.addEventListener('click', (ev) => { if (!sheet.contains(ev.target)) closeDrawer(); });
+      drawer.addEventListener('cancel', (ev) => { if (ev.cancelable) { ev.preventDefault(); closeDrawer(); } });
+    }
+
+    async function loadHistoryList() {
+      const list = $('historyList');
+      if (!list) return;
+      try {
+        const res = await requestBridge('/api/jobs', 'GET');
+        const jobs = res.jobs || [];
+        list.innerHTML = jobs.length ? '' : '<p style="font-size:12px;opacity:.7;">暂无历史任务记录。</p>';
+        for (const j of jobs) {
+          const card = document.createElement('div');
+          card.className = 'history-card';
+          const thumbHtml = j.has_thumb ? `<img class="history-thumb" src="${BRIDGE_BASE}/api/jobs/${encodeURIComponent(j.job_id)}/thumb" alt="缩略图" />` : `<div class="history-thumb"></div>`;
+          const resumeBtn = (j.kind === 'ai_codegen' && j.attempts_summary && j.attempts_summary.length > 0)
+            ? `<button type="button" class="btn sm" data-resume-job="${escapeHtml(j.job_id)}" data-resume-att="${j.attempts_summary[j.attempts_summary.length - 1].attempt_index}">从此轮微调</button>`
+            : '';
+          card.innerHTML = `
+            ${thumbHtml}
+            <div style="min-width:0;">
+              <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(j.project_name || j.kind)} · ${escapeHtml(j.status)}</div>
+              <div style="font-size:11px;opacity:.75;">${escapeHtml(j.kind)} · ${(Number(j.elapsed_ms || 0) / 1000).toFixed(1)}s</div>
+              <div style="display:flex;gap:6px;margin-top:4px;">${resumeBtn}</div>
+            </div>
+          `;
+          const rBtn = card.querySelector('[data-resume-job]');
+          if (rBtn) {
+            rBtn.addEventListener('click', async (e) => {
+              e.stopPropagation();
+              const snap = await collectSnapshot();
+              if (drawer) drawer.close();
+              await runAsyncJob('ai_codegen', {
+                snapshot: snap,
+                resume_from_job_id: rBtn.dataset.resumeJob,
+                resume_attempt_index: Number(rBtn.dataset.resumeAtt || 1),
+              });
+            });
+          }
+          list.appendChild(card);
+        }
+      } catch {
+        list.innerHTML = '<p style="font-size:12px;opacity:.7;">无法加载历史任务。</p>';
+      }
+    }
+    if (refreshHistoryBtn) refreshHistoryBtn.addEventListener('click', loadHistoryList);
 
     bootWithHotReload();
   })();

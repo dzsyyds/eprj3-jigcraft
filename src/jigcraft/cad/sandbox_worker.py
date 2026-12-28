@@ -19,7 +19,7 @@ from typing import Any
 
 MAX_CODE_CHARS = 32_000
 MAX_AST_NODES = 2_500
-ALLOWED_IMPORTS = {"build123d", "math"}
+ALLOWED_IMPORTS = {"build123d", "math", "primitives"}
 ALLOWED_BUILD123D_SYMBOLS: frozenset[str] = frozenset(
     {
         "Add",
@@ -249,8 +249,26 @@ def _build_safe_bd_proxy(bd_mod: Any) -> _SafeModuleProxy:
     return _SafeModuleProxy("build123d", members)
 
 
-def _make_safe_import(safe_bd: _SafeModuleProxy, safe_math: _SafeModuleProxy) -> Any:
+def _build_safe_primitives_proxy() -> _SafeModuleProxy:
+    from jigcraft.cad import primitives_lib
+
+    members: dict[str, Any] = {}
+    for sym in sorted(primitives_lib.ALLOWED_PRIMITIVES_SYMBOLS):
+        if hasattr(primitives_lib, sym):
+            obj = getattr(primitives_lib, sym)
+            if not isinstance(obj, types.ModuleType) and callable(obj):
+                members[sym] = obj
+    return _SafeModuleProxy("primitives", members)
+
+
+def _make_safe_import(
+    safe_bd: _SafeModuleProxy,
+    safe_math: _SafeModuleProxy,
+    safe_primitives: _SafeModuleProxy | None = None,
+) -> Any:
     allowed_proxies = {"build123d": safe_bd, "math": safe_math}
+    if safe_primitives is not None:
+        allowed_proxies["primitives"] = safe_primitives
 
     def _safe_import(
         name: str,
@@ -377,6 +395,7 @@ def _build_restricted_globals(dut_context: dict[str, Any]) -> dict[str, Any]:
     safe_bd = _build_safe_bd_proxy(bd)
     safe_math = _SafeModuleProxy("math", {k: getattr(math, k) for k in ALLOWED_MATH_SYMBOLS if hasattr(math, k)})
 
+    safe_primitives = _build_safe_primitives_proxy()
     safe_builtins: dict[str, Any] = {
         "abs": abs,
         "all": all,
@@ -406,13 +425,14 @@ def _build_restricted_globals(dut_context: dict[str, Any]) -> dict[str, Any]:
         "TypeError": TypeError,
         "RuntimeError": RuntimeError,
         "ZeroDivisionError": ZeroDivisionError,
-        "__import__": _make_safe_import(safe_bd, safe_math),
+        "__import__": _make_safe_import(safe_bd, safe_math, safe_primitives),
     }
     env: dict[str, Any] = {
         "__builtins__": safe_builtins,
         "__name__": "__sandbox__",
         "bd": safe_bd,
         "math": safe_math,
+        "primitives": safe_primitives,
         "dut": _DutContextProxy(dut_context),
     }
     bd_members = object.__getattribute__(safe_bd, "_members")

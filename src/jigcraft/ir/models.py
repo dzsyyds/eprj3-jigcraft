@@ -10,9 +10,10 @@ from pydantic import BaseModel, Field
 
 
 class BoardOutline(BaseModel):
-    """PCB 板框轮廓（闭合逆时针外环）。"""
+    """PCB 板框轮廓（闭合逆时针外环 + 可选内镂空孔洞）。"""
 
     points_mm: list[tuple[float, float]] = Field(..., min_length=3)
+    cutouts_mm: list[list[tuple[float, float]]] = Field(default_factory=list)
     bbox_mm: tuple[float, float, float, float]
     width_mm: float
     height_mm: float
@@ -64,6 +65,14 @@ class ViaRecord(BaseModel):
     tented_bottom: bool = True
 
 
+class ComponentOverride(BaseModel):
+    """用户手动覆写的器件高度与避让策略。"""
+
+    designator: str = Field(..., min_length=1, max_length=64)
+    height_mm: float | None = Field(default=None, ge=0.1, le=120.0)
+    keepout_action: Literal["avoid", "top_cutout", "side_slot", "no_snap"] = "avoid"
+
+
 class ComponentRecord(BaseModel):
     """PCB 器件记录及其 3D 高度包络。"""
 
@@ -77,7 +86,9 @@ class ComponentRecord(BaseModel):
     rotation_deg: float = 0.0
     bbox_mm: tuple[float, float, float, float] | None = None
     height_mm: float
-    height_source: Literal["model_3d", "package_table", "default_fallback"] = "default_fallback"
+    height_source: Literal["model_3d", "user_override", "package_table", "default_fallback"] = "default_fallback"
+    semantic_role: Literal["generic", "header", "shield", "fpc", "led", "power", "connector"] = "generic"
+    keepout_action: Literal["avoid", "top_cutout", "side_slot", "no_snap"] = "avoid"
     has_3d_model: bool = False
     supplier_id: str = ""
 

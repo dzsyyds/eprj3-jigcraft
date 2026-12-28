@@ -370,6 +370,9 @@ def run_sandbox_script(
     graft_outer: bool = False,
     timeout_sec: float = 30.0,
     form_params: FormShellParams | None = None,
+    cancel_event: Any = None,
+    process_reg: Any = None,
+    process_unreg: Any = None,
 ) -> SandboxAttemptResult:
     """在双层受限沙箱中执行单份 build123d 代码并完成 B-Rep/水密/真实 PCB 干涉检查。"""
     t0 = time.perf_counter()
@@ -405,18 +408,20 @@ def run_sandbox_script(
     )
 
     cmd = [sys.executable, "-m", "jigcraft.cad.sandbox_worker", str(spec_path)]
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(attempt_dir),
-            env=_sanitized_env(attempt_dir / "_sandbox_tmp"),
-            timeout=max(1.0, float(timeout_sec)),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except subprocess.TimeoutExpired:
+    rc, stdout_s, stderr_s, status = _run_worker_popen(
+        cmd,
+        cwd=str(attempt_dir),
+        env=_sanitized_env(attempt_dir / "_sandbox_tmp"),
+        timeout_sec=timeout_sec,
+        cancel_event=cancel_event,
+        process_reg=process_reg,
+        process_unreg=process_unreg,
+    )
+    if status == "cancelled":
+        from jigcraft.job_manager import JobCancelledError
+
+        raise JobCancelledError("任务已中止")
+    if status == "timeout":
         return SandboxAttemptResult(
             attempt_index=attempt_index,
             ok=False,
@@ -429,14 +434,14 @@ def run_sandbox_script(
 
     res_json_path = attempt_dir / "worker_result.json"
     if not res_json_path.exists():
-        err_tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-600:]
+        err_tail = ((stderr_s or "") + "\n" + (stdout_s or "")).strip()[-600:]
         return SandboxAttemptResult(
             attempt_index=attempt_index,
             ok=False,
             stage_failed="runtime",
             source=source,
             code=code,
-            diagnostics=[f"沙箱进程异常退出 (exit={proc.returncode}): {err_tail or '无输出'}"],
+            diagnostics=[f"沙箱进程异常退出 (exit={rc}): {err_tail or '无输出'}"],
             elapsed_ms=int((time.perf_counter() - t0) * 1000),
         )
 
@@ -888,17 +893,69 @@ def _extract_python_code(text: str) -> str:
     return (text or "").strip() + "\n"
 
 
+def _run_worker_popen(
+    cmd: list[str],
+    cwd: str,
+    env: dict[str, str],
+    timeout_sec: float,
+    cancel_event: Any = None,
+    process_reg: Any = None,
+    process_unreg: Any = None,
+) -> tuple[int, str, str, str]:
+    """用 Popen + 100ms 轮询启动沙箱子进程，支持秒级取消与硬超时终止。"""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if process_reg is not None:
+        process_reg(proc)
+    deadline = time.monotonic() + max(1.0, float(timeout_sec))
+    try:
+        while proc.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                return (-9, "", "", "cancelled")
+            if time.monotonic() >= deadline:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                return (-1, "", "", "timeout")
+            time.sleep(0.1)
+        out, err = proc.communicate(timeout=2.0)
+        return (int(proc.returncode or 0), out or "", err or "", "ok")
+    finally:
+        if process_unreg is not None:
+            process_unreg(proc)
+
+
 def _try_llm_generate_or_repair(
     prompt: str,
     dut_ctx: dict[str, Any],
     history: list[SandboxAttemptResult],
     graft_outer: bool,
-) -> str | None:
+    *,
+    enable_vision_reflection: bool = False,
+) -> tuple[str | None, str | None]:
+    """调用 OpenAI 兼容 LLM（可选多模态视觉反思；不支持图片时自动降级为纯文本）。"""
+    import base64
+
     api_key = os.environ.get("JIGCRAFT_LLM_API_KEY", "").strip()
     base_url = os.environ.get("JIGCRAFT_LLM_BASE_URL", "").strip().rstrip("/")
     model = os.environ.get("JIGCRAFT_LLM_MODEL", "gpt-4o-mini").strip()
     if not api_key or not base_url:
-        return None
+        return None, None
 
     contract = (
         "Assign final solid to `outer_solid` only (JigCraft will split, hollow, cut ports, and add fasteners)."
@@ -908,43 +965,77 @@ def _try_llm_generate_or_repair(
     sys_prompt = (
         "You are a senior mechanical CAD engineer writing safe Python `build123d` code.\n"
         "Rules:\n"
-        "- Only `build123d` and `math` are allowed. NO os/sys/open/exec/eval/dunder attributes.\n"
+        "- Allowed imports: `build123d`, `math`, and `primitives` (preferred high-level helpers!).\n"
+        "- `primitives` helpers: `rounded_shell_body(w,h,z_bot,z_top,radius,draft_deg,cx,cy)`, "
+        "`lofted_ergonomic_body(w,h,z_bot,z_top,waist_scale,top_scale,radius,cx,cy)`, "
+        "`sloped_console_body(w,h,z_bot,z_top,slope_deg,radius,cx,cy)`, "
+        "`ribbed_side_grip(body,w,h,z_bot,z_top,rib_count,rib_depth,cx,cy)`, "
+        "`chamfered_bezel(cx,cy,w,h,z_top,depth,chamfer_mm)`, "
+        "`mounting_ear_flange(w,h,z_bot,ear_w,ear_h,hole_dia,thick,cx,cy)`.\n"
+        "- NO os/sys/open/exec/eval/dunder attributes.\n"
         "- Always use `mode=Mode.PRIVATE` on nested helper `with BuildPart(mode=Mode.PRIVATE):` blocks.\n"
-        "- Read-only PCB context is pre-injected as `dut` (fields: width_mm, height_mm, thickness_mm, cx, cy, max_top_h_mm, max_bot_h_mm, recommended_z_bot, recommended_z_split, recommended_z_ceil, recommended_z_top, wall_mm, clearance_mm).\n"
+        "- Read-only PCB context is pre-injected as `dut`.\n"
         f"- Output contract: {contract}\n"
         "- Return ONLY valid Python code inside a ```python fenced block."
     )
-    messages: list[dict[str, str]] = [
+    messages: list[dict[str, Any]] = [
         {"role": "system", "content": sys_prompt},
         {"role": "user", "content": f"Design request: {prompt}\nPCB context: {json.dumps(dut_ctx, ensure_ascii=False)}"},
     ]
+    used_vision = False
     if history:
         last = history[-1]
         messages.append({"role": "assistant", "content": f"```python\n{last.code}\n```"})
-        messages.append(
-            {
-                "role": "user",
-                "content": (
-                    f"Previous attempt failed at stage `{last.stage_failed}`.\n"
-                    f"Interference: {last.interference_mm3} mm^3\n"
-                    f"Diagnostics: {json.dumps(last.diagnostics, ensure_ascii=False)}\n"
-                    "Fix the root cause and return updated Python code only."
-                ),
-            }
+        text_feedback = (
+            f"Previous attempt failed at stage `{last.stage_failed}`.\n"
+            f"Interference: {last.interference_mm3} mm^3\n"
+            f"Diagnostics: {json.dumps(last.diagnostics, ensure_ascii=False)}\n"
+            "Fix the root cause and refine proportions/aesthetics. Return updated Python code only."
         )
+        if enable_vision_reflection and last.preview_png and Path(last.preview_png).exists():
+            b64_img = base64.b64encode(Path(last.preview_png).read_bytes()).decode("ascii")
+            used_vision = True
+            messages.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": text_feedback},
+                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_img}"}},
+                    ],
+                }
+            )
+        else:
+            messages.append({"role": "user", "content": text_feedback})
 
-    payload = {"model": model, "temperature": 0.1, "messages": messages}
-    req = urllib.request.Request(
-        f"{base_url}/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        method="POST",
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-    )
-    raw_bytes, _ = safe_urlopen(req, timeout=25.0, max_bytes=MAX_JSON_RESPONSE_BYTES, allow_private=True)
-    raw = json.loads(raw_bytes.decode("utf-8"))
-    content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
-    code = _extract_python_code(content)
-    return code if code.strip() else None
+    def _call_llm(msgs: list[dict[str, Any]]) -> str | None:
+        payload = {"model": model, "temperature": 0.1, "messages": msgs}
+        req = urllib.request.Request(
+            f"{base_url}/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+        )
+        raw_bytes, _ = safe_urlopen(req, timeout=25.0, max_bytes=MAX_JSON_RESPONSE_BYTES, allow_private=True)
+        raw = json.loads(raw_bytes.decode("utf-8"))
+        content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+        code = _extract_python_code(content)
+        return code if code.strip() else None
+
+    note: str | None = None
+    try:
+        return _call_llm(messages), ("vision_reflection" if used_vision else None)
+    except Exception as exc:
+        if used_vision:
+            note = f"vision reflection downgraded to text-only: {exc}"
+            text_msgs = []
+            for m in messages:
+                if isinstance(m.get("content"), list):
+                    txt = next((c["text"] for c in m["content"] if c.get("type") == "text"), "")
+                    text_msgs.append({"role": m["role"], "content": txt})
+                else:
+                    text_msgs.append(m)
+            return _call_llm(text_msgs), note
+        raise
 
 
 def run_self_healing_codegen(
@@ -953,14 +1044,22 @@ def run_self_healing_codegen(
     *,
     prompt: str = "圆角工业盒，带顶部视窗",
     initial_code: str | None = None,
+    preset: str | None = None,
+    enable_vision_reflection: bool = False,
     graft_outer: bool = False,
     max_attempts: int = 3,
     timeout_sec: float = 30.0,
     simulate_clash: bool = False,
     form_params: FormShellParams | None = None,
     code_generator: Callable[[int, str, dict[str, Any], list[SandboxAttemptResult]], str] | None = None,
+    cancel_event: Any = None,
+    progress_cb: Any = None,
+    process_reg: Any = None,
+    process_unreg: Any = None,
 ) -> CodegenLoopResult:
-    """运行多轮 LLM/规则 → build123d 沙箱 → B-Rep/干涉检测 → 自动修复闭环。"""
+    """运行多轮 LLM/积木预设/规则 → build123d 沙箱 → B-Rep/干涉检测 → 自动修复闭环。"""
+    from jigcraft.cad.primitives_lib import KEYLESS_CODEGEN_PRESETS, match_preset_for_prompt
+
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     fp = form_params or FormShellParams()
@@ -969,34 +1068,61 @@ def run_self_healing_codegen(
 
     attempts: list[SandboxAttemptResult] = []
     source_used = "manual" if initial_code is not None else "rules"
+    effective_preset = preset if preset in KEYLESS_CODEGEN_PRESETS else None
+    effective_graft = bool(graft_outer or effective_preset is not None)
 
     for idx in range(1, limit + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            from jigcraft.job_manager import JobCancelledError
+
+            raise JobCancelledError("任务已中止")
+        if progress_cb is not None:
+            progress_cb(
+                f"attempt_{idx}_gen",
+                min(90, int((idx - 1) / limit * 80) + 10),
+                f"第 {idx}/{limit} 轮：正在生成 build123d 代码…",
+            )
+        vision_note: str | None = None
         if code_generator is not None:
             code = code_generator(idx, prompt, dut_ctx, attempts)
             source_used = "custom_generator"
         elif idx == 1 and initial_code is not None:
             code = initial_code
             source_used = "manual"
+        elif idx == 1 and effective_preset is not None:
+            code = KEYLESS_CODEGEN_PRESETS[effective_preset]["code"]
+            source_used = f"preset:{effective_preset}"
         else:
             llm_code: str | None = None
             if os.environ.get("JIGCRAFT_LLM_API_KEY", "").strip() and os.environ.get("JIGCRAFT_LLM_BASE_URL", "").strip() and not simulate_clash:
                 try:
-                    llm_code = _try_llm_generate_or_repair(prompt, dut_ctx, attempts, graft_outer)
+                    llm_code, vision_note = _try_llm_generate_or_repair(
+                        prompt,
+                        dut_ctx,
+                        attempts,
+                        effective_graft,
+                        enable_vision_reflection=enable_vision_reflection,
+                    )
                 except Exception:
                     llm_code = None
             if llm_code is not None:
                 code = llm_code
                 source_used = "llm"
             elif idx == 1:
-                code = generate_deterministic_build123d_code(
-                    dut_ir,
-                    prompt,
-                    graft_outer=graft_outer,
-                    simulate_clash=simulate_clash,
-                    wall_mm=fp.wall_thickness_mm,
-                    clearance_mm=fp.clearance_mm,
-                )
-                source_used = "rules"
+                auto_p = match_preset_for_prompt(prompt) if (effective_graft and not simulate_clash) else None
+                if auto_p and auto_p in KEYLESS_CODEGEN_PRESETS:
+                    code = KEYLESS_CODEGEN_PRESETS[auto_p]["code"]
+                    source_used = f"preset:{auto_p}"
+                else:
+                    code = generate_deterministic_build123d_code(
+                        dut_ir,
+                        prompt,
+                        graft_outer=effective_graft,
+                        simulate_clash=simulate_clash,
+                        wall_mm=fp.wall_thickness_mm,
+                        clearance_mm=fp.clearance_mm,
+                    )
+                    source_used = "rules"
             else:
                 code = repair_code_deterministically(
                     attempts[-1].code,
@@ -1006,6 +1132,12 @@ def run_self_healing_codegen(
                 )
                 source_used = "rules_heal" if initial_code is None else "manual_heal"
 
+        if progress_cb is not None:
+            progress_cb(
+                f"attempt_{idx}_exec",
+                min(92, int((idx - 1) / limit * 80) + 30),
+                f"第 {idx}/{limit} 轮：正在沙箱执行与干涉核验…",
+            )
         attempt_dir = out_dir / f"attempt_{idx}"
         res = run_sandbox_script(
             dut_ir,
@@ -1013,10 +1145,15 @@ def run_self_healing_codegen(
             attempt_dir,
             attempt_index=idx,
             source=source_used,
-            graft_outer=graft_outer,
+            graft_outer=effective_graft,
             timeout_sec=timeout_sec,
             form_params=fp,
+            cancel_event=cancel_event,
+            process_reg=process_reg,
+            process_unreg=process_unreg,
         )
+        if vision_note:
+            res.diagnostics.append(vision_note)
         if attempts:
             prev = attempts[-1]
             unified, diff_lines = _compute_code_diff(prev.code, res.code, prev.attempt_index, res.attempt_index)

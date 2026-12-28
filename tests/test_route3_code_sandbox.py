@@ -150,8 +150,8 @@ def test_bridge_v07_ai_codegen_endpoint(tmp_path: Path, monkeypatch: pytest.Monk
         base = f"http://127.0.0.1:{port}"
         with urllib.request.urlopen(f"{base}/health", timeout=10) as r:
             health = json.loads(r.read().decode("utf-8"))
-        assert health["version"] == "0.7.1"
-        assert len(health["endpoints"]) == 16
+        assert health["version"] == "0.8.0"
+        assert len(health["endpoints"]) == 23
         assert "/api/ai-codegen" in health["endpoints"]
 
         # 使用嘉立创EDA mil 单位标准快照格式（与 test_bridge_server.py 一致）

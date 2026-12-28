@@ -203,6 +203,25 @@ if (ARGS.runAutoroute) {
   await eda.pcb_Document.save();
 }
 
+// 6b. 可选底层 GND 实心铺铜 (v0.8.0)
+let pourWarning = null;
+let pourCreated = false;
+if (ARGS.enableGndPour && ARGS.hasGndNet && ARGS.pourPolygonSource) {
+  try {
+    const pourPoly = eda.pcb_MathPolygon.createPolygon(ARGS.pourPolygonSource);
+    const pour = await eda.pcb_PrimitivePour.create(
+      'GND', 2, pourPoly, 'solid', false, 'JIGCRAFT_GND_POUR', 0, 10, false
+    );
+    if (pour && typeof pour.rebuildCopperRegion === 'function') {
+      await pour.rebuildCopperRegion();
+    }
+    pourCreated = true;
+    await eda.pcb_Document.save();
+  } catch (e) {
+    pourWarning = String(e && e.message ? e.message : e);
+  }
+}
+
 // 7. 严格模式 DRC 检查
 const drcPassed = await eda.pcb_Drc.check(true, false, false);
 const drcDetails = await eda.pcb_Drc.check(true, false, true);
@@ -225,6 +244,8 @@ return {
   pcbUuid,
   carrierName,
   routeRes,
+  pourCreated,
+  pourWarning,
   drcPassed: Boolean(drcPassed),
   drcDetails: drcDetails || [],
   placedProbes,
@@ -232,6 +253,90 @@ return {
   silkscreenErrors,
 };
 """
+
+BreakoutTemplate = Literal["header_254", "xh_254", "typec_debug", "bnc_banana"]
+
+_POWER_NET_RE = re.compile(r"(?:^|[_\-/])(VCC|VDD|VBUS|VBAT|VIN|PWR|GND|AGND|DGND|5V|3V3|3\.3V|1V8|12V|24V)(?:$|[_\-/0-9])", re.I)
+_DEBUG_NET_RE = re.compile(r"SWD|SWCLK|SWDIO|JTAG|NRST|RST|UART|TXD?|RXD?|BOOT", re.I)
+_DIFF_SUFFIX_PAIRS: list[tuple[re.Pattern[str], re.Pattern[str]]] = [
+    (re.compile(r"^(.*USB[_-]?)DP$", re.I), re.compile(r"^(.*USB[_-]?)DM$", re.I)),
+    (re.compile(r"^(.*CAN[_-]?)H$", re.I), re.compile(r"^(.*CAN[_-]?)L$", re.I)),
+    (re.compile(r"^(.*)(D\+)$", re.I), re.compile(r"^(.*)(D-)$", re.I)),
+    (re.compile(r"^(.*)(TX\+|RX\+)$", re.I), re.compile(r"^(.*)(TX-|RX-)$", re.I)),
+    (re.compile(r"^(.*[_-])P$", re.I), re.compile(r"^(.*[_-])N$", re.I)),
+]
+
+
+def classify_carrier_net(net_name: str) -> Literal["power", "diff", "debug", "signal"]:
+    """对载板测试网络分类（用于线宽分层与接插件分组）。"""
+    n = (net_name or "").strip()
+    if not n:
+        return "signal"
+    if _POWER_NET_RE.search(n):
+        return "power"
+    for pos_re, neg_re in _DIFF_SUFFIX_PAIRS:
+        if pos_re.match(n) or neg_re.match(n):
+            return "diff"
+    if _DEBUG_NET_RE.search(n):
+        return "debug"
+    return "signal"
+
+
+def pair_differential_nets(nets: list[str]) -> list[tuple[str, str]]:
+    """识别并配对差分信号网络（如 USB_DP/USB_DM、CAN_H/CAN_L）。"""
+    pairs: list[tuple[str, str]] = []
+    used: set[str] = set()
+    for a in nets:
+        if a in used:
+            continue
+        for pos_re, neg_re in _DIFF_SUFFIX_PAIRS:
+            m = pos_re.match(a)
+            if not m:
+                continue
+            prefix = m.group(1).upper()
+            for b in nets:
+                if b == a or b in used:
+                    continue
+                mb = neg_re.match(b)
+                if mb and mb.group(1).upper() == prefix:
+                    pairs.append((a, b))
+                    used.add(a)
+                    used.add(b)
+                    break
+            break
+    return pairs
+
+
+def _order_probes_for_breakout(probes: list[Any]) -> tuple[list[Any], set[str]]:
+    """按 电源 -> 差分对（邻脚）-> 调试 -> 普通 IO 排序探针。"""
+    diff_pairs = pair_differential_nets([p.net for p in probes])
+    diff_map: dict[str, int] = {}
+    diff_nets: set[str] = set()
+    for idx, (pa, pb) in enumerate(diff_pairs):
+        diff_map[pa] = idx * 2
+        diff_map[pb] = idx * 2 + 1
+        diff_nets.add(pa)
+        diff_nets.add(pb)
+
+    def _key(pr: Any) -> tuple[int, int, str]:
+        cat = classify_carrier_net(pr.net)
+        if pr.net in diff_map:
+            return (1, diff_map[pr.net], pr.net)
+        if cat == "power":
+            return (0, 0 if "GND" in pr.net.upper() else 1, pr.net)
+        if cat == "debug":
+            return (2, 0, pr.net)
+        return (3, 0, pr.net)
+
+    return sorted(probes, key=_key), diff_nets
+
+
+_BREAKOUT_TEMPLATES: dict[str, dict[str, Any]] = {
+    "header_254": {"label": "2.54mm 排针/排母", "pitch_mm": 2.54, "pad_mm": 1.70, "drill_mm": 1.00},
+    "xh_254": {"label": "XH2.54 防呆端子", "pitch_mm": 2.54, "pad_mm": 1.80, "drill_mm": 1.05},
+    "typec_debug": {"label": "Type-C 供电/调试口", "pitch_mm": 2.00, "pad_mm": 1.50, "drill_mm": 0.85},
+    "bnc_banana": {"label": "BNC/4mm 香蕉大电流柱", "pitch_mm": 2.54, "pad_mm": 1.70, "drill_mm": 1.00, "post_pitch_mm": 19.05},
+}
 
 
 def _ascii_silk(text: str, max_len: int = 24) -> str:
@@ -261,8 +366,9 @@ def compute_carrier_geometry(
     probe_plan: ProbePlan,
     margin_mm: float = 8.0,
     outline_mode: Literal["polygon", "rect"] = "polygon",
+    breakout_template: BreakoutTemplate = "header_254",
 ) -> dict[str, Any]:
-    """计算 1:1 镜像针床底板几何（异形外扩板框、镜像 DUT 轮廓、M3 孔与引出排针）。"""
+    """计算 1:1 镜像针床底板几何（异形外扩板框、分层线宽、差分邻脚、4 种引出模板与 GND 铺铜框）。"""
     axis_x = float(probe_plan.mirror_axis_x_mm)
     mirrored_pts = [(round(2.0 * axis_x - x, 4), round(y, 4)) for x, y in dut_ir.outline.points_mm]
     mirrored_poly = ShapelyPolygon(mirrored_pts)
@@ -288,25 +394,61 @@ def compute_carrier_geometry(
         for i, (x, y) in enumerate(mh_coords_mm)
     ]
 
-    n_probes = len(probe_plan.probes)
-    pitch_mm = 2.54
+    tpl = _BREAKOUT_TEMPLATES.get(breakout_template, _BREAKOUT_TEMPLATES["header_254"])
+    ordered_probes, diff_nets = _order_probes_for_breakout(list(probe_plan.probes))
+    n_probes = len(ordered_probes)
+    pitch_mm = float(tpl["pitch_mm"])
     cx_mm = (c_min_x + c_max_x) / 2.0
     start_x_mm = cx_mm - ((n_probes - 1) * pitch_mm) / 2.0
     header_y_mm = c_min_y + 3.5
     header_coords_mm: list[tuple[float, float]] = []
     header_pads_mil = []
-    for i, pr in enumerate(probe_plan.probes):
+    net_rules: dict[str, dict[str, Any]] = {}
+    for i, pr in enumerate(ordered_probes):
         hx = round(start_x_mm + i * pitch_mm, 4)
         hy = round(header_y_mm, 4)
+        cat = "diff" if pr.net in diff_nets else classify_carrier_net(pr.net)
+        trace_w = 0.8 if cat == "power" else 0.25
+        tag = "[DIFF]" if pr.net in diff_nets else ("[PWR]" if cat == "power" else ("[DBG]" if cat == "debug" else ""))
+        net_rules[pr.net] = {"category": cat, "trace_width_mm": trace_w, "tag": tag}
         header_coords_mm.append((hx, hy))
         header_pads_mil.append(
             {
                 "padNumber": f"H{i + 1}",
                 "net": pr.net,
+                "category": cat,
+                "tag": tag,
+                "traceWidthMm": trace_w,
+                "padMm": float(tpl["pad_mm"]),
+                "drillMm": float(tpl["drill_mm"]),
                 "x": round(hx * MM_TO_MIL, 2),
                 "y": round(hy * MM_TO_MIL, 2),
             }
         )
+
+    # bnc_banana 模板额外附加 4mm 大电流香蕉/BNC 测试柱（电源 + GND）
+    if breakout_template == "bnc_banana":
+        post_pitch = float(tpl.get("post_pitch_mm", 19.05))
+        pwr_nets = []
+        for pr in ordered_probes:
+            if classify_carrier_net(pr.net) == "power" and pr.net not in pwr_nets:
+                pwr_nets.append(pr.net)
+        for idx, pnet in enumerate(pwr_nets[:2]):
+            px = round(cx_mm + (idx - 0.5) * post_pitch, 4)
+            py = round(c_max_y - 3.5, 4)
+            header_pads_mil.append(
+                {
+                    "padNumber": f"BNC{idx + 1}",
+                    "net": pnet,
+                    "category": "power",
+                    "tag": "[PWR_POST]",
+                    "traceWidthMm": 0.8,
+                    "padMm": 6.4,
+                    "drillMm": 4.1,
+                    "x": round(px * MM_TO_MIL, 2),
+                    "y": round(py * MM_TO_MIL, 2),
+                }
+            )
 
     if outline_mode == "polygon":
         buffered = mirrored_poly.buffer(margin_mm, join_style=1, quad_segs=6)
@@ -491,18 +633,41 @@ def prepare_carrier_pcb_args(
     margin_mm: float = 8.0,
     run_autoroute: bool = True,
     outline_mode: Literal["polygon", "rect"] = "polygon",
+    breakout_template: BreakoutTemplate = "header_254",
+    enable_gnd_pour: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """计算 1:1 镜像针床底板几何并构造供嘉立创EDA原生 API 消费的 args（SSOT）。"""
     if not probe_plan.probes:
         raise LcedaCliError("NO_PROBES", "probe_plan 中没有任何可放置的探针。")
 
     name = carrier_name or f"JigCarrier_{dut_ir.project_name}"
-    geom = compute_carrier_geometry(dut_ir, probe_plan, margin_mm=margin_mm, outline_mode=outline_mode)
+    geom = compute_carrier_geometry(
+        dut_ir,
+        probe_plan,
+        margin_mm=margin_mm,
+        outline_mode=outline_mode,
+        breakout_template=breakout_template,
+    )
     silkscreen_specs = build_carrier_silkscreen_specs(dut_ir, probe_plan, geom)
+    has_gnd = any("GND" in (p.net or "").upper() for p in probe_plan.probes)
+    oret = geom["outline_rect_mil"]
+    ox, oy, ow, oh = float(oret["xLeft"]), float(oret["yTop"]), float(oret["w"]), float(oret["h"])
+    pour_poly_src = ["R", round(ox + 20.0, 2), round(oy - 20.0, 2), round(max(100.0, ow - 40.0), 2), round(max(100.0, oh - 40.0), 2), 0, 0]
+    geom["breakout_template"] = breakout_template
+    geom["enable_gnd_pour"] = bool(enable_gnd_pour and has_gnd)
+    geom["net_rules"] = {
+        h["net"]: {
+            "category": h.get("category", "signal"),
+            "trace_width_mm": h.get("traceWidthMm", 0.25),
+            "tag": h.get("tag", ""),
+        }
+        for h in geom["header_pads_mil"]
+    }
     args: dict[str, Any] = {
         "projectUuid": dut_ir.project_uuid,
         "dutPcbUuid": dut_ir.pcb_uuid,
         "carrierName": name,
+        "breakoutTemplate": breakout_template,
         "outlineMil": geom["outline_rect_mil"],
         "outlinePolyFlat": geom["outline_poly_flat"] if outline_mode == "polygon" else [],
         "dutRefMil": geom["dut_ref_rect_mil"],
@@ -512,8 +677,148 @@ def prepare_carrier_pcb_args(
         "headerPadsMil": geom["header_pads_mil"],
         "silkscreenSpecs": silkscreen_specs,
         "runAutoroute": run_autoroute,
+        "enableGndPour": bool(enable_gnd_pour),
+        "hasGndNet": has_gnd,
+        "pourPolygonSource": pour_poly_src,
     }
     return geom, args
+
+
+_EXPORT_CARRIER_FAB_JS = r"""
+const stem = String(ARGS.stem || 'carrier_pcb');
+const targetUuid = ARGS.carrierPcbUuid || null;
+if (targetUuid) {
+  try {
+    const tabId = await eda.dmt_EditorControl.openDocument(targetUuid);
+    if (tabId) await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000);
+  } catch (_) {}
+}
+
+async function fileToB64(file) {
+  if (!file) return null;
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return {
+    name: file.name || '',
+    type: file.type || '',
+    size: bytes.length,
+    b64: btoa(binary),
+  };
+}
+
+const out = { gerber: null, bom: null, pnp: null, errors: [] };
+try {
+  const g = await eda.pcb_ManufactureData.getGerberFile(stem + '_Gerber', false, 'mm', { integerNumber: 4, decimalNumber: 5 });
+  out.gerber = await fileToB64(g);
+} catch (e) { out.errors.push('gerber: ' + String(e && e.message ? e.message : e)); }
+
+try {
+  const b = await eda.pcb_ManufactureData.getBomFile(stem + '_BOM', 'csv');
+  out.bom = await fileToB64(b);
+} catch (e) { out.errors.push('bom: ' + String(e && e.message ? e.message : e)); }
+
+try {
+  const p = await eda.pcb_ManufactureData.getPickAndPlaceFile(stem + '_PnP', 'csv', 'mm');
+  out.pnp = await fileToB64(p);
+} catch (e) { out.errors.push('pnp: ' + String(e && e.message ? e.message : e)); }
+
+return out;
+"""
+
+
+def _normalize_jlc_csv_to_utf8(raw_bytes: bytes) -> bytes:
+    """将嘉立创EDA导出的 UTF-16LE 制表符分隔 CSV 规范化为标准 UTF-8 逗号分隔 CSV。"""
+    import csv
+    import io
+
+    if raw_bytes.startswith(b"\xff\xfe"):
+        text = raw_bytes.decode("utf-16-le", errors="replace").lstrip("\ufeff")
+        delimiter = "\t" if "\t" in text else ","
+    elif raw_bytes.startswith(b"\xfe\xff"):
+        text = raw_bytes.decode("utf-16-be", errors="replace").lstrip("\ufeff")
+        delimiter = "\t" if "\t" in text else ","
+    else:
+        text = raw_bytes.decode("utf-8-sig", errors="replace")
+        delimiter = "\t" if ("\t" in text and "," not in text.splitlines()[0]) else ","
+
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    for row in reader:
+        writer.writerow(row)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def export_carrier_fab_pack(
+    client: LcedaClient,
+    session_id: str,
+    out_dir: Any,
+    stem: str = "carrier_pcb",
+    *,
+    carrier_pcb_uuid: str | None = None,
+) -> dict[str, Any]:
+    """调用 嘉立创EDA CLI 一键导出测试底板 Gerber + BOM + 贴片坐标，打包为 carrier_fab_pack.zip。"""
+    import base64
+    import json
+    import zipfile
+    from pathlib import Path
+
+    safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")[:48] or "carrier_pcb"
+    dest = Path(out_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+
+    raw = client.invoke(
+        session_id,
+        _EXPORT_CARRIER_FAB_JS,
+        args={"stem": safe_stem, "carrierPcbUuid": carrier_pcb_uuid},
+        timeout_ms=120000,
+    )
+
+    entries: dict[str, dict[str, Any]] = {}
+    zip_path = dest / f"{safe_stem}_carrier_fab_pack.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        g = raw.get("gerber")
+        if isinstance(g, dict) and g.get("b64"):
+            g_bytes = base64.b64decode(g["b64"])
+            g_name = f"{safe_stem}_Gerber.zip"
+            zf.writestr(g_name, g_bytes)
+            entries["gerber"] = {"file": g_name, "bytes": len(g_bytes)}
+
+        b = raw.get("bom")
+        if isinstance(b, dict) and b.get("b64"):
+            b_raw = base64.b64decode(b["b64"])
+            b_utf8 = _normalize_jlc_csv_to_utf8(b_raw)
+            b_name = f"{safe_stem}_BOM.csv"
+            zf.writestr(b_name, b_utf8)
+            entries["bom"] = {"file": b_name, "bytes": len(b_utf8), "raw_bytes": len(b_raw)}
+
+        p = raw.get("pnp")
+        if isinstance(p, dict) and p.get("b64"):
+            p_raw = base64.b64decode(p["b64"])
+            p_utf8 = _normalize_jlc_csv_to_utf8(p_raw)
+            p_name = f"{safe_stem}_PickAndPlace.csv"
+            zf.writestr(p_name, p_utf8)
+            entries["pnp"] = {"file": p_name, "bytes": len(p_utf8), "raw_bytes": len(p_raw)}
+
+        manifest = {
+            "stem": safe_stem,
+            "carrier_pcb_uuid": carrier_pcb_uuid,
+            "files": entries,
+            "errors": list(raw.get("errors") or []),
+        }
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    return {
+        "ok": bool(entries),
+        "zip_path": str(zip_path.resolve()),
+        "zip_bytes": int(zip_path.stat().st_size),
+        "manifest": manifest,
+    }
 
 
 def generate_carrier_pcb(
@@ -525,6 +830,8 @@ def generate_carrier_pcb(
     margin_mm: float = 8.0,
     run_autoroute: bool = True,
     outline_mode: Literal["polygon", "rect"] = "polygon",
+    breakout_template: BreakoutTemplate = "header_254",
+    enable_gnd_pour: bool = True,
 ) -> CarrierPcbResult:
     """生成 1:1 镜像针床测试底板 PCB 并执行自动布线与 0-DRC 校验。"""
     geom, eda_args = prepare_carrier_pcb_args(
@@ -534,6 +841,8 @@ def generate_carrier_pcb(
         margin_mm=margin_mm,
         run_autoroute=run_autoroute,
         outline_mode=outline_mode,
+        breakout_template=breakout_template,
+        enable_gnd_pour=enable_gnd_pour,
     )
     name = str(eda_args["carrierName"])
     n_probes = len(probe_plan.probes)

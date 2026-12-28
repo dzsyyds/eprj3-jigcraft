@@ -44,6 +44,17 @@ class CustomShellRecipe(BaseModel):
     ornament: OrnamentKind = "none"
     top_engrave_text: str = Field(default="", max_length=20)
     top_cutouts: list[TopCutoutSpec] = Field(default_factory=list, max_length=4)
+    vent_grille_pro: bool = False
+    vent_pattern: Literal["louver", "hex"] = "louver"
+    led_light_tubes: bool = False
+    engrave_depth_mm: float = Field(default=0.4, ge=0.1, le=1.2)
+    logo_svg_polylines: list[list[tuple[float, float]]] | None = None
+    battery_door: bool = False
+    battery_door_width_mm: float = Field(default=32.0, ge=10.0, le=120.0)
+    battery_door_height_mm: float = Field(default=22.0, ge=10.0, le=120.0)
+    oring_seal_groove: bool = False
+    oring_cs_mm: float = Field(default=1.5, ge=0.8, le=3.0)
+    oring_compression_pct: float = Field(default=20.0, ge=10.0, le=35.0)
 
 
 class RecipeParseResult(BaseModel):

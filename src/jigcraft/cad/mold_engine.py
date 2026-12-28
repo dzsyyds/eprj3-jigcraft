@@ -146,6 +146,21 @@ class FormShellParams(BaseModel):
     draft_analysis: bool = True
     min_draft_deg: float = 2.0
     export_hybrid_step: bool = False
+    # v0.8.0 产线级结构特征（全部默认关闭，按需显式开启）
+    vent_grille_pro: bool = False
+    vent_pattern: Literal["louver", "hex"] = "louver"
+    led_light_tubes: bool = False
+    light_tube_dia_mm: float = 2.4
+    light_tube_lens_mm: float = 0.4
+    engrave_depth_mm: float = 0.4
+    top_engrave_text: str = ""
+    logo_svg_polylines: list[list[tuple[float, float]]] | None = None
+    battery_door: bool = False
+    battery_door_width_mm: float = 32.0
+    battery_door_height_mm: float = 22.0
+    oring_seal_groove: bool = False
+    oring_cs_mm: float = 1.5
+    oring_compression_pct: float = 20.0
 
 
 class FormShellResult(BaseModel):
@@ -182,6 +197,46 @@ class FormShellResult(BaseModel):
     draft_heatmap_png: str | None = None
     hybrid_step_info: dict | None = None
     verification: dict | None = None
+    battery_door_stl: str | None = None
+    exploded_view_png: str | None = None
+    mechanical_bom_md: str | None = None
+    mechanical_bom_csv: str | None = None
+    mechanical_bom: list[dict] = Field(default_factory=list)
+    feature_meta: dict = Field(default_factory=dict)
+    boolean_engine: str = "build123d"
+
+
+def manifold_boolean(
+    meshes: list[trimesh.Trimesh],
+    op: Literal["union", "difference", "intersection"] = "union",
+) -> trimesh.Trimesh:
+    """使用 manifold3d 执行快速水密网格布尔运算（自动修复输入法线与孔洞）。"""
+    if not meshes:
+        raise ValueError("manifold_boolean requires at least one mesh")
+    prepared: list[trimesh.Trimesh] = []
+    for raw in meshes:
+        m = raw.copy()
+        m.merge_vertices()
+        trimesh.repair.fix_winding(m)
+        trimesh.repair.fix_normals(m)
+        if not m.is_watertight:
+            trimesh.repair.fill_holes(m)
+            trimesh.repair.fix_normals(m)
+        prepared.append(m)
+    if len(prepared) == 1:
+        return prepared[0]
+    if op == "union":
+        res = trimesh.boolean.union(prepared, engine="manifold")
+    elif op == "difference":
+        res = trimesh.boolean.difference(prepared, engine="manifold")
+    elif op == "intersection":
+        res = trimesh.boolean.intersection(prepared, engine="manifold")
+    else:
+        raise ValueError(f"unsupported boolean op: {op}")
+    if res is None or res.is_empty:
+        return trimesh.Trimesh()
+    trimesh.repair.fix_normals(res)
+    return res
 
 
 def trimesh_to_manifold(mesh: trimesh.Trimesh) -> manifold3d.Manifold:

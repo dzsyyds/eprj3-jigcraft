@@ -39,6 +39,7 @@ class MeshGenerationRequest(BaseModel):
     allow_private_endpoint: bool = True
     up_axis: Literal["y", "z"] = "y"
     timeout_s: float = 180.0
+    export_step: bool = False
 
 
 class MeshGenerationResult(BaseModel):
@@ -302,10 +303,18 @@ def run_ai_prompt_to_enclosure(
     output_dir: Path | str,
     req: MeshGenerationRequest,
     form_params: FormShellParams | None = None,
+    progress_cb: Any = None,
+    cancel_event: Any = None,
 ) -> AiEnclosureResult:
-    """串联 AI 3D 网格获取与工程化外壳/模具编译，并写出结构化摘要 JSON。"""
+    """串联 AI 3D 网格获取与 manifold3d 极速工程化外壳/模具编译，并写出结构化摘要 JSON。"""
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if cancel_event is not None and cancel_event.is_set():
+        from jigcraft.job_manager import JobCancelledError
+
+        raise JobCancelledError("任务已中止")
+    if progress_cb is not None:
+        progress_cb("mesh_fetch", 15, "正在获取/加载 3D 外观网格…")
     mesh_res = fetch_ai_mesh(req, out_dir)
     base = form_params or FormShellParams(
         auto_repair_mesh=True,
@@ -315,9 +324,12 @@ def run_ai_prompt_to_enclosure(
         update={
             "mesh_path": mesh_res.mesh_path,
             "mesh_up_axis": mesh_res.up_axis,
+            "export_hybrid_step": bool(req.export_step or base.export_hybrid_step),
         }
     )
-    form_res = generate_form_enclosure(dut_ir, out_dir, merged)
+    form_res = generate_form_enclosure(
+        dut_ir, out_dir, merged, progress_cb=progress_cb, cancel_event=cancel_event
+    )
     summary_path = out_dir / "ai_enclosure_summary.json"
     result = AiEnclosureResult(
         mesh_generation=mesh_res,

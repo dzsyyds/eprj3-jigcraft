@@ -142,6 +142,8 @@ def generate_carrier_pcb_tool(
     margin_mm: float = 8.0,
     run_autoroute: bool = True,
     outline_mode: str = "polygon",
+    breakout_template: str = "header_254",
+    enable_gnd_pour: bool = True,
 ) -> dict[str, Any]:
     """在嘉立创EDA中生成 1:1 镜像针床测试底板 PCB 并执行严格模式 PCB_Drc 校验。"""
     dut = DutIR.model_validate_json(Path(dut_ir_path).read_text(encoding="utf-8"))
@@ -158,6 +160,8 @@ def generate_carrier_pcb_tool(
             margin_mm=margin_mm,
             run_autoroute=run_autoroute,
             outline_mode="rect" if outline_mode == "rect" else "polygon",
+            breakout_template=breakout_template if breakout_template in {"header_254", "xh_254", "typec_debug", "bnc_banana"} else "header_254",  # type: ignore[arg-type]
+            enable_gnd_pour=enable_gnd_pour,
         )
     finally:
         if opened:
