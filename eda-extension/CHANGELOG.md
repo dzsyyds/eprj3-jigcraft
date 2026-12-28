@@ -2,6 +2,14 @@
 
 本文件记录 `JigCraft 智治 · 嘉立创EDA专业版伴侣扩展` (`eprj3-jigcraft-companion`) 的主要版本演进。
 
+## [0.7.1] - 2026-12-28
+
+### 安全加固
+- **`build123d` 沙箱加固 (SA-01)**：使用只读白名单代理 `_SafeModuleProxy` 替代原始 `build123d`/`math` 模块，拦截子模块、I/O 函数与私有槽位访问；隔离沙箱环境变量与临时/Home 目录。
+- **桥接与出站 HTTP 防护 (SA-02 / SA-06)**：新增 `net_guard.py` 统一校验协议与 IP（屏蔽元数据/私网/环回）、跨源重定向剥离认证头并限制响应大小；桥接服务启用 `Host`/`Origin` 校验、移除通配 CORS、强制 JSON `Content-Type`、限制请求体上限、约束 `output_dir` 并禁用服务端任意 `mesh_path`。
+- **扩展端收紧 (SA-03)**：热加载改为显式 `?dev_hot=1` 开启，移除远程 `/ui/viewer3d.js` + `new Function` 执行，改用本地 `./viewer3d.bundle.js`；开发 WebSocket 服务绑定 `127.0.0.1`。
+- **产物转义与防误删 (SA-04 / SA-05 / SA-06)**：转义 SolidWorks VBA、测试脚本 docstring、HTML 内联 JSON 与 CSV 公式字符；`eda_cli` 限定可执行文件名白名单并从 MCP 工具参数移除；建板/同步前增加 `REFUSE_DELETE_DUT_PCB` 保护；`.epro`/`.epro2` ZIP 解压增加条目数与大小上限。
+
 ## [0.7.0] - 2026-12-27
 
 ### 新增

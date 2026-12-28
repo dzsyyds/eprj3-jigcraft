@@ -38,7 +38,7 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.7.0"
+BRIDGE_VERSION = "0.7.1"
 _ENDPOINTS = [
     "/health",
     "/ui",
