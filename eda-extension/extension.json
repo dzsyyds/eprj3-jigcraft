@@ -3,7 +3,7 @@
 	"uuid": "7398e28f8ef946bdb5849025b93ad03a",
 	"displayName": "JigCraft 智治 · 机电协同与自由定制",
 	"description": "嘉立创EDA专业版协同工作台：机械审计定位、多板叠层装配与防撞检测、单板/拼板 DFT 针床、离线 Three.js 3D 视口、0-DRC 测试底板、DXF 同步、build123d 受限沙箱与两片式翻模（#嘉立创EDA AI生态热身赛）",
-	"version": "0.9.1",
+	"version": "0.9.2",
 	"publisher": "dzsyyds",
 	"engines": {
 		"eda": "^3.2.0"

@@ -28,6 +28,7 @@ from jigcraft.cad.interference import (
     _bool_intersection_volume,
     _build_component_mesh,
     _build_dut_pcb_mesh,
+    _build_protrusion_mesh,
     board_shapely_polygon,
 )
 from jigcraft.cad.mold_engine import (
@@ -57,6 +58,12 @@ from jigcraft.ir.models import (
 STANDARD_STANDOFF_LENGTHS_MM: tuple[float, ...] = (
     3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 20.0, 25.0, 30.0
 )
+
+INTERCONNECT_HEIGHT_PRESETS_MM: dict[str, float] = {
+    "pin_header_254_11mm": 11.0,
+    "smd_female_254_8p5mm": 8.5,
+    "b2b_low_profile_5mm": 5.0,
+}
 
 BOARD_LAYER_COLORS: tuple[tuple[int, int, int], ...] = (
     (16, 185, 129),   # Emerald — Board 0 (Main)
@@ -281,11 +288,18 @@ def build_transformed_board_meshes(
     pcb_t = float(t_dut.outline.thickness_mm)
     comp_meshes: list[tuple[str, str, trimesh.Trimesh]] = []
     for comp in t_dut.components:
-        if comp.bbox_mm is None or comp.height_mm <= 0.05:
+        if comp.bbox_mm is None:
             continue
-        cm = _build_component_mesh(comp.bbox_mm, comp.side, pcb_t, comp.height_mm)
-        cm.apply_translation([0.0, 0.0, float(pose.z_offset_mm)])
-        comp_meshes.append((comp.designator or comp.primitive_id, comp.side, cm))
+        des = comp.designator or comp.primitive_id
+        if comp.height_mm > 0.05:
+            cm = _build_component_mesh(comp.bbox_mm, comp.side, pcb_t, comp.height_mm)
+            cm.apply_translation([0.0, 0.0, float(pose.z_offset_mm)])
+            comp_meshes.append((des, comp.side, cm))
+        if comp.through_protrusion_mm > 0.05:
+            opp_side = "bottom" if comp.side == "top" else "top"
+            pm = _build_protrusion_mesh(comp.bbox_mm, comp.side, pcb_t, comp.through_protrusion_mm)
+            pm.apply_translation([0.0, 0.0, float(pose.z_offset_mm)])
+            comp_meshes.append((f"{des}[焊脚]", opp_side, pm))
     return pcb_mesh, comp_meshes, t_dut
 
 
@@ -662,98 +676,180 @@ def check_stackup_clearance(
         lo_pcb_m, lo_comps = board_meshes[lo_id]
         hi_pcb_m, hi_comps = board_meshes[hi_id]
 
+        # 收集面向本层间隙的障碍物（含通孔件穿透到对侧的焊脚/定位脚）
+        lo_up: list[tuple[str, float, tuple[float, float, float, float], str]] = []
+        for c in lo_dut.components:
+            if c.bbox_mm is None:
+                continue
+            des = c.designator or c.primitive_id
+            if c.side == "top" and c.height_mm > 0.05:
+                lo_up.append((des, float(c.height_mm), c.bbox_mm, des))
+            elif c.side == "bottom" and c.through_protrusion_mm > 0.05:
+                lo_up.append((f"{des}(穿板焊脚)", float(c.through_protrusion_mm), c.bbox_mm, f"{des}[焊脚]"))
+
+        hi_down: list[tuple[str, float, tuple[float, float, float, float], str]] = []
+        for c in hi_dut.components:
+            if c.bbox_mm is None:
+                continue
+            des = c.designator or c.primitive_id
+            if c.side == "bottom" and c.height_mm > 0.05:
+                hi_down.append((des, float(c.height_mm), c.bbox_mm, des))
+            elif c.side == "top" and c.through_protrusion_mm > 0.05:
+                hi_down.append((f"{des}(背面焊脚)", float(c.through_protrusion_mm), c.bbox_mm, f"{des}[焊脚]"))
+
+        bn_lo_label = ""
+        bn_lo_h = 0.0
+        bn_hi_label = ""
+        bn_hi_h = 0.0
+
+        mate_hi = hi.mate
+        insul_margin = float(safety_margin_mm)
+        tol_margin = float(mate_hi.tolerance_margin_mm) if mate_hi is not None else 0.3
+        total_margin = insul_margin + tol_margin
+
         if xy_overlap:
-            # 1) 下板顶面器件 vs 上板底面 (PCB)
-            for c in lo_dut.components:
-                if c.side != "top" or c.bbox_mm is None:
-                    continue
-                cbox = sbox(*c.bbox_mm)
+            # 1) 下板朝上障碍（顶面本体 / 底面穿板焊脚） vs 上板底面 (PCB)
+            for l_label, l_h, l_bbox, l_mesh_key in lo_up:
+                cbox = sbox(*l_bbox)
                 if not cbox.intersects(hi_poly):
                     continue
-                clr = cur_gap - float(c.height_mm)
+                clr = cur_gap - l_h
                 min_clearance = min(min_clearance, clr)
-                max_needed_gap = max(max_needed_gap, float(c.height_mm))
+                if l_h > max_needed_gap:
+                    max_needed_gap = l_h
+                    bn_lo_label, bn_lo_h, bn_hi_label, bn_hi_h = l_label, l_h, "PCB_BOTTOM", 0.0
                 if clr < 0.0:
-                    cm = next((m for des, side, m in lo_comps if des == (c.designator or c.primitive_id) and side == "top"), None)
+                    cm = next((m for des, side, m in lo_comps if des == l_mesh_key and side == "top"), None)
                     vol = _bool_intersection_volume(cm, hi_pcb_m) if cm is not None else 0.0
-                    req = round(float(c.height_mm) + safety_margin_mm, 2)
+                    req = round(l_h + total_margin, 2)
                     clashes.append(
                         InterBoardClash(
                             lower_board_id=lo_id,
                             upper_board_id=hi_id,
-                            lower_designator=c.designator or c.primitive_id,
+                            lower_designator=l_label,
                             upper_designator="PCB_BOTTOM",
                             overlap_volume_mm3=round(max(vol, 0.0), 3),
                             clearance_mm=round(clr, 3),
                             required_standoff_mm=req,
-                            suggestion=f"下板 {c.designator} (高 {c.height_mm:.1f}mm) 顶到上板 {hi_id} 底面，建议铜柱 ≥ {req:.1f}mm",
+                            suggestion=f"下板 {l_label} (高 {l_h:.1f}mm) 顶到上板 {hi_id} 底面，建议铜柱 ≥ {req:.1f}mm",
                         )
                     )
 
-            # 2) 上板底面器件 vs 下板顶面 (PCB)
-            for c in hi_dut.components:
-                if c.side != "bottom" or c.bbox_mm is None:
-                    continue
-                cbox = sbox(*c.bbox_mm)
+            # 2) 上板朝下障碍（底面本体 / 顶面通孔背面焊脚） vs 下板顶面 (PCB)
+            for h_label, h_h, h_bbox, h_mesh_key in hi_down:
+                cbox = sbox(*h_bbox)
                 if not cbox.intersects(lo_poly):
                     continue
-                clr = cur_gap - float(c.height_mm)
+                clr = cur_gap - h_h
                 min_clearance = min(min_clearance, clr)
-                max_needed_gap = max(max_needed_gap, float(c.height_mm))
+                if h_h > max_needed_gap:
+                    max_needed_gap = h_h
+                    bn_lo_label, bn_lo_h, bn_hi_label, bn_hi_h = "PCB_TOP", 0.0, h_label, h_h
                 if clr < 0.0:
-                    cm = next((m for des, side, m in hi_comps if des == (c.designator or c.primitive_id) and side == "bottom"), None)
+                    cm = next((m for des, side, m in hi_comps if des == h_mesh_key and side == "bottom"), None)
                     vol = _bool_intersection_volume(cm, lo_pcb_m) if cm is not None else 0.0
-                    req = round(float(c.height_mm) + safety_margin_mm, 2)
+                    req = round(h_h + total_margin, 2)
                     clashes.append(
                         InterBoardClash(
                             lower_board_id=lo_id,
                             upper_board_id=hi_id,
                             lower_designator="PCB_TOP",
-                            upper_designator=c.designator or c.primitive_id,
+                            upper_designator=h_label,
                             overlap_volume_mm3=round(max(vol, 0.0), 3),
                             clearance_mm=round(clr, 3),
                             required_standoff_mm=req,
-                            suggestion=f"上板 {c.designator} (底面高 {c.height_mm:.1f}mm) 顶到下板 {lo_id} 顶面，建议铜柱 ≥ {req:.1f}mm",
+                            suggestion=f"上板 {h_label} (突出 {h_h:.1f}mm) 顶到下板 {lo_id} 顶面，建议铜柱 ≥ {req:.1f}mm",
                         )
                     )
 
-            # 3) 下板顶面器件 vs 上板底面器件（XY 交叠对）
-            for lc in lo_dut.components:
-                if lc.side != "top" or lc.bbox_mm is None:
-                    continue
-                lbox = sbox(*lc.bbox_mm)
-                for hc in hi_dut.components:
-                    if hc.side != "bottom" or hc.bbox_mm is None:
-                        continue
-                    hbox = sbox(*hc.bbox_mm)
+            # 3) 下板朝上障碍 vs 上板朝下障碍（XY 交叠对）
+            for l_label, l_h, l_bbox, l_mesh_key in lo_up:
+                lbox = sbox(*l_bbox)
+                for h_label, h_h, h_bbox, h_mesh_key in hi_down:
+                    hbox = sbox(*h_bbox)
                     if not lbox.intersects(hbox):
                         continue
-                    combined = float(lc.height_mm) + float(hc.height_mm)
+                    combined = l_h + h_h
                     clr = cur_gap - combined
                     min_clearance = min(min_clearance, clr)
-                    max_needed_gap = max(max_needed_gap, combined)
+                    if combined > max_needed_gap:
+                        max_needed_gap = combined
+                        bn_lo_label, bn_lo_h, bn_hi_label, bn_hi_h = l_label, l_h, h_label, h_h
                     if clr < 0.0:
-                        lcm = next((m for des, side, m in lo_comps if des == (lc.designator or lc.primitive_id) and side == "top"), None)
-                        hcm = next((m for des, side, m in hi_comps if des == (hc.designator or hc.primitive_id) and side == "bottom"), None)
+                        lcm = next((m for des, side, m in lo_comps if des == l_mesh_key and side == "top"), None)
+                        hcm = next((m for des, side, m in hi_comps if des == h_mesh_key and side == "bottom"), None)
                         vol = _bool_intersection_volume(lcm, hcm) if (lcm is not None and hcm is not None) else 0.0
-                        req = round(combined + safety_margin_mm, 2)
+                        req = round(combined + total_margin, 2)
                         clashes.append(
                             InterBoardClash(
                                 lower_board_id=lo_id,
                                 upper_board_id=hi_id,
-                                lower_designator=lc.designator or lc.primitive_id,
-                                upper_designator=hc.designator or hc.primitive_id,
+                                lower_designator=l_label,
+                                upper_designator=h_label,
                                 overlap_volume_mm3=round(max(vol, 0.0), 3),
                                 clearance_mm=round(clr, 3),
                                 required_standoff_mm=req,
-                                suggestion=f"下板 {lc.designator}({lc.height_mm:.1f}mm) 与上板 {hc.designator}({hc.height_mm:.1f}mm) 对顶干涉，建议铜柱 ≥ {req:.1f}mm",
+                                suggestion=f"下板 {l_label}({l_h:.1f}mm) 与上板 {h_label}({h_h:.1f}mm) 对顶干涉，建议铜柱 ≥ {req:.1f}mm",
                             )
                         )
         else:
             warnings.append(f"'{lo_id}' 与 '{hi_id}' 在 XY 投影上无重叠区域")
 
-        min_safe = round(max(2.0, max_needed_gap + safety_margin_mm), 2)
+        min_safe = round(max(2.0, max_needed_gap + total_margin), 2)
         rec_std = _recommend_commercial_standoff(min_safe)
+
+        # 板间互联连接器定高约束校核（如 2.54 排针+排母 = 11mm）
+        ic_kind = mate_hi.interconnect_kind if mate_hi is not None else "none"
+        ic_target: float | None = None
+        if ic_kind == "custom" and mate_hi is not None and mate_hi.interconnect_height_mm is not None:
+            ic_target = round(float(mate_hi.interconnect_height_mm), 2)
+        elif ic_kind in INTERCONNECT_HEIGHT_PRESETS_MM:
+            ic_target = INTERCONNECT_HEIGHT_PRESETS_MM[ic_kind]
+        ic_compatible = True
+        if ic_target is not None:
+            if ic_target + 1e-6 < min_safe:
+                ic_compatible = False
+                msg = (
+                    f"板间互联定高 {ic_target:.1f}mm 不足：重叠区需 ≥ {min_safe:.1f}mm"
+                    + (f"（瓶颈 {bn_lo_label} {bn_lo_h:.1f}mm + {bn_hi_label} {bn_hi_h:.1f}mm）" if (bn_lo_label or bn_hi_label) else "")
+                    + "，请改用加高排母或挪开重叠高件"
+                )
+                warnings.append(msg)
+                clashes.append(
+                    InterBoardClash(
+                        lower_board_id=lo_id,
+                        upper_board_id=hi_id,
+                        lower_designator=bn_lo_label or "PCB_TOP",
+                        upper_designator=bn_hi_label or "PCB_BOTTOM",
+                        overlap_volume_mm3=0.0,
+                        clearance_mm=round(ic_target - min_safe, 3),
+                        required_standoff_mm=min_safe,
+                        suggestion=msg,
+                    )
+                )
+            else:
+                if abs(cur_gap - ic_target) > 0.35:
+                    warnings.append(
+                        f"'{lo_id}'→'{hi_id}' 当前铜柱 {cur_gap:.1f}mm 与选定互联件合高 {ic_target:.1f}mm 不匹配，已锁定推荐值为 {ic_target:.1f}mm"
+                    )
+                rec_std = ic_target
+
+        if bn_lo_label or bn_hi_label:
+            parts: list[str] = []
+            if bn_lo_label and bn_lo_label != "PCB_TOP":
+                parts.append(f"下板 {bn_lo_label} {bn_lo_h:.1f}mm")
+            if bn_hi_label and bn_hi_label != "PCB_BOTTOM":
+                parts.append(f"上板 {bn_hi_label} {bn_hi_h:.1f}mm")
+            bn_desc = " + ".join(parts) if parts else "无高器件重叠"
+            bottleneck_summary = (
+                f"瓶颈: {bn_desc} + 绝缘 {insul_margin:.1f}mm + 公差 {tol_margin:.1f}mm "
+                f"= 最小 {min_safe:.1f}mm → 推荐铜柱 {rec_std:.1f}mm"
+            )
+            if ic_target is not None:
+                bottleneck_summary += f"（{'满足' if ic_compatible else '不满足'}互联定高 {ic_target:.1f}mm）"
+        else:
+            bottleneck_summary = f"无 XY 重叠高器件干涉 → 推荐铜柱 {rec_std:.1f}mm"
+
         matched_cnt = sum(1 for p in matched_holes if p.lower_board_id == lo_id and p.upper_board_id == hi_id)
         layer_gaps.append(
             LayerGapSummary(
@@ -765,6 +861,13 @@ def check_stackup_clearance(
                 recommended_commercial_standoff_mm=rec_std,
                 matched_hole_count=matched_cnt,
                 alignment_mode_used=align_modes.get(hi_id, "center_offset"),
+                insulation_margin_mm=round(insul_margin, 2),
+                tolerance_margin_mm=round(tol_margin, 2),
+                interconnect_kind=ic_kind,
+                interconnect_target_mm=ic_target,
+                interconnect_compatible=ic_compatible,
+                bottleneck_summary=bottleneck_summary,
+                tht_protrusion_considered=True,
             )
         )
 

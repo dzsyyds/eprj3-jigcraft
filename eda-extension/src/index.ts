@@ -8,7 +8,7 @@
  */
 import extensionConfig from '../extension.json' with { type: 'json' };
 
-const EXT_VERSION = '0.9.1';
+const EXT_VERSION = '0.9.2';
 const BRIDGE_REQ_HEADERS = {
 	'Content-Type': 'application/json',
 	'X-JigCraft-Ext-Version': EXT_VERSION,
@@ -91,6 +91,32 @@ async function collectPcbSnapshotPayload(): Promise<{ fileStem: string; payload:
 				|| (fpVal as { name?: string; title?: string; uuid?: string } | null)?.uuid
 				|| '');
 
+		const model3D = comp.getState_Model3D() as unknown;
+		const model3DTitle = (model3D && typeof model3D === 'object' && 'name' in model3D)
+			? String((model3D as { name?: string }).name || '')
+			: '';
+		let otherProperty: Record<string, string> = {};
+		try {
+			const rawOther = comp.getState_OtherProperty() as Record<string, unknown> | null;
+			if (rawOther && typeof rawOther === 'object') {
+				const picked: Record<string, string> = {};
+				for (const k of [
+					'3D Model Title', '3D Model Transform', 'Supplier Footprint', 'Supplier Part',
+					'Z-Height of the Board', 'Height', 'Component Height', 'Body Height', 'Package Height',
+					'Length of Mating Pin', 'Insulation Height', 'Length of End Connection Pin',
+					'Mounting Type', 'Center Height', 'Length',
+				]) {
+					if (rawOther[k] !== undefined && rawOther[k] !== null && String(rawOther[k]).trim() !== '') {
+						picked[k] = String(rawOther[k]);
+					}
+				}
+				otherProperty = picked;
+			}
+		}
+		catch {
+			otherProperty = {};
+		}
+
 		components.push({
 			primitiveId: cid,
 			designator,
@@ -100,7 +126,9 @@ async function collectPcbSnapshotPayload(): Promise<{ fileStem: string; payload:
 			x: comp.getState_X(),
 			y: comp.getState_Y(),
 			rotation: comp.getState_Rotation(),
-			model3D: Boolean(comp.getState_Model3D()),
+			model3D: Boolean(model3D),
+			model3DTitle,
+			otherProperty,
 			supplierId: comp.getState_SupplierId() || '',
 		});
 
@@ -176,7 +204,7 @@ export async function exportPcbSnapshot(): Promise<void> {
 export async function openWorkbench(): Promise<void> {
 	try {
 		await eda.sys_IFrame.openIFrame('/iframe/panel.html', 980, 720, 'jigcraft-panel', {
-			title: 'JigCraft 智治 v0.9.1 · 机电协同与多板叠层工作台',
+			title: 'JigCraft 智治 v0.9.2 · 机电协同与多板叠层工作台',
 			maximizeButton: true,
 			minimizeButton: true,
 		});

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import math
 import re
@@ -26,17 +28,35 @@ from jigcraft.ir.models import (
 
 MIL_TO_MM = 0.0254
 
-# 常见封装高度查询表 (mm)，用于无 3D 模型时的确定性回退估算
+# 常见封装高度查询表 (mm)，用于无 3D 模型与无显式尺寸参数时的确定性回退估算
+# 注意：弯针/卧贴正则须排在直针规则之前
 PACKAGE_HEIGHT_TABLE_MM: list[tuple[re.Pattern[str], float]] = [
     (re.compile(r"TYPE[-_]?C|USB[-_]?C", re.I), 3.26),
+    (re.compile(r"USB[-_]?A", re.I), 7.00),
+    (re.compile(r"RJ45", re.I), 13.50),
+    (re.compile(r"DC[-_]?JACK|DC005", re.I), 11.00),
+    (re.compile(r"XT60", re.I), 8.20),
     (re.compile(r"PH2\.0|JST[-_]?PH|XH2\.54|B\d+B[-_]?PH|PH[-_]?K[-_]?S", re.I), 6.00),
     (re.compile(r"FPC|FFC", re.I), 2.20),
+    (re.compile(r"TF|MICROSD|SD[-_]?CARD", re.I), 1.90),
+    (re.compile(r"CR2032|BAT[-_]?HOLDER", re.I), 4.20),
+    (re.compile(r"OLED|LCD|TFT", re.I), 2.50),
+    (re.compile(r"BUZZER", re.I), 5.50),
+    (re.compile(r"RELAY", re.I), 12.50),
+    (re.compile(r"POT|TRIMPOT|RV09", re.I), 10.00),
     (re.compile(r"SHIELD|RF[-_]?CAN", re.I), 3.20),
     (re.compile(r"MSK12C02|SW[-_]?SLIDE|SLIDE[-_]?SW", re.I), 1.60),
     (re.compile(r"TACT|SW[-_]?PUSH|TS-1187", re.I), 4.30),
-    (re.compile(r"HDR|HEADER|PIN[-_]?2\.54|2\.54[-_]?1X", re.I), 8.50),
+    (re.compile(r"(?:HDR|HEADER|PIN[-_]?2\.54|2\.54[-_]?1X).*(?:RA|90D|BEND|HORIZONTAL|ANGLE)", re.I), 3.50),
+    (re.compile(r"HDR|HEADER|PIN[-_]?2\.54|2\.54[-_]?1X|2\.54[-_]?2X", re.I), 8.50),
     (re.compile(r"ELEC|ECAP|CAP[-_]?AL|CP[-_]?ELEC", re.I), 8.00),
     (re.compile(r"ESP32[-_]?WROOM|ESP[-_]?12", re.I), 3.30),
+    (re.compile(r"TO[-_]?220", re.I), 9.50),
+    (re.compile(r"TO[-_]?263|D2PAK", re.I), 4.50),
+    (re.compile(r"TO[-_]?252|DPAK", re.I), 2.30),
+    (re.compile(r"TO[-_]?92", re.I), 4.80),
+    (re.compile(r"DIP[-_]?\d+", re.I), 4.50),
+    (re.compile(r"BGA", re.I), 1.20),
     (re.compile(r"SOP[-_]?8|SOIC[-_]?8", re.I), 1.75),
     (re.compile(r"SOP[-_]?16|SOIC[-_]?16", re.I), 1.75),
     (re.compile(r"TSSOP|SSOP|MSOP", re.I), 1.15),
@@ -45,15 +65,170 @@ PACKAGE_HEIGHT_TABLE_MM: list[tuple[re.Pattern[str], float]] = [
     (re.compile(r"SOT[-_]?23[-_]?6|SOT23[-_]?6", re.I), 1.45),
     (re.compile(r"SOT[-_]?23", re.I), 1.15),
     (re.compile(r"SOT[-_]?223", re.I), 1.80),
+    (re.compile(r"HC[-_]?49", re.I), 3.50),
+    (re.compile(r"OSC[-_]?3225|3225", re.I), 0.90),
+    (re.compile(r"5032", re.I), 1.10),
     (re.compile(r"LED[-_]?0805|0805", re.I), 1.10),
     (re.compile(r"LED[-_]?0603|0603", re.I), 0.85),
     (re.compile(r"LED", re.I), 1.00),
+    (re.compile(r"0201", re.I), 0.35),
     (re.compile(r"0402", re.I), 0.55),
+    (re.compile(r"1210", re.I), 1.60),
     (re.compile(r"1206", re.I), 1.25),
+    (re.compile(r"SMC", re.I), 2.60),
     (re.compile(r"SOD[-_]?123|SMA|SMB", re.I), 2.20),
+    (re.compile(r"BNC|SMA[-_]?TH", re.I), 10.00),
 ]
 
 DEFAULT_COMPONENT_HEIGHT_MM = 2.00
+DEFAULT_THT_PROTRUSION_MM = 1.80
+
+_HEX_UUID_RE = re.compile(r"^[0-9a-fA-F]{16}(?:[0-9a-fA-F]{16})?$")
+_DIM_MM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(mm|cm|mil)?", re.I)
+_TITLE_H_RE = re.compile(r"[-_]H(\d+(?:\.\d+)?)(?=$|[^0-9.])", re.I)
+_LXWXH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)")
+_CAP_DXH_RE = re.compile(r"CAP[-_]?AE[-_]?D?(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)", re.I)
+_SMD_MOUNT_RE = re.compile(r"smd|smt|卧贴|贴片|表贴", re.I)
+
+
+def _is_hex_uuid(val: str) -> bool:
+    return bool(_HEX_UUID_RE.match((val or "").strip()))
+
+
+def parse_dimension_mm(val: Any) -> float | None:
+    """将属性字符串（如 '6mm' / '2.54 mm' / '6.0±0.2mm' / '10.5'）解析为 mm 数值。"""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        num = float(val)
+        return round(num, 3) if 0.05 < num <= 120.0 else None
+    s = str(val).strip()
+    if not s or s in {"-", "—", "N/A", "none"}:
+        return None
+    m = _DIM_MM_RE.search(s)
+    if not m:
+        return None
+    num = float(m.group(1))
+    unit = (m.group(2) or "mm").lower()
+    if unit == "cm":
+        num *= 10.0
+    elif unit == "mil":
+        num *= MIL_TO_MM
+    if not (0.05 < num <= 120.0):
+        return None
+    return round(num, 3)
+
+
+def _extract_title_height_mm(text: str) -> float | None:
+    if not text:
+        return None
+    m = _TITLE_H_RE.search(text)
+    if m:
+        v = float(m.group(1))
+        if 0.05 < v <= 120.0:
+            return round(v, 3)
+    return None
+
+
+def extract_height_from_other_property(
+    other_prop: dict[str, Any] | None,
+    *,
+    model_3d_title: str = "",
+    board_thickness_mm: float = 1.6,
+    is_tht: bool = False,
+) -> tuple[float | None, str, float, str]:
+    """从嘉立创EDA/立创商城 `otherProperty` 与 `3D Model Title` 提取精确层高与穿板伸出量。
+
+    返回 (height_mm, height_source, through_protrusion_mm, through_protrusion_source)。
+    """
+    props: dict[str, Any] = other_prop if isinstance(other_prop, dict) else {}
+    lower_map = {str(k).strip().lower(): v for k, v in props.items()}
+
+    height_mm: float | None = None
+    h_source = ""
+    protrusion_mm = 0.0
+    p_source = "none"
+
+    # 1) 排针/排母：配合针长度 + 塑高 = 板面总高度
+    mating_raw = (
+        lower_map.get("length of mating pin")
+        or lower_map.get("配合针长度")
+        or lower_map.get("mating pin length")
+    )
+    insul_raw = (
+        lower_map.get("insulation height")
+        or lower_map.get("塑高")
+        or lower_map.get("plastic height")
+    )
+    mating_mm = parse_dimension_mm(mating_raw)
+    insul_mm = parse_dimension_mm(insul_raw)
+    if mating_mm is not None and insul_mm is not None and (mating_mm + insul_mm) <= 120.0:
+        height_mm = round(mating_mm + insul_mm, 3)
+        h_source = "lcsc_property"
+
+    # 2) 直接高度属性字段
+    if height_mm is None:
+        direct_keys = (
+            "z-height of the board",
+            "component height",
+            "body height",
+            "package height",
+            "height",
+            "板面高度",
+            "本体高度",
+            "总高",
+            "高度",
+            "塑高",
+        )
+        for dk in direct_keys:
+            if dk in lower_map:
+                dv = parse_dimension_mm(lower_map[dk])
+                if dv is not None:
+                    height_mm = dv
+                    h_source = "lcsc_property"
+                    break
+
+    # 3) 通孔端接针长度 -> 背面穿板伸出量
+    end_pin_raw = (
+        lower_map.get("length of end connection pin")
+        or lower_map.get("端接针长度")
+        or lower_map.get("引脚长度")
+    )
+    end_pin_mm = parse_dimension_mm(end_pin_raw)
+    if end_pin_mm is not None:
+        protrusion_mm = round(max(0.0, end_pin_mm - board_thickness_mm), 3)
+        p_source = "lcsc_property"
+
+    # 4) 3D Model Transform Z 偏移（第 9 项, mil）识别穿板/沉板
+    transform_raw = props.get("3D Model Transform") or lower_map.get("3d model transform")
+    if isinstance(transform_raw, str) and "," in transform_raw:
+        parts = [pt.strip() for pt in transform_raw.split(",")]
+        if len(parts) >= 9:
+            try:
+                z_mil = float(parts[8])
+                if z_mil < -10.0:
+                    z_down_mm = abs(z_mil) * MIL_TO_MM
+                    if z_down_mm > board_thickness_mm + 0.1 and protrusion_mm == 0.0:
+                        protrusion_mm = round(z_down_mm - board_thickness_mm, 3)
+                        p_source = "transform_z"
+            except ValueError:
+                pass
+
+    # 5) 3D Model Title 中的标准 Hxx 尺寸（如 C0805_L2.0-W1.3-H1.3）
+    if height_mm is None:
+        title_probe = str(model_3d_title or props.get("3D Model Title") or lower_map.get("3d model title") or "")
+        th = _extract_title_height_mm(title_probe)
+        if th is not None:
+            height_mm = th
+            h_source = "model_title"
+
+    # 若属性中显式标明是 SMD/卧贴 且没有真实端接针长度，不把单纯的 transform_z 误判为 THT
+    mount_type = str(lower_map.get("mounting type") or "")
+    if p_source == "transform_z" and mount_type and _SMD_MOUNT_RE.search(mount_type) and not is_tht:
+        protrusion_mm = 0.0
+        p_source = "none"
+
+    return height_mm, h_source, protrusion_mm, p_source
 
 _ROLE_LED_RE = re.compile(r"\bLED\b|WS2812|NEOPIXEL|SK6812", re.I)
 _ROLE_FPC_RE = re.compile(r"FPC|FFC", re.I)
@@ -110,14 +285,42 @@ def apply_component_overrides(
         if ov.height_mm is not None:
             comp.height_mm = round(float(ov.height_mm), 3)
             comp.height_source = "user_override"
+        if ov.through_protrusion_mm is not None:
+            comp.through_protrusion_mm = round(max(0.0, float(ov.through_protrusion_mm)), 3)
+            comp.through_protrusion_source = "user_override"
         comp.keepout_action = ov.keepout_action
         updated += 1
     return updated
 
 
-def estimate_package_height_mm(footprint: str, name: str = "") -> tuple[float, str]:
-    """根据封装名/器件名查找内置高度表，返回 (height_mm, height_source)。"""
-    probe = f"{footprint} {name}".strip()
+def estimate_package_height_mm(
+    footprint: str,
+    name: str = "",
+    model_3d_title: str = "",
+) -> tuple[float, str]:
+    """根据封装名/器件名/3D 标题解析尺寸参数或查找内置高度表，返回 (height_mm, height_source)。"""
+    probe = f"{footprint} {name} {model_3d_title}".strip()
+
+    # 1) 显式 -Hxx / _Hxx 高度参数（如 IND-SMD_L6.0-W6.0-H4.5, CAP-AE_D8.0-H10.5）
+    h_explicit = _extract_title_height_mm(probe)
+    if h_explicit is not None:
+        return h_explicit, "package_dim"
+
+    # 2) LxWxH 三维尺寸（如 SW-TH_6x6x7.5）
+    m_lwh = _LXWXH_RE.search(probe)
+    if m_lwh:
+        h_val = float(m_lwh.group(3))
+        if 0.2 <= h_val <= 80.0:
+            return round(h_val, 3), "package_dim"
+
+    # 3) 电解电容 DxH（如 CAP-AE-8x10）
+    m_dxh = _CAP_DXH_RE.search(probe)
+    if m_dxh:
+        h_val = float(m_dxh.group(2))
+        if 1.0 <= h_val <= 80.0:
+            return round(h_val, 3), "package_dim"
+
+    # 4) 静态封装查询表
     for pat, height in PACKAGE_HEIGHT_TABLE_MM:
         if pat.search(probe):
             return height, "package_table"
@@ -593,7 +796,23 @@ def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
             )
         )
 
-    # 4. 器件与高度估计
+    # 4. 器件与高度估计（结合 otherProperty / 3D Model Title / 封装尺寸参数 / 通孔穿板脚）
+    comp_has_tht: dict[str, bool] = {}
+    for p in raw.get("pads") or []:
+        cid_p = str(p.get("componentId") or "")
+        if not cid_p:
+            continue
+        hole_raw = p.get("hole")
+        h_dia_mil = 0.0
+        if isinstance(hole_raw, list) and len(hole_raw) >= 2 and isinstance(hole_raw[1], (int, float)):
+            h_dia_mil = float(hole_raw[1])
+        elif isinstance(hole_raw, dict):
+            h_dia_mil = float(hole_raw.get("holeWidth") or hole_raw.get("diameter") or 0.0)
+        h_dia_mm = abs(h_dia_mil) * MIL_TO_MM
+        pad_plated = bool(p.get("metallization", True))
+        if h_dia_mm >= 0.35 and pad_plated and h_dia_mm < 2.2:
+            comp_has_tht[cid_p] = True
+
     components: list[ComponentRecord] = []
     for c in raw.get("components") or []:
         cid = str(c.get("primitiveId") or "")
@@ -603,8 +822,27 @@ def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
         cy = round(float(c.get("y", 0.0)) * MIL_TO_MM, 4)
         fp = str(c.get("footprint") or "")
         name = str(c.get("name") or "")
+        other_prop = c.get("otherProperty") if isinstance(c.get("otherProperty"), dict) else {}
+        model_3d_title = str(c.get("model3DTitle") or other_prop.get("3D Model Title") or "")
         has_3d = bool(c.get("model3D"))
-        height_mm, h_src = estimate_package_height_mm(fp, name)
+        is_tht = bool(comp_has_tht.get(cid, False))
+
+        prop_h, prop_h_src, prot_mm, prot_src = extract_height_from_other_property(
+            other_prop,
+            model_3d_title=model_3d_title,
+            board_thickness_mm=float(outline.thickness_mm),
+            is_tht=is_tht,
+        )
+        if prop_h is not None:
+            height_mm, h_src = prop_h, prop_h_src
+        else:
+            height_mm, h_src = estimate_package_height_mm(fp, name, model_3d_title)
+
+        mount_type_str = str(other_prop.get("Mounting Type") or other_prop.get("安装方式") or "")
+        if prot_mm <= 0.0 and is_tht and not (mount_type_str and _SMD_MOUNT_RE.search(mount_type_str)):
+            prot_mm = DEFAULT_THT_PROTRUSION_MM
+            prot_src = "tht_default"
+
         if not has_3d and h_src == "default_fallback":
             warnings.append(f"ESTIMATED_HEIGHT: {c.get('designator', cid)} 缺少 3D 模型与封装匹配，使用默认高度 {height_mm}mm")
 
@@ -634,10 +872,13 @@ def _build_dut_ir_from_raw(raw: dict[str, Any], source_mode: str) -> DutIR:
                 bbox_mm=comp_bbox,
                 height_mm=height_mm,
                 height_source=h_src,  # type: ignore[arg-type]
+                through_protrusion_mm=prot_mm,
+                through_protrusion_source=prot_src,  # type: ignore[arg-type]
+                model_3d_title=model_3d_title,
                 semantic_role=role,  # type: ignore[arg-type]
                 keepout_action=keepout_action,  # type: ignore[arg-type]
                 has_3d_model=has_3d,
-                supplier_id=str(c.get("supplierId") or ""),
+                supplier_id=str(c.get("supplierId") or other_prop.get("Supplier Part") or ""),
             )
         )
 
@@ -743,6 +984,24 @@ for (const c of rawComps || []) {
   const fpObj = c.getState_Footprint ? c.getState_Footprint() : null;
   const fpName = typeof fpObj === 'string' ? fpObj : (fpObj && (fpObj.name || fpObj.title || fpObj.uuid)) || '';
   const model3D = c.getState_Model3D ? c.getState_Model3D() : null;
+  const model3DTitle = (model3D && typeof model3D === 'object' && model3D.name) ? String(model3D.name) : '';
+  let rawOther = null;
+  try {
+    rawOther = c.getState_OtherProperty ? c.getState_OtherProperty() : null;
+  } catch (_) {}
+  const otherProperty = {};
+  if (rawOther && typeof rawOther === 'object') {
+    for (const k of [
+      '3D Model Title', '3D Model Transform', 'Supplier Footprint', 'Supplier Part',
+      'Z-Height of the Board', 'Height', 'Component Height', 'Body Height', 'Package Height',
+      'Length of Mating Pin', 'Insulation Height', 'Length of End Connection Pin',
+      'Mounting Type', 'Center Height', 'Length',
+    ]) {
+      if (rawOther[k] !== undefined && rawOther[k] !== null && String(rawOther[k]).trim() !== '') {
+        otherProperty[k] = String(rawOther[k]);
+      }
+    }
+  }
   components.push({
     primitiveId: cid,
     designator,
@@ -753,6 +1012,8 @@ for (const c of rawComps || []) {
     y: c.getState_Y ? c.getState_Y() : 0,
     rotation: c.getState_Rotation ? c.getState_Rotation() : 0,
     model3D: model3D ? true : false,
+    model3DTitle,
+    otherProperty,
     supplierId: c.getState_SupplierId ? (c.getState_SupplierId() || '') : '',
   });
 
@@ -797,9 +1058,10 @@ for (const v of rawVias || []) {
   });
 }
 
-// 5. 可选提取 3D OBJ 模型用于精确元件高度提取
+// 5. 可选提取 3D OBJ 模型用于精确元件高度提取（兼容 JLCEDA V4 application/zip 包）
 const warnings = [];
 let obj3DText = '';
+let obj3DZipBase64 = '';
 if (ARGS.fetch3DHeights && eda.pcb_ManufactureData && typeof eda.pcb_ManufactureData.get3DFile === 'function') {
   try {
     const objFile = await eda.pcb_ManufactureData.get3DFile(
@@ -810,16 +1072,19 @@ if (ARGS.fetch3DHeights && eda.pcb_ManufactureData && typeof eda.pcb_Manufacture
       true
     );
     if (objFile) {
-      let txt = '';
-      if (typeof objFile.text === 'function') {
-        txt = await objFile.text();
-      } else if (typeof objFile.arrayBuffer === 'function') {
-        txt = new TextDecoder().decode(await objFile.arrayBuffer());
-      }
-      if (txt && txt.length <= 12 * 1024 * 1024) {
-        obj3DText = txt;
-      } else if (txt) {
-        warnings.push('GET3D_SKIPPED_TOO_LARGE: 3D OBJ 超过 12MB 限制，回退至封装高度表');
+      const ab = await objFile.arrayBuffer();
+      const u8 = new Uint8Array(ab);
+      if (u8.length > 12 * 1024 * 1024) {
+        warnings.push('GET3D_SKIPPED_TOO_LARGE: 3D OBJ 超过 12MB 限制，回退至属性/封装高度解析');
+      } else if (u8.length >= 2 && u8[0] === 0x50 && u8[1] === 0x4b) {
+        let bin = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < u8.length; i += chunk) {
+          bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+        }
+        obj3DZipBase64 = btoa(bin);
+      } else {
+        obj3DText = new TextDecoder().decode(u8);
       }
     }
   } catch (e) {
@@ -837,9 +1102,50 @@ return {
   pads,
   vias,
   obj3DText,
+  obj3DZipBase64,
   warnings,
 };
 """
+
+
+def extract_obj_text_from_payload(
+    *,
+    obj_text: str | None = None,
+    obj_zip_b64: str | None = None,
+    obj_path: str | Path | None = None,
+) -> str:
+    """安全提取 Wavefront OBJ 文本，支持纯文本、base64 ZIP（嘉立创EDA V4）与本地 .obj/.zip 文件。"""
+    if isinstance(obj_zip_b64, str) and obj_zip_b64.strip():
+        raw_bytes = base64.b64decode(obj_zip_b64.strip())
+        if len(raw_bytes) > 20 * 1024 * 1024:
+            raise LcedaCliError("ARCHIVE_TOO_LARGE", "3D OBJ ZIP base64 大小超过 20MB 上限")
+        if raw_bytes.startswith(b"PK"):
+            with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+                obj_entries = [n for n in zf.namelist() if n.lower().endswith(".obj")]
+                if obj_entries:
+                    obj_entries.sort(key=lambda n: zf.getinfo(n).file_size, reverse=True)
+                    budget = [_MAX_ZIP_TOTAL_BYTES]
+                    return _safe_zip_read(zf, obj_entries[0], budget).decode("utf-8", errors="replace")
+        return raw_bytes.decode("utf-8", errors="replace")
+
+    if isinstance(obj_text, str) and obj_text.strip():
+        return obj_text
+
+    if obj_path is not None:
+        p = Path(obj_path)
+        if not p.is_file():
+            return ""
+        if zipfile.is_zipfile(p):
+            with zipfile.ZipFile(p, "r") as zf:
+                obj_entries = [n for n in zf.namelist() if n.lower().endswith(".obj")]
+                if obj_entries:
+                    obj_entries.sort(key=lambda n: zf.getinfo(n).file_size, reverse=True)
+                    budget = [_MAX_ZIP_TOTAL_BYTES]
+                    return _safe_zip_read(zf, obj_entries[0], budget).decode("utf-8", errors="replace")
+            return ""
+        return p.read_text(encoding="utf-8", errors="replace")
+
+    return ""
 
 
 def _parse_obj_groups(obj_text: str) -> dict[str, list[tuple[float, float, float]]]:
@@ -939,15 +1245,36 @@ def apply_obj_3d_heights(dut_ir: DutIR, obj_text: str) -> dict[str, Any]:
     else:
         scale = 1.0
 
-    # 计算每个分组在 Z-up mm 下的包围盒
+    # 识别 PCB 板体 Z 区间，用于准确计算正/反面净高与穿板伸出量
+    board_z0: float | None = None
+    board_z1: float | None = None
+    board_zs: list[float] = []
+    for gname, pts in groups.items():
+        if re.search(r"^(?:board|pcb|substrate|outline)(?:$|[_\-\s])", gname, re.I):
+            for p in pts:
+                board_zs.append(_to_zup(p)[2] * scale)
+    if board_zs:
+        b0, b1 = min(board_zs), max(board_zs)
+        if 0.3 <= (b1 - b0) <= 6.0:
+            board_z0, board_z1 = b0, b1
+
+    # 计算每个分组在 Z-up mm 下的包围盒（过滤多器件板中误合为一体的整板网格）
+    is_single_ungrouped = len(groups) == 1 and "__default__" in groups
+    multi_comp = len(dut_ir.components) > 1
     group_boxes: dict[str, tuple[float, float, float, float, float, float]] = {}
     for gname, pts in groups.items():
         if re.search(r"^(?:board|pcb|substrate|outline)(?:$|[_\-\s])", gname, re.I):
+            continue
+        if multi_comp and is_single_ungrouped and gname == "__default__":
             continue
         tpts = [_to_zup(p) for p in pts]
         tx = [p[0] * scale for p in tpts]
         ty = [p[1] * scale for p in tpts]
         tz = [p[2] * scale for p in tpts]
+        gw_g = max(tx) - min(tx)
+        gh_g = max(ty) - min(ty)
+        if multi_comp and gw_g >= dut_w * 0.80 and gh_g >= dut_h * 0.80:
+            continue
         group_boxes[gname] = (min(tx), min(ty), min(tz), max(tx), max(ty), max(tz))
 
     matched_groups: set[str] = set()
@@ -955,15 +1282,36 @@ def apply_obj_3d_heights(dut_ir: DutIR, obj_text: str) -> dict[str, Any]:
 
     def _apply_group_to_comp(comp: ComponentRecord, box: tuple[float, float, float, float, float, float]) -> None:
         gx0, gy0, gz0, gx1, gy1, gz1 = box
-        h_mm = round(max(0.2, min(80.0, gz1 - gz0)), 3)
-        comp.height_mm = h_mm
+        if board_z0 is not None and board_z1 is not None:
+            if comp.side == "top":
+                body_h = gz1 - board_z1
+                opp_prot = board_z0 - gz0
+            else:
+                body_h = board_z0 - gz0
+                opp_prot = gz1 - board_z1
+            if body_h > 0.15:
+                comp.height_mm = round(min(80.0, body_h), 3)
+            else:
+                comp.height_mm = round(max(0.2, min(80.0, gz1 - gz0)), 3)
+            if opp_prot > 0.15:
+                comp.through_protrusion_mm = round(min(30.0, opp_prot), 3)
+                comp.through_protrusion_source = "model_3d"
+        else:
+            h_mm = round(max(0.2, min(80.0, gz1 - gz0)), 3)
+            comp.height_mm = h_mm
         comp.height_source = "model_3d"
         comp.has_3d_model = True
         gw, gh = gx1 - gx0, gy1 - gy0
-        if comp.bbox_mm is not None and gw < dut_max * 1.5 and gh < dut_max * 1.5:
+        if comp.bbox_mm is not None and gw < dut_max * 1.2 and gh < dut_max * 1.2:
             bx0, by0, bx1, by1 = comp.bbox_mm
-            # 若 3D 模型坐标与 PCB 坐标同系（相交或距离 <= 3mm），扩展包络
-            if not (gx1 < bx0 - 3.0 or gx0 > bx1 + 3.0 or gy1 < by0 - 3.0 or gy0 > by1 + 3.0):
+            bw = max(0.5, bx1 - bx0)
+            bh = max(0.5, by1 - by0)
+            # 若 3D 模型坐标与 PCB 坐标同系且尺寸合理，扩展包络（防止误吞整板网格）
+            if (
+                gw <= max(bw * 4.0, bw + 16.0)
+                and gh <= max(bh * 4.0, bh + 16.0)
+                and not (gx1 < bx0 - 3.0 or gx0 > bx1 + 3.0 or gy1 < by0 - 3.0 or gy0 > by1 + 3.0)
+            ):
                 comp.bbox_mm = (
                     round(min(bx0, gx0), 4),
                     round(min(by0, gy0), 4),
@@ -1000,6 +1348,12 @@ def apply_obj_3d_heights(dut_ir: DutIR, obj_text: str) -> dict[str, Any]:
             if gname in matched_groups:
                 continue
             gx0, gy0, _, gx1, gy1, _ = box
+            gw, gh = gx1 - gx0, gy1 - gy0
+            if comp.bbox_mm is not None:
+                bw = max(0.5, comp.bbox_mm[2] - comp.bbox_mm[0])
+                bh = max(0.5, comp.bbox_mm[3] - comp.bbox_mm[1])
+                if gw > max(bw * 4.0, bw + 12.0) or gh > max(bh * 4.0, bh + 12.0):
+                    continue
             gcx = (gx0 + gx1) * 0.5
             gcy = (gy0 + gy1) * 0.5
             d = math.hypot(gcx - comp.x_mm, gcy - comp.y_mm)
@@ -1049,8 +1403,11 @@ def extract_from_cli(
     if not isinstance(raw, dict):
         raise LcedaCliError("INVALID_EXTRACT_RESULT", f"抽取返回非对象: {type(raw)}")
     dut_ir = _build_dut_ir_from_raw(raw, source_mode="lceda_cli")
-    obj_text = raw.get("obj3DText")
-    if isinstance(obj_text, str) and obj_text.strip():
+    obj_text = extract_obj_text_from_payload(
+        obj_text=raw.get("obj3DText") if isinstance(raw.get("obj3DText"), str) else None,
+        obj_zip_b64=raw.get("obj3DZipBase64") if isinstance(raw.get("obj3DZipBase64"), str) else None,
+    )
+    if obj_text.strip():
         apply_obj_3d_heights(dut_ir, obj_text)
     return dut_ir
 
@@ -1226,9 +1583,18 @@ def _parse_epcb_stream(
         des = attrs.get("Designator") or comp["designator"]
         fp_ref = attrs.get("Footprint") or comp["footprint"]
         fp_name = fp_titles.get(fp_ref, fp_ref)
+        if not fp_name or _is_hex_uuid(fp_name):
+            for cand_k in ("Supplier Footprint", "3D Model Title", "Footprint"):
+                cand_v = str(attrs.get(cand_k) or "").strip()
+                if cand_v and not _is_hex_uuid(cand_v):
+                    fp_name = cand_v
+                    break
         comp["designator"] = des
         comp["footprint"] = fp_name
         comp["name"] = attrs.get("Name") or comp["name"]
+        comp["supplierId"] = str(attrs.get("Supplier Part") or attrs.get("SupplierId") or attrs.get("LCSC") or "")
+        comp["model3DTitle"] = str(attrs.get("3D Model Title") or "")
+        comp["otherProperty"] = dict(attrs)
         components.append(comp)
         for idx, fp_pad in enumerate(footprints.get(fp_ref, [])):
             pads.append(
@@ -1450,9 +1816,19 @@ def _parse_epru_stream(text: str) -> tuple[str, list[Any], list[dict[str, Any]],
         attrs = comp_attrs.get(cid, {})
         des = attrs.get("Designator") or comp["designator"]
         fp_ref = attrs.get("Footprint") or comp["footprint"]
+        fp_name = fp_titles.get(fp_ref, fp_ref)
+        if not fp_name or _is_hex_uuid(fp_name):
+            for cand_k in ("Supplier Footprint", "3D Model Title", "Footprint"):
+                cand_v = str(attrs.get(cand_k) or "").strip()
+                if cand_v and not _is_hex_uuid(cand_v):
+                    fp_name = cand_v
+                    break
         comp["designator"] = des
-        comp["footprint"] = fp_titles.get(fp_ref, fp_ref)
+        comp["footprint"] = fp_name
         comp["name"] = attrs.get("Name") or comp["name"]
+        comp["supplierId"] = str(attrs.get("Supplier Part") or attrs.get("SupplierId") or attrs.get("LCSC") or "")
+        comp["model3DTitle"] = str(attrs.get("3D Model Title") or "")
+        comp["otherProperty"] = dict(attrs)
         components.append(comp)
         for idx, fp_pad in enumerate(footprints.get(fp_ref, [])):
             pads.append(
@@ -1644,11 +2020,11 @@ def extract_from_snapshot_json(
         raise LcedaCliError("INVALID_SNAPSHOT_SCHEMA", f"快照 JSON 缺少 outlines/pads/components 字段: {p}")
 
     dut_ir = _build_dut_ir_from_raw(raw, source_mode="eda_extension")
-    embedded_obj = raw.get("obj3DText")
-    if isinstance(embedded_obj, str) and embedded_obj.strip():
-        apply_obj_3d_heights(dut_ir, embedded_obj)
-    if obj_3d_path is not None:
-        obj_text = Path(obj_3d_path).read_text(encoding="utf-8", errors="replace")
-        if obj_text.strip():
-            apply_obj_3d_heights(dut_ir, obj_text)
+    obj_text = extract_obj_text_from_payload(
+        obj_text=raw.get("obj3DText") if isinstance(raw.get("obj3DText"), str) else None,
+        obj_zip_b64=raw.get("obj3DZipBase64") if isinstance(raw.get("obj3DZipBase64"), str) else None,
+        obj_path=obj_3d_path,
+    )
+    if obj_text.strip():
+        apply_obj_3d_heights(dut_ir, obj_text)
     return dut_ir

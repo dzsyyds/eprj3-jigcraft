@@ -40,6 +40,7 @@ class AuditFinding(BaseModel):
         "component_overlap",
         "edge_connector_orientation",
         "mounting_holes",
+        "component_height",
     ]
     designator: str = ""
     message: str
@@ -55,6 +56,7 @@ class DutAuditReport(BaseModel):
     warning_count: int
     findings: list[AuditFinding] = Field(default_factory=list)
     uncertain_components: list[dict[str, object]] = Field(default_factory=list)
+    height_summary: dict[str, int] = Field(default_factory=dict)
 
 
 def classify_connector(
@@ -244,28 +246,73 @@ def audit_dut(
             )
         )
 
-    error_count = sum(1 for f in findings if f.severity == "error")
-    warning_count = sum(1 for f in findings if f.severity == "warning")
+    height_summary = {
+        "total": len(dut_ir.components),
+        "measured": 0,
+        "catalog_or_lcsc": 0,
+        "estimated": 0,
+        "fallback": 0,
+        "tht_protrusion_count": 0,
+    }
+    fallback_designators: list[str] = []
     uncertain_components: list[dict[str, object]] = []
     for comp in dut_ir.components:
-        if comp.height_source == "default_fallback" or comp.semantic_role in {
+        src = comp.height_source
+        if src in {"model_3d", "user_override"}:
+            height_summary["measured"] += 1
+        elif src in {"catalog", "lcsc_property", "model_title"}:
+            height_summary["catalog_or_lcsc"] += 1
+        elif src in {"package_dim", "package_table"}:
+            height_summary["estimated"] += 1
+        else:
+            height_summary["fallback"] += 1
+            if comp.designator:
+                fallback_designators.append(comp.designator)
+        if comp.through_protrusion_mm > 0.05:
+            height_summary["tht_protrusion_count"] += 1
+
+        if src == "default_fallback" or comp.semantic_role in {
             "header",
             "shield",
             "fpc",
             "led",
-        }:
+        } or comp.through_protrusion_mm > 0.05:
+            risk_level = (
+                "high"
+                if (src == "default_fallback" or comp.semantic_role in {"header", "connector", "shield", "power"})
+                else "medium"
+            )
             uncertain_components.append(
                 {
                     "designator": comp.designator,
                     "name": comp.name,
                     "footprint": comp.footprint,
+                    "supplier_id": comp.supplier_id,
                     "side": comp.side,
                     "height_mm": round(float(comp.height_mm), 2),
-                    "height_source": comp.height_source,
+                    "height_source": src,
+                    "through_protrusion_mm": round(float(comp.through_protrusion_mm), 2),
+                    "through_protrusion_source": comp.through_protrusion_source,
                     "semantic_role": comp.semantic_role,
                     "keepout_action": comp.keepout_action,
+                    "risk_level": risk_level,
                 }
             )
+
+    if fallback_designators:
+        sample = ", ".join(fallback_designators[:6])
+        more = f" 等 {len(fallback_designators)} 颗" if len(fallback_designators) > 6 else ""
+        findings.append(
+            AuditFinding(
+                severity="warning",
+                category="component_height",
+                message=f"有 {len(fallback_designators)} 颗器件缺少实测/封装层高（{sample}{more}），建议点击「同步 3D 实测层高」或在下方覆写并记入本地器件库",
+                details={"fallback_count": len(fallback_designators), "designators": fallback_designators[:12]},
+            )
+        )
+
+    error_count = sum(1 for f in findings if f.severity == "error")
+    warning_count = sum(1 for f in findings if f.severity == "warning")
     return DutAuditReport(
         project_name=dut_ir.project_name,
         passed=(error_count == 0),
@@ -273,4 +320,5 @@ def audit_dut(
         warning_count=warning_count,
         findings=findings,
         uncertain_components=uncertain_components,
+        height_summary=height_summary,
     )

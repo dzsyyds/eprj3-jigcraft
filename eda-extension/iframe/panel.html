@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>JigCraft 智治 v0.9.1 · 机电协同与多板叠层工作台</title>
+  <title>JigCraft 智治 v0.9.2 · 机电协同与多板叠层工作台</title>
   <style id="jigcraft-style">
     @property --fade-start {
       syntax: "<length>";
@@ -1586,6 +1586,9 @@
             <button type="button" data-sub-group="testing" data-sub-tab="panel" aria-pressed="false" hidden>多联拼板</button>
           </div>
           <div class="workspace-bar-actions">
+            <button type="button" class="btn sm" id="btnSync3DHeights" data-ctx-tab="audit" title="拉取 3D OBJ（支持 V4 ZIP）与立创器件属性并刷新实测层高">
+              <span>同步 3D 实测层高</span>
+            </button>
             <button type="button" class="btn sm primary" id="btnRunAudit" data-ctx-tab="audit">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
               <span>运行机械审计</span>
@@ -1610,6 +1613,7 @@
               <div class="kpi"><span class="kpi-label">风险警告</span><span class="kpi-val" id="kpiAuditWarn">--</span></div>
               <div class="kpi"><span class="kpi-label">定位孔数量</span><span class="kpi-val" id="kpiAuditHoles">--</span></div>
             </div>
+            <div id="auditHeightSummary" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11.5px;margin-top:-2px;" hidden></div>
 
             <div class="surface" style="flex:1;min-height:0;display:flex;flex-direction:column;">
               <div class="filter-row">
@@ -1629,14 +1633,19 @@
             </div>
 
             <div class="surface" id="uncertainCompCard" hidden>
-              <div class="surface-title" style="display:flex;justify-content:space-between;align-items:center;">
-                <h3>缺失 3D 高度与特殊器件覆写表</h3>
-                <button type="button" class="btn sm primary" id="btnSaveOverrides">保存覆写</button>
+              <div class="surface-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h3>缺失/高风险层高与通孔穿脚覆写表</h3>
+                <span style="display:inline-flex;align-items:center;gap:10px;">
+                  <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:400;cursor:pointer;">
+                    <input type="checkbox" id="chkSaveToCatalog" checked />同步记入本地器件库
+                  </label>
+                  <button type="button" class="btn sm primary" id="btnSaveOverrides">保存覆写</button>
+                </span>
               </div>
               <div tabindex="0" role="region" aria-label="缺失3D高度与特殊器件覆写表" class="table-wrapper">
                 <table class="override-table">
                   <thead>
-                    <tr><th>位号</th><th>封装/角色</th><th>来源</th><th>高度 (mm)</th><th>避让策略</th></tr>
+                    <tr><th>位号</th><th>封装/C编号/角色</th><th>来源</th><th>高度 (mm)</th><th>背面伸出 (mm)</th><th>避让策略</th></tr>
                   </thead>
                   <tbody id="uncertainCompBody"></tbody>
                 </table>
@@ -2387,7 +2396,7 @@
       </div>
       <div class="status-line">
         <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
-        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.9.1</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.9.2</span>
       </div>
     </footer>
   </div>
@@ -2410,7 +2419,7 @@
   <script id="jigcraft-app">
   (() => {
     const BRIDGE_BASE = 'http://127.0.0.1:18765';
-    const EXT_VERSION = '0.9.1';
+    const EXT_VERSION = '0.9.2';
     const PREFS_KEY = 'jigcraft_prefs_v1';
     const VIEWER_CACHE_LIMIT = 24;
     let activeJobId = null;
@@ -2754,7 +2763,7 @@
       });
     }
 
-    async function collectSnapshot() {
+    async function collectSnapshot(opts = {}) {
       const api = getEda();
       if (!api) {
         if (state.standaloneSnapshot) {
@@ -2777,6 +2786,23 @@
       const components = [];
       const pads = [];
       const seenPadIds = new Set();
+      const MECH_KEYS = [
+        '3D Model Title', '3D Model Transform', 'Supplier Footprint', 'Supplier Part',
+        'Z-Height of the Board', 'Height', 'Component Height', 'Body Height', 'Package Height',
+        'Length of Mating Pin', 'Insulation Height', 'Length of End Connection Pin',
+        'Mounting Type', 'Center Height', 'Length',
+      ];
+      const pickOther = (rawOther) => {
+        const picked = {};
+        if (rawOther && typeof rawOther === 'object') {
+          for (const k of MECH_KEYS) {
+            if (rawOther[k] !== undefined && rawOther[k] !== null && String(rawOther[k]).trim() !== '') {
+              picked[k] = String(rawOther[k]);
+            }
+          }
+        }
+        return picked;
+      };
       for (const comp of rawComps || []) {
         const cid = comp.getState_PrimitiveId();
         const designator = comp.getState_Designator() || '';
@@ -2784,6 +2810,14 @@
         const fpName = typeof fpVal === 'string'
           ? fpVal
           : ((fpVal && (fpVal.name || fpVal.title || fpVal.uuid)) || '');
+        const model3D = comp.getState_Model3D ? comp.getState_Model3D() : null;
+        const model3DTitle = (model3D && typeof model3D === 'object' && model3D.name) ? String(model3D.name) : '';
+        let otherProperty = {};
+        try {
+          if (comp.getState_OtherProperty) {
+            otherProperty = pickOther(comp.getState_OtherProperty());
+          }
+        } catch {}
         components.push({
           primitiveId: cid,
           designator,
@@ -2793,7 +2827,9 @@
           x: comp.getState_X(),
           y: comp.getState_Y(),
           rotation: comp.getState_Rotation(),
-          model3D: Boolean(comp.getState_Model3D()),
+          model3D: Boolean(model3D),
+          model3DTitle,
+          otherProperty,
           supplierId: comp.getState_SupplierId() || '',
         });
         const pins = await api.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(cid);
@@ -2856,6 +2892,60 @@
           if (pcbInfo && pcbInfo.uuid) pcbUuid = pcbInfo.uuid;
         }
       } catch {}
+      // 可选：通过官方 LIB_Device.getByLcscIds 批量补全缺少直接高度字段的立创料号
+      if (api.lib_Device && typeof api.lib_Device.getByLcscIds === 'function') {
+        try {
+          const needIds = Array.from(new Set(
+            components
+              .filter(c => c.supplierId && !(c.otherProperty && (c.otherProperty['Z-Height of the Board'] || c.otherProperty['Height'] || c.otherProperty['Length of Mating Pin'] || c.otherProperty['3D Model Title'])))
+              .map(c => c.supplierId)
+          ));
+          for (let i = 0; i < needIds.length; i += 20) {
+            const batch = needIds.slice(i, i + 20);
+            const devs = await api.lib_Device.getByLcscIds(batch);
+            if (!Array.isArray(devs)) continue;
+            const byId = new Map();
+            for (const d of devs) {
+              const op = (d && d.otherProperty) || {};
+              const sp = String(op['Supplier Part'] || '').trim();
+              if (sp) byId.set(sp, d);
+            }
+            for (const c of components) {
+              const d = byId.get(c.supplierId);
+              if (!d) continue;
+              if (!c.model3DTitle && d.model3DName) c.model3DTitle = String(d.model3DName);
+              c.otherProperty = Object.assign({}, pickOther(d.otherProperty), c.otherProperty || {});
+            }
+          }
+        } catch {}
+      }
+
+      // 可选：抓真实 3D OBJ（兼容 JLCEDA V4 application/zip 包）
+      let obj3DText = '';
+      let obj3DZipBase64 = '';
+      if (opts && opts.include3DObj && api.pcb_ManufactureData && typeof api.pcb_ManufactureData.get3DFile === 'function') {
+        try {
+          setStatus('正在导出 3D OBJ 实测模型...');
+          const objFile = await api.pcb_ManufactureData.get3DFile('jigcraft_3d', 'obj', ['Component Model'], 'Parts', true);
+          if (objFile) {
+            const ab = await objFile.arrayBuffer();
+            const u8 = new Uint8Array(ab);
+            if (u8.length <= 10 * 1024 * 1024) {
+              if (u8.length >= 2 && u8[0] === 0x50 && u8[1] === 0x4b) {
+                let bin = '';
+                const chunk = 0x8000;
+                for (let i = 0; i < u8.length; i += chunk) {
+                  bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+                }
+                obj3DZipBase64 = btoa(bin);
+              } else {
+                obj3DText = new TextDecoder().decode(u8);
+              }
+            }
+          }
+        } catch {}
+      }
+
       return {
         schemaVersion: '1.0.0',
         sourceExtension: `eprj3-jigcraft-companion@${EXT_VERSION}`,
@@ -2866,6 +2956,8 @@
         components,
         pads,
         vias,
+        ...(obj3DText ? { obj3DText } : {}),
+        ...(obj3DZipBase64 ? { obj3DZipBase64 } : {}),
         warnings: [],
       };
     }
@@ -3779,13 +3871,14 @@
       }
     }
 
-    $('btnRunAudit').addEventListener('click', () => runWithBusy($('btnRunAudit'), '审计中...', async () => {
-      setStatus('正在采集 PCB 快照并执行机械审计...');
-      const snapshot = await collectSnapshot();
+    async function executeAudit(include3DObj) {
+      setStatus(include3DObj ? '正在采集 PCB 与 3D 实测模型并执行审计...' : '正在采集 PCB 快照并执行机械审计...');
+      const snapshot = await collectSnapshot({ include3DObj });
       const data = await requestBridge('/api/audit', 'POST', { snapshot });
       updateTelemetry(data.board);
       state.auditIssues = data.issues || [];
       state.auditProjectKey = data.project_key || (data.board && data.board.project_name) || '';
+      renderHeightSummary(data.height_summary || null);
       renderUncertainOverrides(data.uncertain_components || []);
       const stEl = $('kpiAuditStatus');
       stEl.textContent = data.ok ? 'PASS' : 'FAIL';
@@ -3798,7 +3891,12 @@
       warnEl.className = 'kpi-val ' + ((data.warning_count || 0) > 0 ? 'warn' : '');
       renderAuditIssues();
       setStatus(`机械审计完成: ${data.ok ? 'PASS' : 'FAIL'}（错误 ${data.error_count ?? 0}，警告 ${data.warning_count ?? 0}）`, data.ok ? 'ok' : 'err');
-    }));
+    }
+
+    $('btnRunAudit').addEventListener('click', () => runWithBusy($('btnRunAudit'), '审计中...', () => executeAudit(false)));
+    if ($('btnSync3DHeights')) {
+      $('btnSync3DHeights').addEventListener('click', () => runWithBusy($('btnSync3DHeights'), '同步 3D 中...', () => executeAudit(true)));
+    }
 
     function applyJigResult(data) {
       updateTelemetry(data.board);
@@ -4630,6 +4728,25 @@
       });
     }
 
+    function renderHeightSummary(summary) {
+      const box = $('auditHeightSummary');
+      if (!box) return;
+      if (!summary || !summary.total) {
+        box.hidden = true;
+        box.innerHTML = '';
+        return;
+      }
+      box.hidden = false;
+      box.innerHTML = [
+        `<span class="badge">共 ${summary.total} 颗</span>`,
+        `<span class="badge ok">3D/覆写 ${summary.measured || 0}</span>`,
+        `<span class="badge" style="color:var(--accent);border-color:var(--accent);">立创/记忆库 ${summary.catalog_or_lcsc || 0}</span>`,
+        `<span class="badge">封装解析 ${summary.estimated || 0}</span>`,
+        `<span class="badge ${summary.fallback ? 'error' : ''}">缺失兜底 ${summary.fallback || 0}</span>`,
+        `<span class="badge ${summary.tht_protrusion_count ? 'warning' : ''}">通孔穿脚 ${summary.tht_protrusion_count || 0}</span>`,
+      ].join('');
+    }
+
     function renderUncertainOverrides(items) {
       const card = $('uncertainCompCard');
       const body = $('uncertainCompBody');
@@ -4640,15 +4757,25 @@
         return;
       }
       card.hidden = false;
+      const srcClass = (s) => {
+        if (s === 'model_3d' || s === 'user_override') return 'ok';
+        if (s === 'default_fallback') return 'error';
+        if (s === 'catalog' || s === 'lcsc_property' || s === 'model_title') return '';
+        return 'warning';
+      };
       for (const c of items) {
         const tr = document.createElement('tr');
         if (c.height_source === 'default_fallback') tr.className = 'is-fallback';
         tr.dataset.designator = c.designator || '';
+        tr.dataset.supplierId = c.supplier_id || '';
+        tr.dataset.footprint = c.footprint || '';
+        const supTag = c.supplier_id ? `<span class="badge mono">${escapeHtml(c.supplier_id)}</span>` : '';
         tr.innerHTML = `
-          <th class="mono">${escapeHtml(c.designator || '-')}</th>
-          <td>${escapeHtml(c.footprint || c.name || '-')} <span class="badge">${escapeHtml(c.semantic_role || 'generic')}</span></td>
-          <td>${escapeHtml(c.height_source || '')}</td>
-          <td><input type="number" step="0.1" min="0.1" max="120" value="${Number(c.height_mm || 2).toFixed(2)}" data-ov-h /></td>
+          <th class="mono"><button type="button" class="btn sm" data-ov-locate="${escapeHtml(c.designator || '')}" title="在嘉立创EDA画布高亮定位" style="padding:1px 6px;">${escapeHtml(c.designator || '-')}</button></th>
+          <td>${escapeHtml(c.footprint || c.name || '-')} ${supTag} <span class="badge">${escapeHtml(c.semantic_role || 'generic')}</span></td>
+          <td><span class="badge ${srcClass(c.height_source)}">${escapeHtml(c.height_source || '')}</span></td>
+          <td><input type="number" step="0.1" min="0.1" max="120" value="${Number(c.height_mm || 2).toFixed(2)}" data-ov-h style="width:72px;" /></td>
+          <td><input type="number" step="0.1" min="0" max="30" value="${Number(c.through_protrusion_mm || 0).toFixed(2)}" data-ov-prot style="width:66px;" title="通孔焊脚/定位脚穿透 PCB 背面伸出量" /></td>
           <td>
             <select data-ov-act>
               <option value="avoid" ${c.keepout_action === 'avoid' ? 'selected' : ''}>普通避让</option>
@@ -4660,6 +4787,23 @@
         `;
         body.appendChild(tr);
       }
+      body.querySelectorAll('[data-ov-locate]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const des = btn.dataset.ovLocate;
+          const api = getEda();
+          if (api && des && api.pcb_SelectControl && typeof api.pcb_SelectControl.doCrossProbeSelect === 'function') {
+            try {
+              await api.pcb_SelectControl.doCrossProbeSelect([des], [], [], true, true);
+              if (api.dmt_EditorControl && typeof api.dmt_EditorControl.zoomToSelectedPrimitives === 'function') {
+                await api.dmt_EditorControl.zoomToSelectedPrimitives();
+              }
+              setStatus(`已在画布定位高亮: ${des}`, 'ok');
+            } catch {}
+          } else {
+            setStatus(`位号 ${des}（独立预览模式无 EDA 画布定位）`, 'warn');
+          }
+        });
+      });
     }
 
     const saveOvBtn = $('btnSaveOverrides');
@@ -4668,14 +4812,25 @@
         const rows = Array.from(document.querySelectorAll('#uncertainCompBody tr'));
         const overrides = rows.map(tr => ({
           designator: tr.dataset.designator,
+          supplier_id: tr.dataset.supplierId || '',
+          footprint: tr.dataset.footprint || '',
           height_mm: Number(tr.querySelector('[data-ov-h]').value || 2.0),
+          through_protrusion_mm: Number(tr.querySelector('[data-ov-prot]').value || 0.0),
           keepout_action: tr.querySelector('[data-ov-act]').value,
         })).filter(o => o.designator);
         state.componentOverrides = overrides;
+        const saveToCatalog = $('chkSaveToCatalog') ? $('chkSaveToCatalog').checked : true;
         if (state.auditProjectKey) {
-          await requestBridge('/api/component-overrides', 'POST', { project: state.auditProjectKey, overrides });
+          const r = await requestBridge('/api/component-overrides', 'POST', {
+            project: state.auditProjectKey,
+            overrides,
+            save_to_catalog: saveToCatalog,
+          });
+          const catNote = (r && r.catalog_updated) ? `，并记入本地器件库 ${r.catalog_updated} 键` : '';
+          setStatus(`已保存 ${overrides.length} 条器件层高/避让覆写${catNote}`, 'ok');
+        } else {
+          setStatus(`已保存 ${overrides.length} 条器件高度/避让覆写`, 'ok');
         }
-        setStatus(`已保存 ${overrides.length} 条器件高度/避让覆写`, 'ok');
       }));
     }
 
@@ -4873,6 +5028,19 @@
             <label class="mb-field">铜柱高(mm)
               <input type="number" step="0.5" min="1" max="120" data-mb-mate="standoff_mm" data-idx="${idx}" value="${mate.standoff_mm ?? 8}" />
             </label>
+            <label class="mb-field">板间互联
+              <select data-mb-mate="interconnect_kind" data-idx="${idx}">
+                <option value="none" ${(mate.interconnect_kind || 'none') === 'none' ? 'selected' : ''}>纯独立铜柱</option>
+                <option value="pin_header_254_11mm" ${mate.interconnect_kind === 'pin_header_254_11mm' ? 'selected' : ''}>2.54排针+排母(11mm)</option>
+                <option value="smd_female_254_8p5mm" ${mate.interconnect_kind === 'smd_female_254_8p5mm' ? 'selected' : ''}>贴片排母(8.5mm)</option>
+                <option value="b2b_low_profile_5mm" ${mate.interconnect_kind === 'b2b_low_profile_5mm' ? 'selected' : ''}>低矮B2B(5mm)</option>
+                <option value="custom" ${mate.interconnect_kind === 'custom' ? 'selected' : ''}>自定义合高</option>
+              </select>
+            </label>
+            ${mate.interconnect_kind === 'custom' ? `
+            <label class="mb-field">互联定高(mm)
+              <input type="number" step="0.5" min="1" max="80" data-mb-mate="interconnect_height_mm" data-idx="${idx}" value="${mate.interconnect_height_mm ?? 11}" />
+            </label>` : ''}
             <label class="mb-field">ΔX / ΔY (mm)
               <span style="display:flex;gap:3px;">
                 <input type="number" step="1" data-mb-mate="dx_mm" data-idx="${idx}" value="${mate.dx_mm ?? 0}" style="width:50%;" aria-label="X偏移" />
@@ -4916,8 +5084,9 @@
         if (!b.mate) b.mate = { kind: 'auto_hole_match', standoff_mm: 8.0, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false };
         const key = el.dataset.mbMate;
         if (key === 'flip_180') b.mate[key] = el.checked;
-        else if (['standoff_mm', 'dx_mm', 'dy_mm', 'rot_z_deg'].includes(key)) b.mate[key] = Number(el.value || 0);
+        else if (['standoff_mm', 'dx_mm', 'dy_mm', 'rot_z_deg', 'interconnect_height_mm'].includes(key)) b.mate[key] = Number(el.value || 0);
         else b.mate[key] = el.value;
+        if (key === 'interconnect_kind') mbRenderBoards();
       }));
     }
 
@@ -4954,7 +5123,12 @@
       const maxRec = gaps.length ? Math.max(...gaps.map((g) => Number(g.recommended_commercial_standoff_mm))) : null;
       if ($('kpiMbRecStandoff')) $('kpiMbRecStandoff').textContent = maxRec != null ? `${maxRec.toFixed(0)} mm` : '--';
       if ($('kpiMbInterf')) $('kpiMbInterf').textContent = interfMm3 != null ? `${Number(interfMm3).toFixed(4)} mm³` : '--';
-      if ($('btnMbApplyRecommended')) $('btnMbApplyRecommended').disabled = !gaps.some((g) => Number(g.min_clearance_mm) < 0);
+      const needsStandoffUpdate = (g) => (
+        Number(g.min_clearance_mm) < 0
+        || (g.interconnect_kind && g.interconnect_kind !== 'none'
+            && Math.abs(Number(g.current_standoff_mm) - Number(g.recommended_commercial_standoff_mm)) > 0.05)
+      );
+      if ($('btnMbApplyRecommended')) $('btnMbApplyRecommended').disabled = !gaps.some(needsStandoffUpdate);
 
       const clList = $('mbClashList');
       if (clList) {
@@ -4972,6 +5146,14 @@
           li.className = 'issue-item';
           li.innerHTML = `<span class="badge ok">通过</span><span>${rep.board_count} 块 PCB 板间净空安全，共规划 ${(rep.standoffs || []).length} 根铜柱/支撑柱。</span>`;
           clList.appendChild(li);
+        }
+        for (const lg of gaps) {
+          if (lg.bottleneck_summary) {
+            const li = document.createElement('li');
+            li.className = 'issue-item ' + (lg.interconnect_compatible === false ? 'error' : '');
+            li.innerHTML = `<span class="badge ${lg.interconnect_compatible === false ? 'error' : 'ok'}">层高</span><span>${escapeHtml(lg.lower_board_id)} → ${escapeHtml(lg.upper_board_id)}：${escapeHtml(lg.bottleneck_summary)}</span>`;
+            clList.appendChild(li);
+          }
         }
         for (const w of (rep.warnings || [])) {
           const li = document.createElement('li');
@@ -5126,14 +5308,25 @@
       }
       const data = await requestBridge('/api/multiboard/check', 'POST', mbBuildPayload());
       mbRenderReport(data.report, null);
-      setStatus(data.ok ? '板间防撞体检通过：无器件碰撞。' : `检测到 ${(data.report.clashes || []).length} 处板间碰撞，可点击「采纳推荐铜柱」。`, data.ok ? 'ok' : 'err');
+      const hasInterconnectMismatch = (data.report.layer_gaps || []).some(
+        (g) => g.interconnect_kind && g.interconnect_kind !== 'none'
+          && Math.abs(Number(g.current_standoff_mm) - Number(g.recommended_commercial_standoff_mm)) > 0.05
+      );
+      if (data.ok && hasInterconnectMismatch) {
+        setStatus('板间净空安全，但当前铜柱与选定互联件合高不一致，可点击「采纳铜柱」一键对齐。', 'warn');
+      } else {
+        setStatus(data.ok ? '板间防撞体检通过：无器件碰撞。' : `检测到 ${(data.report.clashes || []).length} 处板间碰撞，可点击「采纳推荐铜柱」。`, data.ok ? 'ok' : 'err');
+      }
     }));
 
     if ($('btnMbApplyRecommended')) $('btnMbApplyRecommended').addEventListener('click', () => {
       const rep = mbState.lastReport;
       if (!rep || !rep.layer_gaps) return;
       for (const lg of rep.layer_gaps) {
-        if (Number(lg.min_clearance_mm) < 0) {
+        const needsUpdate = Number(lg.min_clearance_mm) < 0
+          || (lg.interconnect_kind && lg.interconnect_kind !== 'none'
+              && Math.abs(Number(lg.current_standoff_mm) - Number(lg.recommended_commercial_standoff_mm)) > 0.05);
+        if (needsUpdate) {
           const target = mbState.boards.find((b) => b.board_id === lg.upper_board_id);
           if (target) {
             if (!target.mate) target.mate = { kind: 'auto_hole_match', standoff_mm: lg.recommended_commercial_standoff_mm, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false };

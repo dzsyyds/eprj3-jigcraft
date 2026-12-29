@@ -89,6 +89,17 @@ def _build_component_mesh(comp_bbox: tuple[float, float, float, float], side: st
     return box
 
 
+def _build_protrusion_mesh(
+    comp_bbox: tuple[float, float, float, float],
+    mount_side: str,
+    pcb_t: float,
+    protrusion_mm: float,
+) -> trimesh.Trimesh:
+    """构建通孔器件在 PCB 对侧伸出的焊脚/定位脚包络网格。"""
+    opp_side = "bottom" if mount_side == "top" else "top"
+    return _build_component_mesh(comp_bbox, opp_side, pcb_t, protrusion_mm)
+
+
 def _bool_intersection_volume(a: trimesh.Trimesh, b: trimesh.Trimesh) -> float:
     # 快速 AABB 预筛
     if (

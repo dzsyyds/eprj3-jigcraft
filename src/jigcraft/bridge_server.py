@@ -25,7 +25,7 @@ from jigcraft.cad.builder_b123d import JigParams, export_cad_outputs
 from jigcraft.cad.code_sandbox import run_self_healing_codegen
 from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
-from jigcraft.cad.interference import _build_component_mesh, _build_dut_pcb_mesh, check_interference
+from jigcraft.cad.interference import _build_component_mesh, _build_dut_pcb_mesh, _build_protrusion_mesh, check_interference
 from jigcraft.cad.multiboard import (
     MultiBoardShellParams,
     build_demo_multiboard_payload,
@@ -37,6 +37,13 @@ from jigcraft.eda.carrier_pcb import export_carrier_fab_pack, prepare_carrier_pc
 from jigcraft.eda.dut_audit import audit_dut
 from jigcraft.eda.dxf_sync import prepare_dxf_clone_args, sync_dxf_to_lceda
 from jigcraft.eda.extractor import apply_component_overrides, extract_from_snapshot_json
+from jigcraft.eda.height_catalog import (
+    apply_height_catalog,
+    delete_catalog_entry,
+    get_height_catalog_path,
+    load_height_catalog,
+    upsert_catalog_entries,
+)
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError
 from jigcraft.eda.native_shell import export_native_shell_epcb2
 from jigcraft.ir.models import (
@@ -58,7 +65,7 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.9.1"
+BRIDGE_VERSION = "0.9.2"
 API_VERSION = 2
 MIN_EXTENSION_VERSION = "0.7.1"
 _ENDPOINTS = [
@@ -72,6 +79,7 @@ _ENDPOINTS = [
     "/api/inspect",
     "/api/audit",
     "/api/component-overrides",
+    "/api/height-catalog",
     "/api/plan-jig",
     "/api/plan-carrier-pcb",
     "/api/export-carrier-fab",
@@ -203,6 +211,10 @@ def _export_dut_pcb_preview_stl(dut: DutIR, out_dir: Path) -> Path | None:
                 continue
             try:
                 meshes.append(_build_component_mesh(comp.bbox_mm, comp.side, pcb_t, comp.height_mm))
+                if comp.through_protrusion_mm > 0.05:
+                    meshes.append(
+                        _build_protrusion_mesh(comp.bbox_mm, comp.side, pcb_t, comp.through_protrusion_mm)
+                    )
             except Exception:
                 continue
         combined = trimesh.util.concatenate(meshes) if len(meshes) > 1 else meshes[0]
@@ -315,12 +327,16 @@ def _snapshot_to_dut(snapshot: dict[str, Any]) -> DutIR:
         and "project_name" in snapshot
         and isinstance(snapshot.get("outline"), dict)
     ):
-        return DutIR.model_validate(snapshot)
+        dut_ir = DutIR.model_validate(snapshot)
+        apply_height_catalog(dut_ir)
+        return dut_ir
     with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as tf:
         json.dump(snapshot, tf, ensure_ascii=False)
         tmp_path = Path(tf.name)
     try:
-        return extract_from_snapshot_json(tmp_path)
+        dut_ir = extract_from_snapshot_json(tmp_path)
+        apply_height_catalog(dut_ir)
+        return dut_ir
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -1218,6 +1234,17 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 {"ok": True, "project": project_key, "overrides": self._load_overrides(project_key) if project_key else []},
             )
             return
+        if path_only == "/api/height-catalog":
+            cat = load_height_catalog()
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "path": str(get_height_catalog_path()),
+                    **cat,
+                },
+            )
+            return
         if path_only == "/api/demo-board":
             demo_dut = _build_demo_single_board()
             self._send_json(200, {"ok": True, "dut_ir": demo_dut.model_dump(), "board": _dut_telemetry(demo_dut)})
@@ -1403,7 +1430,45 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "overrides must be a list"})
                 return
             saved = self._save_overrides(project_key, raw_ovs)
-            self._send_json(200, {"ok": True, "project": project_key, "overrides": saved})
+            save_to_catalog = bool((data or {}).get("save_to_catalog", True))
+            catalog_updated = 0
+            if save_to_catalog and saved:
+                cat_res = upsert_catalog_entries(saved)
+                catalog_updated = int(cat_res.get("updated_keys", 0))
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "project": project_key,
+                    "overrides": saved,
+                    "catalog_updated": catalog_updated,
+                },
+            )
+            return
+
+        if self.path == "/api/height-catalog":
+            action = str((data or {}).get("action") or "upsert").strip().lower()
+            if action == "delete":
+                key_type = str((data or {}).get("key_type") or "footprint").strip().lower()
+                if key_type not in {"supplier_id", "footprint"}:
+                    self._send_json(400, {"ok": False, "error": "key_type must be supplier_id or footprint"})
+                    return
+                key = str((data or {}).get("key") or "").strip()
+                if not key:
+                    self._send_json(400, {"ok": False, "error": "missing key"})
+                    return
+                deleted = delete_catalog_entry(key_type, key)  # type: ignore[arg-type]
+                cat = load_height_catalog()
+                self._send_json(200, {"ok": True, "deleted": deleted, "path": str(get_height_catalog_path()), **cat})
+                return
+            raw_entries = (data or {}).get("entries")
+            if raw_entries is None and isinstance(data, dict) and ("supplier_id" in data or "footprint" in data):
+                raw_entries = [data]
+            if not isinstance(raw_entries, list):
+                self._send_json(400, {"ok": False, "error": "entries must be a list"})
+                return
+            cat_res = upsert_catalog_entries(raw_entries)
+            self._send_json(200, {"ok": True, **cat_res})
             return
 
         if self.path == "/api/open-dir":
@@ -1709,6 +1774,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "highlight_designators": highlight_designators,
                     "issues": [f.model_dump() for f in report.findings],
                     "uncertain_components": report.uncertain_components,
+                    "height_summary": report.height_summary,
                 },
             )
             return

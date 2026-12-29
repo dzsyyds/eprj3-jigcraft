@@ -70,7 +70,10 @@ class ComponentOverride(BaseModel):
 
     designator: str = Field(..., min_length=1, max_length=64)
     height_mm: float | None = Field(default=None, ge=0.1, le=120.0)
+    through_protrusion_mm: float | None = Field(default=None, ge=0.0, le=30.0)
     keepout_action: Literal["avoid", "top_cutout", "side_slot", "no_snap"] = "avoid"
+    supplier_id: str = ""
+    footprint: str = ""
 
 
 class ComponentRecord(BaseModel):
@@ -86,7 +89,27 @@ class ComponentRecord(BaseModel):
     rotation_deg: float = 0.0
     bbox_mm: tuple[float, float, float, float] | None = None
     height_mm: float
-    height_source: Literal["model_3d", "user_override", "package_table", "default_fallback"] = "default_fallback"
+    height_source: Literal[
+        "model_3d",
+        "user_override",
+        "catalog",
+        "lcsc_property",
+        "model_title",
+        "package_dim",
+        "package_table",
+        "default_fallback",
+    ] = "default_fallback"
+    through_protrusion_mm: float = Field(default=0.0, ge=0.0)
+    through_protrusion_source: Literal[
+        "none",
+        "model_3d",
+        "transform_z",
+        "lcsc_property",
+        "tht_default",
+        "catalog",
+        "user_override",
+    ] = "none"
+    model_3d_title: str = ""
     semantic_role: Literal["generic", "header", "shield", "fpc", "led", "power", "connector"] = "generic"
     keepout_action: Literal["avoid", "top_cutout", "side_slot", "no_snap"] = "avoid"
     has_3d_model: bool = False
@@ -228,6 +251,15 @@ class BoardMateRule(BaseModel):
     dy_mm: float = 0.0
     rot_z_deg: float = 0.0
     flip_180: bool = False
+    interconnect_kind: Literal[
+        "none",
+        "pin_header_254_11mm",
+        "smd_female_254_8p5mm",
+        "b2b_low_profile_5mm",
+        "custom",
+    ] = "none"
+    interconnect_height_mm: float | None = Field(default=None, ge=1.0, le=80.0)
+    tolerance_margin_mm: float = Field(default=0.3, ge=0.0, le=3.0)
 
 
 class BoardLayerSpec(BaseModel):
@@ -302,6 +334,13 @@ class LayerGapSummary(BaseModel):
     recommended_commercial_standoff_mm: float
     matched_hole_count: int
     alignment_mode_used: str
+    insulation_margin_mm: float = 0.8
+    tolerance_margin_mm: float = 0.3
+    interconnect_kind: str = "none"
+    interconnect_target_mm: float | None = None
+    interconnect_compatible: bool = True
+    bottleneck_summary: str = ""
+    tht_protrusion_considered: bool = True
 
 
 class StackupCheckReport(BaseModel):
