@@ -24,6 +24,12 @@ from jigcraft.cad.code_sandbox import run_self_healing_codegen
 from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import _build_component_mesh, _build_dut_pcb_mesh, check_interference
+from jigcraft.cad.multiboard import (
+    MultiBoardShellParams,
+    build_demo_multiboard_payload,
+    check_stackup_clearance,
+    generate_multiboard_enclosure,
+)
 from jigcraft.cad.sw_export import export_solidworks_bundle
 from jigcraft.eda.carrier_pcb import export_carrier_fab_pack, prepare_carrier_pcb_args
 from jigcraft.eda.dut_audit import audit_dut
@@ -31,7 +37,7 @@ from jigcraft.eda.dxf_sync import prepare_dxf_clone_args, sync_dxf_to_lceda
 from jigcraft.eda.extractor import apply_component_overrides, extract_from_snapshot_json
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError
 from jigcraft.eda.native_shell import export_native_shell_epcb2
-from jigcraft.ir.models import ComponentOverride, DutIR
+from jigcraft.ir.models import AssemblyIR, BoardLayerSpec, BoardMateRule, BoardPose, ComponentOverride, DutIR
 from jigcraft.job_manager import JobManager
 from jigcraft.report.html_report import generate_html_report
 from jigcraft.report.test_script_gen import export_pinout_json, generate_test_script
@@ -39,7 +45,7 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.8.0"
+BRIDGE_VERSION = "0.9.0"
 API_VERSION = 2
 MIN_EXTENSION_VERSION = "0.7.1"
 _ENDPOINTS = [
@@ -61,6 +67,9 @@ _ENDPOINTS = [
     "/api/ai-shell",
     "/api/ai-codegen",
     "/api/sync-dxf",
+    "/api/multiboard/demo",
+    "/api/multiboard/check",
+    "/api/multiboard/generate",
     "/api/jobs",
     "/api/jobs/{id}",
     "/api/jobs/{id}/events",
@@ -216,6 +225,46 @@ def _register_viewer_bundle(
         while len(_VIEWER_BUNDLES) > _VIEWER_MAX_BUNDLES:
             _VIEWER_BUNDLES.popitem(last=False)
 
+        return {
+            "token": token,
+            "parts": [
+                {
+                    "key": key,
+                    "label": label,
+                    "color": color,
+                    "explode_dir": explode_dir,
+                    "opacity": opacity,
+                    "highlight": highlight,
+                    "bytes": int(p.stat().st_size),
+                }
+                for key, label, color, explode_dir, p, opacity, highlight in entries
+            ],
+        }
+
+
+def _register_multiboard_viewer_bundle(res: Any) -> dict[str, Any] | None:
+    palette = ["#10b981", "#3b82f6", "#f59e0b", "#8b5cf6", "#ec4899"]
+    entries: list[tuple[str, str, str, float, Path, float | None, bool]] = []
+    b_stl = Path(res.bottom_shell_stl)
+    t_stl = Path(res.top_shell_stl)
+    if b_stl.exists():
+        entries.append(("bottom", "下壳", "#64748b", -1.4, b_stl.resolve(), 0.72, False))
+    for idx, (bid, p_str) in enumerate(res.board_stl_paths.items()):
+        bp = Path(p_str)
+        if bp.exists():
+            col = palette[idx % len(palette)]
+            entries.append((f"board_{idx}", f"板层 {idx + 1}: {bid}", col, float(idx) * 0.85, bp.resolve(), None, False))
+    if t_stl.exists():
+        entries.append(("top", "上壳", "#94a3b8", float(len(res.board_stl_paths)) * 0.9 + 0.9, t_stl.resolve(), 0.55, False))
+    if not entries:
+        return None
+    token = secrets.token_hex(12)
+    path_map = {key: p for key, _, _, _, p, _, _ in entries}
+    with _VIEWER_LOCK:
+        _VIEWER_BUNDLES[token] = path_map
+        _VIEWER_BUNDLES.move_to_end(token)
+        while len(_VIEWER_BUNDLES) > _VIEWER_MAX_BUNDLES:
+            _VIEWER_BUNDLES.popitem(last=False)
     return {
         "token": token,
         "parts": [
@@ -459,6 +508,49 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             or (Path.cwd() / "jigcraft_bridge_out")
         ).resolve()
 
+    def _parse_assembly_payload(self, data: Any) -> AssemblyIR:
+        if not isinstance(data, dict):
+            raise ValueError("multiboard payload must be a JSON object")
+        raw_boards = data.get("boards")
+        if not isinstance(raw_boards, list) or len(raw_boards) < 1:
+            raise ValueError("boards must be a non-empty list")
+        layers: list[BoardLayerSpec] = []
+        for idx, item in enumerate(raw_boards):
+            if not isinstance(item, dict):
+                raise ValueError(f"boards[{idx}] must be an object")
+            if isinstance(item.get("dut_ir"), dict):
+                dut = DutIR.model_validate(item["dut_ir"])
+            elif isinstance(item.get("snapshot"), dict):
+                dut = _snapshot_to_dut(item["snapshot"])
+            elif isinstance(item.get("dut"), dict):
+                dut = DutIR.model_validate(item["dut"])
+            else:
+                raise ValueError(f"boards[{idx}] must contain 'snapshot' or 'dut_ir'")
+            persisted_ov = self._load_overrides(dut.project_uuid or dut.project_name)
+            inline_ov = item.get("component_overrides") if isinstance(item.get("component_overrides"), list) else []
+            if persisted_ov or inline_ov:
+                apply_component_overrides(dut, persisted_ov + inline_ov)
+            bid = str(item.get("board_id") or f"board_{idx}").strip() or f"board_{idx}"
+            mate_raw = item.get("mate")
+            pose_raw = item.get("pose")
+            mate = BoardMateRule.model_validate(mate_raw) if isinstance(mate_raw, dict) else None
+            pose = BoardPose.model_validate(pose_raw) if isinstance(pose_raw, dict) else None
+            layers.append(
+                BoardLayerSpec(
+                    board_id=bid,
+                    label=str(item.get("label") or dut.project_name),
+                    role=str(item.get("role") or ("main" if idx == 0 else "daughter")),  # type: ignore[arg-type]
+                    mount_target=str(item.get("mount_target") or ("bottom_shell" if idx == 0 else "standoff_stack")),  # type: ignore[arg-type]
+                    dut=dut,
+                    mate=mate,
+                    pose=pose,
+                )
+            )
+        return AssemblyIR(
+            assembly_name=str(data.get("assembly_name") or "MultiBoard_Assembly").strip() or "MultiBoard_Assembly",
+            boards=layers,
+        )
+
     def _get_job_manager(self) -> JobManager:
         jm = getattr(self.server, "job_manager", None)
         if jm is None:
@@ -544,6 +636,9 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 200,
                 {"ok": True, "project": project_key, "overrides": self._load_overrides(project_key) if project_key else []},
             )
+            return
+        if path_only == "/api/multiboard/demo":
+            self._send_json(200, {"ok": True, **build_demo_multiboard_payload()})
             return
         if path_only == "/api/jobs":
             jm = self._get_job_manager()
@@ -762,13 +857,115 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             self._send_json(200, res)
             return
 
+        if self.path == "/api/multiboard/check":
+            assembly = self._parse_assembly_payload(data)
+            margin = float((data or {}).get("safety_margin_mm", 1.0))
+            report = check_stackup_clearance(assembly, safety_margin_mm=margin)
+            self._send_json(200, {"ok": report.ok, "report": report.model_dump()})
+            return
+
+        if self.path == "/api/multiboard/generate":
+            assembly = self._parse_assembly_payload(data)
+            mp = MultiBoardShellParams(
+                style=str((data or {}).get("style", "box_rounded")).lower(),  # type: ignore[arg-type]
+                wall_thickness_mm=float((data or {}).get("wall_thickness_mm", 2.2)),
+                clearance_mm=float((data or {}).get("clearance_mm", 0.8)),
+                fastener_type=str((data or {}).get("fastener_type", "m2_insert")).lower(),  # type: ignore[arg-type]
+                led_windows=bool((data or {}).get("led_windows", True)),
+                semantic_cutouts=bool((data or {}).get("semantic_cutouts", True)),
+                vent_grille_pro=bool((data or {}).get("vent_grille_pro", False)),
+                top_engrave_text=str((data or {}).get("top_engrave_text") or ""),
+                safety_margin_mm=float((data or {}).get("safety_margin_mm", 1.0)),
+                auto_fix_standoff=bool((data or {}).get("auto_fix_standoff", False)),
+            )
+            stem = _safe_stem(assembly.assembly_name)
+            out_dir_mb = self._base_out_root() / stem / "multiboard_shell"
+            res_mb = generate_multiboard_enclosure(assembly, out_dir_mb, mp)
+            vb_mb = _register_multiboard_viewer_bundle(res_mb)
+            self._send_json(
+                200,
+                {
+                    "ok": res_mb.ok,
+                    "result": res_mb.model_dump(),
+                    "output_dir": str(out_dir_mb.resolve()),
+                    "preview_png": res_mb.preview_png,
+                    "preview_png_b64": _file_to_b64(res_mb.preview_png),
+                    "exploded_view_png": res_mb.exploded_view_png,
+                    "exploded_view_png_b64": _file_to_b64(res_mb.exploded_view_png),
+                    "mechanical_bom_rows": res_mb.mechanical_bom_rows,
+                    "viewer_bundle": vb_mb,
+                    "files": _collect_artifact_files(out_dir_mb),
+                },
+            )
+            return
+
         if self.path == "/api/jobs":
             if not isinstance(data, dict):
                 self._send_json(400, {"ok": False, "error": "job payload must be an object"})
                 return
             kind = str(data.get("kind") or "").strip().lower()
-            if kind not in {"ai_codegen", "ai_shell", "gen_form", "plan_jig"}:
+            if kind not in {"ai_codegen", "ai_shell", "gen_form", "plan_jig", "multiboard_shell"}:
                 self._send_json(400, {"ok": False, "error": f"unsupported job kind: {kind}"})
+                return
+            if kind == "multiboard_shell":
+                try:
+                    assembly_job = self._parse_assembly_payload(data)
+                except Exception as exc:
+                    self._send_json(422, {"ok": False, "error": f"multiboard payload invalid: {exc}"})
+                    return
+                jm = self._get_job_manager()
+                stem_mb = _safe_stem(assembly_job.assembly_name)
+                out_dir_mb_job = self._base_out_root() / stem_mb / "job_multiboard_shell"
+                job_data_mb = dict(data)
+
+                def _mb_worker(
+                    _jid: str,
+                    cancel_ev: threading.Event,
+                    progress_cb: Any,
+                    _reg: Any,
+                    _unreg: Any,
+                ) -> dict[str, Any]:
+                    progress_cb("align", 25, "对齐多板坐标并检测板间净空")
+                    if cancel_ev.is_set():
+                        raise RuntimeError("cancelled")
+                    mp_j = MultiBoardShellParams(
+                        style=str(job_data_mb.get("style", "box_rounded")).lower(),  # type: ignore[arg-type]
+                        wall_thickness_mm=float(job_data_mb.get("wall_thickness_mm", 2.2)),
+                        clearance_mm=float(job_data_mb.get("clearance_mm", 0.8)),
+                        fastener_type=str(job_data_mb.get("fastener_type", "m2_insert")).lower(),  # type: ignore[arg-type]
+                        led_windows=bool(job_data_mb.get("led_windows", True)),
+                        semantic_cutouts=bool(job_data_mb.get("semantic_cutouts", True)),
+                        vent_grille_pro=bool(job_data_mb.get("vent_grille_pro", False)),
+                        top_engrave_text=str(job_data_mb.get("top_engrave_text") or ""),
+                        safety_margin_mm=float(job_data_mb.get("safety_margin_mm", 1.0)),
+                        auto_fix_standoff=bool(job_data_mb.get("auto_fix_standoff", False)),
+                    )
+                    progress_cb("build", 60, "构建水密多板外壳、爆炸图与铜柱 BOM")
+                    res_j = generate_multiboard_enclosure(assembly_job, out_dir_mb_job, mp_j)
+                    vb_j = _register_multiboard_viewer_bundle(res_j)
+                    progress_cb("done", 100, "完成多板装配校核")
+                    return {
+                        "ok": res_j.ok,
+                        "kind": "multiboard_shell",
+                        "project_name": assembly_job.assembly_name,
+                        "output_dir": str(out_dir_mb_job.resolve()),
+                        "result": res_j.model_dump(),
+                        "preview_png": res_j.preview_png,
+                        "preview_png_b64": _file_to_b64(res_j.preview_png),
+                        "exploded_view_png": res_j.exploded_view_png,
+                        "exploded_view_png_b64": _file_to_b64(res_j.exploded_view_png),
+                        "mechanical_bom_rows": res_j.mechanical_bom_rows,
+                        "viewer_bundle": vb_j,
+                        "files": _collect_artifact_files(out_dir_mb_job),
+                    }
+
+                rec = jm.submit(
+                    kind="multiboard_shell",
+                    project_name=assembly_job.assembly_name,
+                    prompt=f"{assembly_job.assembly_name} ({len(assembly_job.boards)} boards)",
+                    worker_fn=_mb_worker,
+                )
+                self._send_json(202, {"ok": True, "job": rec})
                 return
             snap = data.get("snapshot")
             if not isinstance(snap, dict):

@@ -314,7 +314,7 @@ def test_sa05_cli_allowlist_mcp_and_delete_guard() -> None:
     assert exc_info.value.code == "INVALID_CLI_EXECUTABLE"
 
     tools = getattr(mcp_server.mcp, "_tool_manager")._tools
-    assert len(tools) == 13
+    assert len(tools) == 14
     for name, fn in (
         ("extract_dut", mcp_server.extract_dut),
         ("generate_carrier_pcb_tool", mcp_server.generate_carrier_pcb_tool),

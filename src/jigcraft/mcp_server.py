@@ -559,6 +559,51 @@ def generate_ai_codegen_shell_tool(
     return res.model_dump()
 
 
+@mcp.tool()
+def generate_multiboard_shell_tool(
+    board_paths: list[str],
+    output_dir: str,
+    assembly_name: str = "MultiBoard_Assembly",
+    standoff_mm: float = 8.0,
+    style: str = "box_rounded",
+    fastener_type: str = "m2_insert",
+    auto_fix_standoff: bool = True,
+) -> dict[str, Any]:
+    """执行多板叠层自动对齐、板间防撞校验并生成联合水密外壳、爆炸图与铜柱 BOM。"""
+    import json
+
+    from jigcraft.cad.multiboard import MultiBoardShellParams, generate_multiboard_enclosure
+    from jigcraft.eda.extractor import extract_from_snapshot_json
+    from jigcraft.ir.models import AssemblyIR, BoardLayerSpec, BoardMateRule
+
+    layers: list[BoardLayerSpec] = []
+    for idx, bp in enumerate(board_paths):
+        p = Path(bp)
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        dut = DutIR.model_validate(raw) if "outline" in raw else extract_from_snapshot_json(p)
+        layers.append(
+            BoardLayerSpec(
+                board_id=p.stem or f"board_{idx}",
+                label=dut.project_name,
+                role="main" if idx == 0 else "daughter",
+                mount_target="bottom_shell" if idx == 0 else "standoff_stack",
+                dut=dut,
+                mate=None if idx == 0 else BoardMateRule(standoff_mm=standoff_mm),
+            )
+        )
+    with contextlib.redirect_stdout(sys.stderr):
+        res = generate_multiboard_enclosure(
+            AssemblyIR(assembly_name=assembly_name, boards=layers),
+            output_dir,
+            MultiBoardShellParams(
+                style=style.lower(),  # type: ignore[arg-type]
+                fastener_type=fastener_type.lower(),  # type: ignore[arg-type]
+                auto_fix_standoff=auto_fix_standoff,
+            ),
+        )
+    return res.model_dump()
+
+
 def main() -> None:
     mcp.run(transport="stdio")
 

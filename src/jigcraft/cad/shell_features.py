@@ -432,9 +432,9 @@ def _project_mesh_panel(
     proj_y = (stacked - center) @ true_up
     span_x = max(1e-3, float(proj_x.max() - proj_x.min()))
     span_y = max(1e-3, float(proj_y.max() - proj_y.min()))
-    scale = min((x1 - x0 - 40) / span_x, (y1 - y0 - 54) / span_y)
+    scale = min((x1 - x0 - 44) / span_x, (y1 - y0 - 80) / span_y)
     cx_px = (x0 + x1) * 0.5
-    cy_px = (y0 + y1 + 18) * 0.5
+    cy_px = (y0 + y1 + 34) * 0.5
 
     tris_to_draw: list[tuple[float, list[tuple[float, float]], tuple[int, int, int]]] = []
     light = np.array([0.45, -0.35, 0.82], dtype=float)

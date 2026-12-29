@@ -2,6 +2,14 @@
 
 本文件记录 `JigCraft 智治 · 嘉立创EDA专业版伴侣扩展` (`eprj3-jigcraft-companion`) 的主要版本演进。
 
+## [0.9.0] - 2026-12-28
+
+### 新增
+- **多板叠层装配 MVP（Multi-Board Stackup）**：支持同轴平行叠层（Sandwich）、错位阶梯子板（Mezzanine）与上下盖分装（Clamshell）。
+- **自动安装孔配对与板间防撞检测**：内置 `AssemblyIR` 与 2D 刚体安装孔自动匹配算法（支持旋转与 `flip_180` 翻转），自动检查下板顶面器件、上板底面器件与板体净空，输出 `min_safe_standoff_mm` 与推荐标准铜柱规格。
+- **多板水密外壳、分层爆炸图与铜柱 BOM**：基于 `manifold3d` 生成联合避让内腔、阶梯底柱/上盖压柱、按各板真实 Z 高度开侧窗/顶窗，输出 `multiboard_exploded_view.png`、`multiboard_preview.png` 及含双通六角铜柱分组清单的 `mechanical_bom.md/.csv`。
+- **工作台「多板叠层」标签页**：支持加入当前 PCB、扫描当前工程全部 PCB、导入多份快照 JSON、一键加载演示双板、板间防撞体检、一键采纳推荐铜柱、异步生成多板外壳及离线 Three.js 分层交互预览。
+
 ## [0.8.0] - 2026-12-28
 
 ### 新增

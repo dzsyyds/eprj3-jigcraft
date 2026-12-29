@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>JigCraft 智治 v0.8.0 · 机电协同与自由定制工作台</title>
+  <title>JigCraft 智治 v0.9.0 · 机电协同与多板叠层工作台</title>
   <style id="jigcraft-style">
     @property --fade-start {
       syntax: "<length>";
@@ -1278,45 +1278,47 @@
 
     .Drawer {
       --drawer-width: min(26em, 88dvw, 100dvw - 24px);
-      --drawer-backdrop: 0;
-      inset: 0; width: auto; height: auto; max-width: none; max-height: none;
-      margin: 0; padding: 0; background: transparent; border: 0; overflow: visible;
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: var(--drawer-width);
+      height: 100dvh;
+      max-width: 100dvw;
+      max-height: 100dvh;
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      overflow: visible;
     }
-    .Drawer::backdrop { background: #0f172a; opacity: calc(var(--drawer-backdrop) / 2); }
-    .Drawer-scroller {
-      position: relative; display: grid; grid-template-columns: var(--drawer-width) 100%;
-      overflow-x: scroll; overscroll-behavior: none; scrollbar-width: none; scroll-snap-type: x mandatory;
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      .Drawer-scroller { scroll-behavior: smooth; }
-    }
-    .Drawer-scroller::after { content: ''; scroll-snap-align: end; scroll-initial-target: nearest; }
+    .Drawer::backdrop { background: var(--backdrop); }
+    .Drawer-scroller { width: 100%; height: 100%; }
     .Drawer-sheet {
-      display: grid; grid-template-rows: auto 1fr; height: 100svh;
-      background: var(--bg-panel, #ffffff); color: var(--fg, #0f172a);
-      overflow-y: auto; scroll-snap-align: start; border-right: 1px solid var(--border, #e2e8f0);
-      padding: 12px; gap: 10px;
-    }
-    @supports (animation-timeline: scroll()) {
-      .Drawer { timeline-scope: --drawer-fade; animation: fade-drawer-backdrop linear both; animation-timeline: --drawer-fade; }
-      .Drawer-scroller { scroll-timeline: --drawer-fade x; }
-      @property --drawer-backdrop { syntax: '<number>'; inherits: true; initial-value: 0; }
-      @keyframes fade-drawer-backdrop { 0% { --drawer-backdrop: 1 } 100% { --drawer-backdrop: 0 } }
+      display: grid;
+      grid-template-rows: auto 1fr;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-surface);
+      color: var(--text);
+      overflow-y: auto;
+      border-right: 1px solid var(--border);
+      padding: 12px;
+      gap: 10px;
+      box-shadow: var(--shadow-dialog);
     }
     .history-list { display: flex; flex-direction: column; gap: 8px; }
     .history-card {
-      border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px;
+      border: 1px solid var(--border); border-radius: 8px; padding: 8px;
       display: grid; grid-template-columns: 64px 1fr; gap: 8px; cursor: pointer;
-      background: var(--bg-elevated, #f8fafc);
+      background: var(--bg-subtle); color: var(--text);
     }
-    .history-card:hover { border-color: var(--accent, #2563eb); }
-    .history-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 4px; background: #e2e8f0; }
+    .history-card:hover { border-color: var(--accent); }
+    .history-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 4px; background: var(--bg-hover); }
 
     .table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: min(320px, 60vh); container-type: inline-size; }
     .override-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
-    .override-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--bg-elevated, #f1f5f9); }
-    .override-table th, .override-table td { padding: 6px 8px; border-bottom: 1px solid var(--border, #e2e8f0); text-align: left; }
-    .override-table tbody th { position: sticky; inset-inline-start: 0; background: var(--bg-panel, #fff); }
+    .override-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--bg-subtle); }
+    .override-table th, .override-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    .override-table tbody th { position: sticky; inset-inline-start: 0; background: var(--bg-surface); }
     .override-table tr.is-fallback td, .override-table tr.is-fallback th { background: rgba(245, 158, 11, 0.08); }
     .override-table input[type="number"] { width: 64px; padding: 3px 5px; }
     .override-table select { padding: 3px 5px; }
@@ -1327,6 +1329,27 @@
     }
     .feat-details { margin-top: 8px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px 10px; }
     .feat-details summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+    /* v0.9.0: Multi-Board Stackup Panel */
+    .mb-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .mb-board-list { display: flex; flex-direction: column; gap: 8px; }
+    .mb-board-card {
+      border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px;
+      background: var(--bg-subtle); display: flex; flex-direction: column; gap: 7px;
+    }
+    .mb-board-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .mb-board-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; }
+    .mb-layer-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .mb-board-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 6px; align-items: end; }
+    .mb-field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--text-muted); }
+    .mb-field input, .mb-field select, #mbAssemblyName {
+      font-size: 11.5px; padding: 4px 6px;
+      background: var(--bg-surface); color: var(--text);
+      border: 1px solid var(--border); border-radius: 5px;
+    }
+    .mb-bom-wrap { overflow: auto; max-height: 260px; margin-top: 8px; }
+    .mb-bom-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    .mb-bom-table th, .mb-bom-table td { padding: 5px 7px; border-bottom: 1px solid var(--border); text-align: left; }
+    .mb-bom-table th { background: var(--bg-subtle); font-weight: 600; position: sticky; top: 0; }
   </style>
 </head>
 <body>
@@ -1435,6 +1458,14 @@
             <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>
           </svg>
           <span>AI 3D 塑壳</span>
+        </button>
+        <button type="button" role="tab" class="rail-tab" id="tab-multiboard" aria-selected="false" tabindex="-1" data-tab="multiboard">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+            <polyline points="2 12 12 17 22 12"/>
+            <polyline points="2 17 12 22 22 17"/>
+          </svg>
+          <span>多板叠层</span>
         </button>
         <button type="button" role="tab" class="rail-tab" id="tab-dxf" aria-selected="false" tabindex="-1" data-tab="dxf">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -2094,6 +2125,105 @@
         </section>
 
         <!-- 6. ECAD <-> MCAD DXF Roundtrip Sync -->
+        <!-- v0.9.0 Multi-Board Stackup MVP -->
+        <section role="tabpanel" class="tabpanel" id="pane-multiboard" aria-labelledby="tab-multiboard" hidden>
+          <div class="tabpanel-inner">
+            <div class="pane-head">
+              <div>
+                <h2>多板叠层装配与外壳协同</h2>
+                <p class="pane-desc">支持同轴平行叠层、错位阶梯子板与上下盖分装；自动安装孔对齐、检测板间器件碰撞并生成铜柱 BOM 与分层爆炸图。</p>
+              </div>
+              <div class="mb-toolbar">
+                <button type="button" class="btn sm" id="btnMbAddCurrent">加入当前 PCB</button>
+                <button type="button" class="btn sm" id="btnMbScanProject">扫描工程全部 PCB</button>
+                <button type="button" class="btn sm" id="btnMbImportJson">导入快照 JSON</button>
+                <input type="file" id="mbFileInput" accept=".json" multiple hidden />
+                <button type="button" class="btn sm" id="btnMbLoadDemo">加载演示双板</button>
+              </div>
+            </div>
+
+            <div class="grid-2" style="align-items:start;">
+              <div class="surface" style="display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <h3 style="margin:0;font-size:12.5px;">叠层清单（从下到上）</h3>
+                  <input type="text" id="mbAssemblyName" value="MultiBoard_Stack" aria-label="装配体名称" style="width:168px;padding:4px 7px;font-size:11.5px;" />
+                </div>
+                <div id="mbBoardList" class="mb-board-list">
+                  <div class="empty" style="padding:18px 8px;">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+                    <p>点击「加载演示双板」快速体验，或从当前工程加入多块 PCB。</p>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;">
+                  <label class="mb-field">外壳风格
+                    <select id="mbStyle">
+                      <option value="box_rounded">圆角工业盒</option>
+                      <option value="handheld">掌机外壳</option>
+                      <option value="robot">双耳机器人</option>
+                      <option value="puck">圆饼摆件</option>
+                    </select>
+                  </label>
+                  <label class="mb-field">合盖紧固
+                    <select id="mbFastener">
+                      <option value="m2_insert">M2 热熔螺母</option>
+                      <option value="m3_screw">M3 螺丝柱</option>
+                      <option value="pin">卡扣定位销</option>
+                    </select>
+                  </label>
+                  <label class="mb-field">净空余量 (mm)
+                    <input type="number" id="mbMargin" value="1.0" min="0.2" max="10" step="0.2" />
+                  </label>
+                </div>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                  <input type="checkbox" id="mbAutoFixStandoff" checked />
+                  <span>生成外壳时若检测到板间冲突，自动放大到推荐标准铜柱</span>
+                </label>
+                <div class="mb-toolbar">
+                  <button type="button" class="btn" id="btnMbCheck">板间防撞体检</button>
+                  <button type="button" class="btn" id="btnMbApplyRecommended" disabled>采纳推荐铜柱</button>
+                  <button type="button" class="btn primary" id="btnMbGenerate">生成多板外壳</button>
+                </div>
+              </div>
+
+              <div class="surface" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="kpis">
+                  <div class="kpi"><div class="kpi-label">叠层门禁</div><div class="kpi-val" id="kpiMbStatus">待检测</div></div>
+                  <div class="kpi"><div class="kpi-label">最小净空</div><div class="kpi-val mono" id="kpiMbMinClr">--</div></div>
+                  <div class="kpi"><div class="kpi-label">推荐铜柱</div><div class="kpi-val mono" id="kpiMbRecStandoff">--</div></div>
+                  <div class="kpi"><div class="kpi-label">外壳干涉</div><div class="kpi-val mono" id="kpiMbInterf">--</div></div>
+                </div>
+
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div class="seg" role="group" aria-label="多板预览模式">
+                    <button type="button" data-mb-view="3d" aria-pressed="false">3D 交互</button>
+                    <button type="button" data-mb-view="exploded" aria-pressed="true">分层爆炸图</button>
+                    <button type="button" data-mb-view="preview" aria-pressed="false">2x2 工程图</button>
+                    <button type="button" data-mb-view="bom" aria-pressed="false">铜柱 BOM</button>
+                  </div>
+                  <button type="button" class="btn sm" id="btnZoomMb" disabled>放大查看</button>
+                </div>
+
+                <div class="stage" id="mbStage">
+                  <div class="empty">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+                    <p>运行「板间防撞体检」或「生成多板外壳」后，可在此检视 3D 分层叠板、爆炸图与铜柱 BOM。</p>
+                  </div>
+                </div>
+
+                <div id="mbBomWrap" class="mb-bom-wrap" hidden>
+                  <table class="mb-bom-table" aria-label="多板机械结构与铜柱 BOM">
+                    <thead>
+                      <tr><th>物料名称</th><th>类别</th><th>规格参数</th><th>数量</th><th>预估(g)</th><th>备注</th></tr>
+                    </thead>
+                    <tbody id="mbBomBody"></tbody>
+                  </table>
+                </div>
+
+                <ul class="issue-list" id="mbClashList"></ul>
+              </div>
+            </div>
+          </div>
+        </section>
         <section role="tabpanel" class="tabpanel" id="pane-dxf" aria-labelledby="tab-dxf" hidden>
           <div class="tabpanel-inner">
             <div class="pane-head">
@@ -2176,7 +2306,7 @@
       </div>
       <div class="status-line">
         <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
-        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.8.0</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.9.0</span>
       </div>
     </footer>
   </div>
@@ -2199,7 +2329,7 @@
   <script id="jigcraft-app">
   (() => {
     const BRIDGE_BASE = 'http://127.0.0.1:18765';
-    const EXT_VERSION = '0.8.0';
+    const EXT_VERSION = '0.9.0';
     let activeJobId = null;
     let activeJobEs = null;
     let activeJobPoll = null;
@@ -2432,7 +2562,12 @@
     async function runAsyncJob(kind, payload, onComplete) {
       stopActiveJobWatch();
       const submitted = await requestBridge('/api/jobs', 'POST', { kind, ...payload });
-      activeJobId = submitted.job_id;
+      activeJobId = (submitted && submitted.job && submitted.job.job_id) || (submitted && submitted.job_id) || null;
+      if (!activeJobId) {
+        updateJobBar(100, '提交失败');
+        setStatus('任务提交失败：未返回有效的 job_id', 'err');
+        return;
+      }
       activeJobStartMs = Date.now();
       updateJobBar(5, '任务已提交，正在排队…');
       activeJobTimer = setInterval(() => {
@@ -4165,41 +4300,18 @@
     const closeHistoryBtn = $('btnCloseHistory');
     const refreshHistoryBtn = $('btnRefreshHistory');
     if (drawer && openHistoryBtn) {
-      const scroller = drawer.querySelector('.Drawer-scroller');
-      const sheet = drawer.querySelector('.Drawer-sheet');
       const openDrawer = async () => {
-        drawer.showModal();
-        if (!CSS.supports('scroll-initial-target', 'nearest')) {
-          scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
-          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        }
-        scroller.scrollTo({ left: 0, behavior: 'auto' });
+        if (!drawer.open) drawer.showModal();
+        openHistoryBtn.setAttribute('aria-expanded', 'true');
         await loadHistoryList();
       };
       const closeDrawer = () => {
-        scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+        if (drawer.open) drawer.close();
+        openHistoryBtn.setAttribute('aria-expanded', 'false');
       };
-      if (!CSS.supports('animation-timeline: scroll()')) {
-        scroller.addEventListener('scroll', () => {
-          const ratio = 1 - scroller.scrollLeft / Math.max(1, sheet.offsetWidth);
-          drawer.style.setProperty('--drawer-backdrop', String(Math.max(0, Math.min(1, ratio))));
-        });
-      }
-      const visThreshold = 1 / Math.max(1, window.innerWidth);
-      const obs = new IntersectionObserver((entries) => {
-        const entry = entries.at(-1);
-        if (entry.intersectionRatio < visThreshold) {
-          drawer.close();
-          openHistoryBtn.setAttribute('aria-expanded', 'false');
-        }
-        if (entry.intersectionRatio === 1) {
-          openHistoryBtn.setAttribute('aria-expanded', 'true');
-        }
-      }, { root: drawer, threshold: [visThreshold, 1] });
-      obs.observe(sheet);
       openHistoryBtn.addEventListener('click', openDrawer);
       if (closeHistoryBtn) closeHistoryBtn.addEventListener('click', closeDrawer);
-      drawer.addEventListener('click', (ev) => { if (!sheet.contains(ev.target)) closeDrawer(); });
+      drawer.addEventListener('click', (ev) => { if (ev.target === drawer) closeDrawer(); });
       drawer.addEventListener('cancel', (ev) => { if (ev.cancelable) { ev.preventDefault(); closeDrawer(); } });
     }
 
@@ -4245,6 +4357,362 @@
       }
     }
     if (refreshHistoryBtn) refreshHistoryBtn.addEventListener('click', loadHistoryList);
+
+    /* v0.9.0: Multi-Board Stackup MVP */
+    const MB_PALETTE = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899'];
+    const mbState = {
+      boards: [],
+      lastReport: null,
+      viewerBundle: null,
+      assets: { exploded: '', preview: '' },
+      bomRows: [],
+      view: 'exploded',
+    };
+
+    function mbRenderBoards() {
+      const list = $('mbBoardList');
+      if (!list) return;
+      if (!mbState.boards.length) {
+        list.innerHTML = `<div class="empty" style="padding:18px 8px;"><p>点击「加载演示双板」快速体验，或从当前工程加入多块 PCB。</p></div>`;
+        return;
+      }
+      list.innerHTML = '';
+      mbState.boards.forEach((b, idx) => {
+        const card = document.createElement('div');
+        card.className = 'mb-board-card';
+        const dotCol = MB_PALETTE[idx % MB_PALETTE.length];
+        const mate = b.mate || { kind: 'auto_hole_match', standoff_mm: 8.0, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false };
+        const isFirst = idx === 0;
+        const sizeLabel = (b.dut_ir && b.dut_ir.outline)
+          ? `${Number(b.dut_ir.outline.width_mm).toFixed(0)}×${Number(b.dut_ir.outline.height_mm).toFixed(0)}mm`
+          : (b.snapshot && b.snapshot.project_name ? b.snapshot.project_name : 'PCB');
+        card.innerHTML = `
+          <div class="mb-board-head">
+            <span class="mb-board-title">
+              <span class="mb-layer-dot" style="background:${dotCol};"></span>
+              <span>${idx + 1}. ${escapeHtml(b.label || b.board_id)}</span>
+              <span class="mono" style="font-size:10.5px;opacity:.7;">(${escapeHtml(sizeLabel)})</span>
+            </span>
+            <span style="display:inline-flex;gap:4px;">
+              <button type="button" class="btn sm" data-mb-up="${idx}" ${isFirst ? 'disabled' : ''}>上移</button>
+              <button type="button" class="btn sm" data-mb-down="${idx}" ${idx === mbState.boards.length - 1 ? 'disabled' : ''}>下移</button>
+              <button type="button" class="btn sm" data-mb-del="${idx}">移除</button>
+            </span>
+          </div>
+          <div class="mb-board-grid">
+            <label class="mb-field">角色
+              <select data-mb-field="role" data-idx="${idx}">
+                <option value="main" ${b.role === 'main' ? 'selected' : ''}>主板</option>
+                <option value="daughter" ${b.role === 'daughter' ? 'selected' : ''}>扩展子板</option>
+                <option value="display_top" ${b.role === 'display_top' ? 'selected' : ''}>显示顶板</option>
+                <option value="power_bottom" ${b.role === 'power_bottom' ? 'selected' : ''}>电源底板</option>
+                <option value="sensor" ${b.role === 'sensor' ? 'selected' : ''}>传感小板</option>
+              </select>
+            </label>
+            <label class="mb-field">固定方式
+              <select data-mb-field="mount_target" data-idx="${idx}">
+                <option value="bottom_shell" ${b.mount_target === 'bottom_shell' ? 'selected' : ''}>锁底壳</option>
+                <option value="standoff_stack" ${b.mount_target === 'standoff_stack' ? 'selected' : ''}>铜柱/阶梯柱</option>
+                <option value="top_shell" ${b.mount_target === 'top_shell' ? 'selected' : ''}>锁上盖</option>
+              </select>
+            </label>
+            ${isFirst ? '' : `
+            <label class="mb-field">对齐方式
+              <select data-mb-mate="kind" data-idx="${idx}">
+                <option value="auto_hole_match" ${mate.kind === 'auto_hole_match' ? 'selected' : ''}>孔位自动配对</option>
+                <option value="center_offset" ${mate.kind === 'center_offset' ? 'selected' : ''}>中心偏移对齐</option>
+              </select>
+            </label>
+            <label class="mb-field">铜柱高(mm)
+              <input type="number" step="0.5" min="1" max="120" data-mb-mate="standoff_mm" data-idx="${idx}" value="${mate.standoff_mm ?? 8}" />
+            </label>
+            <label class="mb-field">ΔX / ΔY (mm)
+              <span style="display:flex;gap:3px;">
+                <input type="number" step="1" data-mb-mate="dx_mm" data-idx="${idx}" value="${mate.dx_mm ?? 0}" style="width:50%;" aria-label="X偏移" />
+                <input type="number" step="1" data-mb-mate="dy_mm" data-idx="${idx}" value="${mate.dy_mm ?? 0}" style="width:50%;" aria-label="Y偏移" />
+              </span>
+            </label>
+            <label class="mb-field">旋转(°)
+              <input type="number" step="90" data-mb-mate="rot_z_deg" data-idx="${idx}" value="${mate.rot_z_deg ?? 0}" />
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;padding-bottom:4px;cursor:pointer;">
+              <input type="checkbox" data-mb-mate="flip_180" data-idx="${idx}" ${mate.flip_180 ? 'checked' : ''} />翻转180°
+            </label>`}
+          </div>
+        `;
+        list.appendChild(card);
+      });
+
+      list.querySelectorAll('[data-mb-del]').forEach((el) => el.addEventListener('click', () => {
+        mbState.boards.splice(Number(el.dataset.mbDel), 1);
+        mbRenderBoards();
+      }));
+      list.querySelectorAll('[data-mb-up]').forEach((el) => el.addEventListener('click', () => {
+        const i = Number(el.dataset.mbUp);
+        if (i > 0) {
+          [mbState.boards[i - 1], mbState.boards[i]] = [mbState.boards[i], mbState.boards[i - 1]];
+          mbRenderBoards();
+        }
+      }));
+      list.querySelectorAll('[data-mb-down]').forEach((el) => el.addEventListener('click', () => {
+        const i = Number(el.dataset.mbDown);
+        if (i < mbState.boards.length - 1) {
+          [mbState.boards[i + 1], mbState.boards[i]] = [mbState.boards[i], mbState.boards[i + 1]];
+          mbRenderBoards();
+        }
+      }));
+      list.querySelectorAll('[data-mb-field]').forEach((el) => el.addEventListener('change', () => {
+        mbState.boards[Number(el.dataset.idx)][el.dataset.mbField] = el.value;
+      }));
+      list.querySelectorAll('[data-mb-mate]').forEach((el) => el.addEventListener('change', () => {
+        const b = mbState.boards[Number(el.dataset.idx)];
+        if (!b.mate) b.mate = { kind: 'auto_hole_match', standoff_mm: 8.0, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false };
+        const key = el.dataset.mbMate;
+        if (key === 'flip_180') b.mate[key] = el.checked;
+        else if (['standoff_mm', 'dx_mm', 'dy_mm', 'rot_z_deg'].includes(key)) b.mate[key] = Number(el.value || 0);
+        else b.mate[key] = el.value;
+      }));
+    }
+
+    function mbBuildPayload() {
+      return {
+        assembly_name: ($('mbAssemblyName') ? $('mbAssemblyName').value.trim() : '') || 'MultiBoard_Stack',
+        safety_margin_mm: Number(($('mbMargin') && $('mbMargin').value) || 1.0),
+        style: ($('mbStyle') && $('mbStyle').value) || 'box_rounded',
+        fastener_type: ($('mbFastener') && $('mbFastener').value) || 'm2_insert',
+        auto_fix_standoff: $('mbAutoFixStandoff') ? $('mbAutoFixStandoff').checked : false,
+        boards: mbState.boards.map((b, idx) => ({
+          board_id: b.board_id || `board_${idx}`,
+          label: b.label || b.board_id || `board_${idx}`,
+          role: b.role || (idx === 0 ? 'main' : 'daughter'),
+          mount_target: b.mount_target || (idx === 0 ? 'bottom_shell' : 'standoff_stack'),
+          ...(b.dut_ir ? { dut_ir: b.dut_ir } : { snapshot: b.snapshot }),
+          mate: idx === 0 ? null : {
+            ...(b.mate || { kind: 'auto_hole_match', standoff_mm: 8.0, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false }),
+            ref_board_id: (mbState.boards[idx - 1] && mbState.boards[idx - 1].board_id) || undefined,
+          },
+        })),
+      };
+    }
+
+    function mbRenderReport(rep, interfMm3) {
+      mbState.lastReport = rep;
+      const stEl = $('kpiMbStatus');
+      if (stEl) {
+        stEl.textContent = rep.ok ? 'PASS' : 'FAIL';
+        stEl.className = 'kpi-val ' + (rep.ok ? 'ok' : 'err');
+      }
+      const gaps = rep.layer_gaps || [];
+      if ($('kpiMbMinClr')) $('kpiMbMinClr').textContent = gaps.length ? `${Math.min(...gaps.map((g) => Number(g.min_clearance_mm))).toFixed(2)} mm` : '--';
+      const maxRec = gaps.length ? Math.max(...gaps.map((g) => Number(g.recommended_commercial_standoff_mm))) : null;
+      if ($('kpiMbRecStandoff')) $('kpiMbRecStandoff').textContent = maxRec != null ? `${maxRec.toFixed(0)} mm` : '--';
+      if ($('kpiMbInterf')) $('kpiMbInterf').textContent = interfMm3 != null ? `${Number(interfMm3).toFixed(4)} mm³` : '--';
+      if ($('btnMbApplyRecommended')) $('btnMbApplyRecommended').disabled = !gaps.some((g) => Number(g.min_clearance_mm) < 0);
+
+      const clList = $('mbClashList');
+      if (clList) {
+        clList.innerHTML = '';
+        const clashes = rep.clashes || [];
+        if (clashes.length) {
+          for (const c of clashes) {
+            const li = document.createElement('li');
+            li.className = 'issue-item error';
+            li.innerHTML = `<span class="badge error">碰撞</span><span>${escapeHtml(c.suggestion)} (余量 ${Number(c.clearance_mm).toFixed(2)}mm)</span>`;
+            clList.appendChild(li);
+          }
+        } else {
+          const li = document.createElement('li');
+          li.className = 'issue-item';
+          li.innerHTML = `<span class="badge ok">通过</span><span>${rep.board_count} 块 PCB 板间净空安全，共规划 ${(rep.standoffs || []).length} 根铜柱/支撑柱。</span>`;
+          clList.appendChild(li);
+        }
+        for (const w of (rep.warnings || [])) {
+          const li = document.createElement('li');
+          li.className = 'issue-item warning';
+          li.innerHTML = `<span class="badge warning">提示</span><span>${escapeHtml(w)}</span>`;
+          clList.appendChild(li);
+        }
+      }
+    }
+
+    function mbRenderBom() {
+      const body = $('mbBomBody');
+      if (!body) return;
+      body.innerHTML = '';
+      for (const r of (mbState.bomRows || [])) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${escapeHtml(r.item)}</td><td>${escapeHtml(r.category)}</td><td class="mono">${escapeHtml(r.spec)}</td><td class="mono">${escapeHtml(r.qty)}</td><td class="mono">${escapeHtml(r.est_mass_g)}</td><td>${escapeHtml(r.notes)}</td>`;
+        body.appendChild(tr);
+      }
+    }
+
+    function mbRefreshStage() {
+      const stage = $('mbStage');
+      const bomWrap = $('mbBomWrap');
+      const zoomBtn = $('btnZoomMb');
+      if (!stage) return;
+      document.querySelectorAll('[data-mb-view]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.mbView === mbState.view ? 'true' : 'false');
+      });
+      if (mbState.view === 'bom') {
+        stage.hidden = true;
+        if (bomWrap) bomWrap.hidden = false;
+        if (zoomBtn) zoomBtn.disabled = true;
+        mbRenderBom();
+        return;
+      }
+      stage.hidden = false;
+      if (bomWrap) bomWrap.hidden = true;
+      if (mbState.view === '3d' && mbState.viewerBundle) {
+        mountViewerBundle(stage, zoomBtn, mbState.viewerBundle, '多板叠层 3D 交互预览', mbState.assets.exploded);
+      } else {
+        const src = mbState.assets[mbState.view] || mbState.assets.exploded || mbState.assets.preview;
+        if (src) {
+          renderStageImage(stage, zoomBtn, src, mbState.view === 'preview' ? '多板 2x2 工程图' : '多板分层装配爆炸图');
+        }
+      }
+    }
+
+    document.querySelectorAll('[data-mb-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mbState.view = btn.dataset.mbView;
+        mbRefreshStage();
+      });
+    });
+
+    if ($('btnMbLoadDemo')) $('btnMbLoadDemo').addEventListener('click', () => runWithBusy($('btnMbLoadDemo'), '加载中...', async () => {
+      const data = await requestBridge('/api/multiboard/demo', 'GET');
+      mbState.boards = data.boards || [];
+      if ($('mbAssemblyName') && data.assembly_name) $('mbAssemblyName').value = data.assembly_name;
+      mbRenderBoards();
+      setStatus(`已加载演示双板 (${mbState.boards.length} 块 PCB)，可点击「板间防撞体检」或「生成多板外壳」。`, 'ok');
+    }));
+
+    if ($('btnMbAddCurrent')) $('btnMbAddCurrent').addEventListener('click', () => runWithBusy($('btnMbAddCurrent'), '采集中...', async () => {
+      const snap = await collectSnapshot();
+      const idx = mbState.boards.length;
+      mbState.boards.push({
+        board_id: `board_${idx}_${String(snap.project_name || 'pcb').replace(/[^\w-]/g, '_').slice(0, 18)}`,
+        label: snap.project_name || `PCB #${idx + 1}`,
+        role: idx === 0 ? 'main' : 'daughter',
+        mount_target: idx === 0 ? 'bottom_shell' : 'standoff_stack',
+        snapshot: snap,
+        mate: idx === 0 ? null : { kind: 'auto_hole_match', standoff_mm: 8.0, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false },
+      });
+      mbRenderBoards();
+      setStatus(`已将「${snap.project_name || '当前 PCB'}」加入叠层清单（共 ${mbState.boards.length} 块）。`, 'ok');
+    }));
+
+    if ($('btnMbScanProject')) $('btnMbScanProject').addEventListener('click', () => runWithBusy($('btnMbScanProject'), '扫描中...', async () => {
+      if (typeof eda === 'undefined' || !eda.dmt_Pcb || !eda.dmt_Pcb.getAllPcbsInfo) {
+        setStatus('请在嘉立创EDA专业版客户端内打开工程后使用「扫描工程全部 PCB」，或点击「导入快照 JSON / 加载演示双板」。', 'err');
+        return;
+      }
+      const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+      if (!pcbs || !pcbs.length) {
+        setStatus('当前工程未发现 PCB 文档。', 'err');
+        return;
+      }
+      let added = 0;
+      for (const info of pcbs) {
+        const uuid = info.uuid || info.pcbUuid;
+        if (uuid && eda.dmt_EditorControl && eda.dmt_EditorControl.openDocument) {
+          await eda.dmt_EditorControl.openDocument(uuid);
+          await new Promise((r) => setTimeout(r, 350));
+        }
+        const snap = await collectSnapshot();
+        const idx = mbState.boards.length;
+        mbState.boards.push({
+          board_id: `board_${idx}_${String(info.name || snap.project_name || 'pcb').replace(/[^\w-]/g, '_').slice(0, 18)}`,
+          label: info.name || snap.project_name || `PCB #${idx + 1}`,
+          role: idx === 0 ? 'main' : 'daughter',
+          mount_target: idx === 0 ? 'bottom_shell' : 'standoff_stack',
+          snapshot: snap,
+          mate: idx === 0 ? null : { kind: 'auto_hole_match', standoff_mm: 8.0, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false },
+        });
+        added += 1;
+      }
+      mbRenderBoards();
+      setStatus(`已扫描并加入工程内 ${added} 块 PCB。`, 'ok');
+    }));
+
+    if ($('btnMbImportJson') && $('mbFileInput')) {
+      $('btnMbImportJson').addEventListener('click', () => $('mbFileInput').click());
+      $('mbFileInput').addEventListener('change', async (ev) => {
+        const files = Array.from(ev.target.files || []);
+        for (const f of files) {
+          try {
+            const parsed = JSON.parse(await f.text());
+            const idx = mbState.boards.length;
+            const isIr = Boolean(parsed && parsed.outline);
+            mbState.boards.push({
+              board_id: `board_${idx}_${f.name.replace(/\.json$/i, '').replace(/[^\w-]/g, '_').slice(0, 18)}`,
+              label: parsed.project_name || f.name.replace(/\.json$/i, ''),
+              role: idx === 0 ? 'main' : 'daughter',
+              mount_target: idx === 0 ? 'bottom_shell' : 'standoff_stack',
+              ...(isIr ? { dut_ir: parsed } : { snapshot: parsed }),
+              mate: idx === 0 ? null : { kind: 'auto_hole_match', standoff_mm: 8.0, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false },
+            });
+          } catch (err) {
+            setStatus(`解析 ${f.name} 失败: ${err}`, 'err');
+          }
+        }
+        ev.target.value = '';
+        mbRenderBoards();
+        setStatus(`已导入 ${files.length} 个文件，当前叠层共 ${mbState.boards.length} 块板。`, 'ok');
+      });
+    }
+
+    if ($('btnMbCheck')) $('btnMbCheck').addEventListener('click', () => runWithBusy($('btnMbCheck'), '体检中...', async () => {
+      if (!mbState.boards.length) {
+        setStatus('请先加入至少 1 块 PCB（或点击「加载演示双板」）。', 'err');
+        return;
+      }
+      const data = await requestBridge('/api/multiboard/check', 'POST', mbBuildPayload());
+      mbRenderReport(data.report, null);
+      setStatus(data.ok ? '板间防撞体检通过：无器件碰撞。' : `检测到 ${(data.report.clashes || []).length} 处板间碰撞，可点击「采纳推荐铜柱」。`, data.ok ? 'ok' : 'err');
+    }));
+
+    if ($('btnMbApplyRecommended')) $('btnMbApplyRecommended').addEventListener('click', () => {
+      const rep = mbState.lastReport;
+      if (!rep || !rep.layer_gaps) return;
+      for (const lg of rep.layer_gaps) {
+        if (Number(lg.min_clearance_mm) < 0) {
+          const target = mbState.boards.find((b) => b.board_id === lg.upper_board_id);
+          if (target) {
+            if (!target.mate) target.mate = { kind: 'auto_hole_match', standoff_mm: lg.recommended_commercial_standoff_mm, dx_mm: 0, dy_mm: 0, rot_z_deg: 0, flip_180: false };
+            else target.mate.standoff_mm = lg.recommended_commercial_standoff_mm;
+          }
+        }
+      }
+      mbRenderBoards();
+      setStatus('已按推荐标准铜柱高度更新叠层参数，请重新点击「板间防撞体检」或「生成多板外壳」。', 'ok');
+    });
+
+    if ($('btnMbGenerate')) $('btnMbGenerate').addEventListener('click', () => runWithBusy($('btnMbGenerate'), '生成中...', async () => {
+      if (!mbState.boards.length) {
+        setStatus('请先加入至少 1 块 PCB（或点击「加载演示双板」）。', 'err');
+        return;
+      }
+      const payload = mbBuildPayload();
+      const applyResult = (data) => {
+        const res = data.result || {};
+        mbState.assets.exploded = data.exploded_view_png_b64 ? `data:image/png;base64,${data.exploded_view_png_b64}` : '';
+        mbState.assets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
+        mbState.viewerBundle = data.viewer_bundle || null;
+        mbState.bomRows = data.mechanical_bom_rows || res.mechanical_bom_rows || [];
+        if (res.stackup_report) mbRenderReport(res.stackup_report, res.total_interference_volume_mm3);
+        mbState.view = 'exploded';
+        mbRefreshStage();
+        setDeliverables(data.output_dir, data.files);
+        setStatus(`多板外壳生成完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉 ${Number(res.total_interference_volume_mm3 || 0).toFixed(4)} mm³`, data.ok ? 'ok' : 'err');
+      };
+      if (typeof runAsyncJob === 'function') {
+        await runAsyncJob('multiboard_shell', payload, applyResult);
+      } else {
+        applyResult(await requestBridge('/api/multiboard/generate', 'POST', payload));
+      }
+    }));
 
     bootWithHotReload();
   })();

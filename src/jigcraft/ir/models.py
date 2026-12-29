@@ -199,3 +199,121 @@ class ProbePlan(BaseModel):
     coverage_ratio: float
     min_inter_probe_distance_mm: float | None = None
     ok: bool
+
+
+# ---------------------------------------------------------------------------
+# v0.9.0 Multi-Board Stackup & Assembly IR (strictly additive)
+# ---------------------------------------------------------------------------
+
+
+class BoardPose(BaseModel):
+    """单块 PCB 在装配全局坐标系中的平行叠层位姿。"""
+
+    dx_mm: float = 0.0
+    dy_mm: float = 0.0
+    z_offset_mm: float = 0.0
+    rot_z_deg: float = 0.0
+    flip_180: bool = False  # 绕板子自身局部 X 轴翻转 180°，top/bottom 器件面互换
+
+
+class BoardMateRule(BaseModel):
+    """子板相对于参考板的对齐与支撑规则。"""
+
+    kind: Literal["auto_hole_match", "hole_align", "center_offset"] = "auto_hole_match"
+    ref_board_id: str | None = None
+    standoff_mm: float = Field(default=8.0, ge=0.5, le=120.0)
+    source_hole_ids: list[str] = Field(default_factory=list)
+    target_hole_ids: list[str] = Field(default_factory=list)
+    dx_mm: float = 0.0
+    dy_mm: float = 0.0
+    rot_z_deg: float = 0.0
+    flip_180: bool = False
+
+
+class BoardLayerSpec(BaseModel):
+    """多板装配中的单层 PCB 描述。"""
+
+    board_id: str = Field(..., min_length=1, max_length=64)
+    label: str = ""
+    role: Literal["main", "daughter", "display_top", "power_bottom", "sensor"] = "main"
+    mount_target: Literal["bottom_shell", "standoff_stack", "top_shell"] = "bottom_shell"
+    dut: DutIR
+    mate: BoardMateRule | None = None
+    pose: BoardPose | None = None
+
+
+class AssemblyIR(BaseModel):
+    """多板叠层装配标准化中间表示。"""
+
+    schema_version: str = "1.0.0"
+    assembly_name: str
+    boards: list[BoardLayerSpec] = Field(..., min_length=1)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class MatchedHolePair(BaseModel):
+    """两块板自动或手动配对成功的同轴安装孔。"""
+
+    lower_board_id: str
+    upper_board_id: str
+    lower_hole_id: str
+    upper_hole_id: str
+    x_mm: float
+    y_mm: float
+    diameter_mm: float
+
+
+class StandoffSpec(BaseModel):
+    """自动生成的铜柱/阶梯柱/上盖压柱规格。"""
+
+    kind: Literal["coaxial_brass_standoff", "stepped_floor_boss", "top_lid_boss"]
+    lower_board_id: str | None = None
+    upper_board_id: str
+    x_mm: float
+    y_mm: float
+    z_bot_mm: float
+    z_top_mm: float
+    length_mm: float
+    thread: Literal["M2", "M2.5", "M3"] = "M2.5"
+    outer_dia_mm: float = 5.0
+
+
+class InterBoardClash(BaseModel):
+    """板间器件或板体干涉记录。"""
+
+    lower_board_id: str
+    upper_board_id: str
+    lower_designator: str
+    upper_designator: str
+    overlap_volume_mm3: float
+    clearance_mm: float  # 负数表示实体穿透
+    required_standoff_mm: float
+    suggestion: str
+
+
+class LayerGapSummary(BaseModel):
+    """相邻两层板之间的净空与推荐铜柱摘要。"""
+
+    lower_board_id: str
+    upper_board_id: str
+    current_standoff_mm: float
+    min_clearance_mm: float
+    min_safe_standoff_mm: float
+    recommended_commercial_standoff_mm: float
+    matched_hole_count: int
+    alignment_mode_used: str
+
+
+class StackupCheckReport(BaseModel):
+    """多板叠层运动学对齐、防撞检测与铜柱选型报告。"""
+
+    ok: bool
+    assembly_name: str
+    board_count: int
+    resolved_poses: dict[str, BoardPose]
+    layer_gaps: list[LayerGapSummary] = Field(default_factory=list)
+    clashes: list[InterBoardClash] = Field(default_factory=list)
+    matched_holes: list[MatchedHolePair] = Field(default_factory=list)
+    standoffs: list[StandoffSpec] = Field(default_factory=list)
+    overall_bbox_mm: tuple[float, float, float, float, float, float]
+    warnings: list[str] = Field(default_factory=list)

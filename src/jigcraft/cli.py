@@ -960,6 +960,93 @@ def ai_codegen_cmd(
         sys.exit(2)
 
 
+@main.command("multiboard-check")
+@click.option("--board", "board_paths", multiple=True, required=True, type=click.Path(exists=True, dir_okay=False), help="按从下到上顺序传入多个 dut_ir.json 或快照 JSON")
+@click.option("--standoff", type=float, default=8.0, show_default=True, help="相邻板间铜柱高度 (mm)")
+@click.option("--safety-margin", type=float, default=1.0, show_default=True, help="安全净空余量 (mm)")
+@click.option("--assembly-name", default="MultiBoard_Assembly", show_default=True)
+def multiboard_check_cmd(board_paths: tuple[str, ...], standoff: float, safety_margin: float, assembly_name: str) -> None:
+    """检查多层叠板对齐、板间器件碰撞与推荐铜柱长度。"""
+    from jigcraft.cad.multiboard import check_stackup_clearance
+    from jigcraft.ir.models import AssemblyIR, BoardLayerSpec, BoardMateRule
+
+    layers: list[BoardLayerSpec] = []
+    for idx, bp in enumerate(board_paths):
+        p = Path(bp)
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        dut = DutIR.model_validate(raw) if "outline" in raw else extract_from_snapshot_json(p)
+        layers.append(
+            BoardLayerSpec(
+                board_id=p.stem or f"board_{idx}",
+                label=dut.project_name,
+                role="main" if idx == 0 else "daughter",
+                mount_target="bottom_shell" if idx == 0 else "standoff_stack",
+                dut=dut,
+                mate=None if idx == 0 else BoardMateRule(standoff_mm=standoff),
+            )
+        )
+    rep = check_stackup_clearance(AssemblyIR(assembly_name=assembly_name, boards=layers), safety_margin_mm=safety_margin)
+    click.echo(rep.model_dump_json(indent=2))
+    if not rep.ok:
+        sys.exit(2)
+
+
+@main.command("multiboard-shell")
+@click.option("--board", "board_paths", multiple=True, required=True, type=click.Path(exists=True, dir_okay=False), help="按从下到上顺序传入多个 dut_ir.json 或快照 JSON")
+@click.option("--standoff", type=float, default=8.0, show_default=True, help="默认板间铜柱高度 (mm)")
+@click.option("--mount-target", type=click.Choice(["standoff_stack", "top_shell"]), default="standoff_stack", show_default=True, help="上层板固定方式")
+@click.option("--style", type=click.Choice(["box_rounded", "handheld", "puck", "robot"]), default="box_rounded", show_default=True)
+@click.option("--fastener", type=click.Choice(["pin", "m2_insert", "m3_screw"]), default="m2_insert", show_default=True)
+@click.option("--auto-fix-standoff", is_flag=True, default=False, help="发现板间碰撞时自动放大铜柱至标准长度")
+@click.option("--assembly-name", default="MultiBoard_Assembly", show_default=True)
+@click.option("-o", "--output-dir", default="multiboard_out", show_default=True)
+def multiboard_shell_cmd(
+    board_paths: tuple[str, ...],
+    standoff: float,
+    mount_target: str,
+    style: str,
+    fastener: str,
+    auto_fix_standoff: bool,
+    assembly_name: str,
+    output_dir: str,
+) -> None:
+    """生成多板平行叠层/错位子板/上下盖分装水密外壳、爆炸图与铜柱 BOM。"""
+    from jigcraft.cad.multiboard import MultiBoardShellParams, generate_multiboard_enclosure
+    from jigcraft.ir.models import AssemblyIR, BoardLayerSpec, BoardMateRule
+
+    layers: list[BoardLayerSpec] = []
+    for idx, bp in enumerate(board_paths):
+        p = Path(bp)
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        dut = DutIR.model_validate(raw) if "outline" in raw else extract_from_snapshot_json(p)
+        layers.append(
+            BoardLayerSpec(
+                board_id=p.stem or f"board_{idx}",
+                label=dut.project_name,
+                role="main" if idx == 0 else ("display_top" if mount_target == "top_shell" else "daughter"),
+                mount_target="bottom_shell" if idx == 0 else mount_target,  # type: ignore[arg-type]
+                dut=dut,
+                mate=None if idx == 0 else BoardMateRule(standoff_mm=standoff),
+            )
+        )
+    res = generate_multiboard_enclosure(
+        AssemblyIR(assembly_name=assembly_name, boards=layers),
+        output_dir,
+        MultiBoardShellParams(
+            style=style,  # type: ignore[arg-type]
+            fastener_type=fastener,  # type: ignore[arg-type]
+            auto_fix_standoff=auto_fix_standoff,
+        ),
+    )
+    click.echo(
+        f"[multiboard-shell] ok={res.ok} boards={res.board_count} "
+        f"interf={res.total_interference_volume_mm3:.4f}mm3 "
+        f"exploded={res.exploded_view_png} bom={res.mechanical_bom_md}"
+    )
+    if not res.ok:
+        sys.exit(2)
+
+
 @main.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True, help="仅建议绑定本地环回地址")
 @click.option("--port", type=int, default=18765, show_default=True, help="本地 HTTP 桥接端口")

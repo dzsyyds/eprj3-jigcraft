@@ -8,7 +8,7 @@
  */
 import extensionConfig from '../extension.json' with { type: 'json' };
 
-const EXT_VERSION = '0.8.0';
+const EXT_VERSION = '0.9.0';
 const BRIDGE_REQ_HEADERS = {
 	'Content-Type': 'application/json',
 	'X-JigCraft-Ext-Version': EXT_VERSION,
@@ -176,7 +176,7 @@ export async function exportPcbSnapshot(): Promise<void> {
 export async function openWorkbench(): Promise<void> {
 	try {
 		await eda.sys_IFrame.openIFrame('/iframe/panel.html', 980, 720, 'jigcraft-panel', {
-			title: 'JigCraft 智治 v0.8.0 · 机电协同与自由定制工作台',
+			title: 'JigCraft 智治 v0.9.0 · 机电协同与多板叠层工作台',
 			maximizeButton: true,
 			minimizeButton: true,
 		});
@@ -368,7 +368,7 @@ export function about(): void {
 		[
 			`${extensionConfig.displayName} v${extensionConfig.version}`,
 			'赛道: 嘉立创EDA AI驱动硬件开发工具生态热身赛 (#嘉立创EDA AI生态热身赛)',
-			'能力栈: .eext 伴侣插件(v0.7.0 机械审计定位 + 单板/拼板 DFT 针床 + 离线 Three.js 3D 视口与干涉红区 + 0-DRC 测试底板 + DXF 同步 + build123d 受限沙箱自愈与两片式翻模) + CLI + 10-Tool MCP Server + 原生 .epcb2',
+			'能力栈: .eext 伴侣插件(v0.9.0 多板平行叠层/错位子板/上下盖分装与板间防撞铜柱 BOM + 机械审计定位 + 单板/拼板 DFT 针床 + 离线 Three.js 3D 视口 + 0-DRC 测试底板 + DXF 同步 + build123d 受限沙箱自愈与两片式翻模) + CLI + 14-Tool MCP Server + 原生 .epcb2',
 			`仓库: ${extensionConfig.homepage}`,
 		].join('\n'),
 		'关于 JigCraft 智治',
