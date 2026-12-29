@@ -67,13 +67,13 @@ def test_version_handshake_and_426_gate(tmp_path: Path) -> None:
         base = f"http://127.0.0.1:{port}"
         with urllib.request.urlopen(f"{base}/ui/meta", timeout=5) as resp:
             meta = json.loads(resp.read().decode("utf-8"))
-        assert meta["bridge_version"] == "0.9.0"
+        assert meta["bridge_version"] == "0.9.1"
         assert meta["api_version"] == 2
         assert meta["min_extension_version"] == "0.7.1"
 
         with urllib.request.urlopen(f"{base}/health", timeout=5) as resp:
             h = json.loads(resp.read().decode("utf-8"))
-        assert h["version"] == "0.9.0"
+        assert h["version"] == "0.9.1"
         assert h["api_version"] == 2
 
         # 旧版 0.3.0 请求必须返回 426 UPGRADE_REQUIRED

@@ -8,6 +8,8 @@ import json
 import os
 import re
 import secrets
+import subprocess
+import sys
 import tempfile
 import threading
 from collections import OrderedDict
@@ -37,7 +39,18 @@ from jigcraft.eda.dxf_sync import prepare_dxf_clone_args, sync_dxf_to_lceda
 from jigcraft.eda.extractor import apply_component_overrides, extract_from_snapshot_json
 from jigcraft.eda.lceda_client import LcedaClient, LcedaCliError
 from jigcraft.eda.native_shell import export_native_shell_epcb2
-from jigcraft.ir.models import AssemblyIR, BoardLayerSpec, BoardMateRule, BoardPose, ComponentOverride, DutIR
+from jigcraft.ir.models import (
+    AssemblyIR,
+    BoardLayerSpec,
+    BoardMateRule,
+    BoardOutline,
+    BoardPose,
+    ComponentOverride,
+    ComponentRecord,
+    DutIR,
+    MountingHole,
+    PadRecord,
+)
 from jigcraft.job_manager import JobManager
 from jigcraft.report.html_report import generate_html_report
 from jigcraft.report.test_script_gen import export_pinout_json, generate_test_script
@@ -45,7 +58,7 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.9.0"
+BRIDGE_VERSION = "0.9.1"
 API_VERSION = 2
 MIN_EXTENSION_VERSION = "0.7.1"
 _ENDPOINTS = [
@@ -53,6 +66,8 @@ _ENDPOINTS = [
     "/ui",
     "/ui/meta",
     "/ui/viewer3d.js",
+    "/api/demo-board",
+    "/api/open-dir",
     "/api/viewer-mesh",
     "/api/inspect",
     "/api/audit",
@@ -286,7 +301,21 @@ _MAX_UPLOAD_BYTES = 30 * 1024 * 1024
 _ARTIFACT_EXTS = {".stl", ".step", ".stp", ".epcb2", ".svg", ".png", ".json", ".py", ".html", ".3mf", ".csv", ".md", ".zip"}
 
 
+class _HttpError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
 def _snapshot_to_dut(snapshot: dict[str, Any]) -> DutIR:
+    if (
+        isinstance(snapshot, dict)
+        and "outline" in snapshot
+        and "project_name" in snapshot
+        and isinstance(snapshot.get("outline"), dict)
+    ):
+        return DutIR.model_validate(snapshot)
     with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as tf:
         json.dump(snapshot, tf, ensure_ascii=False)
         tmp_path = Path(tf.name)
@@ -294,6 +323,558 @@ def _snapshot_to_dut(snapshot: dict[str, Any]) -> DutIR:
         return extract_from_snapshot_json(tmp_path)
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def _build_demo_single_board() -> DutIR:
+    """构建开箱即用的单板演示 DutIR（供独立浏览器预览模式体验全模块）。"""
+    tp_specs = [
+        ("TP1", "VCC", 14.0, 12.0),
+        ("TP2", "GND", 22.0, 12.0),
+        ("TP3", "TX", 30.0, 12.0),
+        ("TP4", "RX", 38.0, 12.0),
+        ("TP5", "SWDIO", 46.0, 12.0),
+        ("TP6", "SWCLK", 50.0, 20.0),
+    ]
+    pads = [
+        PadRecord(
+            primitive_id=f"pad_{name.lower()}",
+            designator=name,
+            pad_number="1",
+            net=net,
+            layer_id=2,
+            side="bottom",
+            x_mm=x,
+            y_mm=y,
+            width_mm=1.6,
+            height_mm=1.6,
+            shape="ELLIPSE",
+            hole_diameter_mm=0.0,
+            plated=True,
+            pad_type=1,
+            is_exposed_bottom=True,
+        )
+        for name, net, x, y in tp_specs
+    ]
+    nets = {net: [f"pad_{name.lower()}"] for name, net, _, _ in tp_specs}
+    return DutIR(
+        project_name="Demo_MainBoard",
+        source_mode="synthetic",
+        outline=BoardOutline(
+            points_mm=[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)],
+            bbox_mm=(0.0, 0.0, 60.0, 40.0),
+            width_mm=60.0,
+            height_mm=40.0,
+            thickness_mm=1.6,
+        ),
+        mounting_holes=[
+            MountingHole(id="H1", x_mm=4.0, y_mm=4.0, diameter_mm=3.2),
+            MountingHole(id="H2", x_mm=56.0, y_mm=4.0, diameter_mm=3.2),
+            MountingHole(id="H3", x_mm=56.0, y_mm=36.0, diameter_mm=3.2),
+            MountingHole(id="H4", x_mm=4.0, y_mm=36.0, diameter_mm=3.2),
+        ],
+        components=[
+            ComponentRecord(
+                primitive_id="c_u1",
+                designator="U1",
+                name="MCU_ESP32",
+                footprint="QFN-48",
+                side="top",
+                x_mm=30.0,
+                y_mm=20.0,
+                bbox_mm=(23.0, 13.0, 37.0, 27.0),
+                height_mm=3.2,
+                height_source="package_table",
+            ),
+            ComponentRecord(
+                primitive_id="c_cap1",
+                designator="C1",
+                name="CAP_ELEC_470uF",
+                footprint="CAP-AE-8x10",
+                side="top",
+                x_mm=16.0,
+                y_mm=26.0,
+                bbox_mm=(12.0, 22.0, 20.0, 30.0),
+                height_mm=6.2,
+                height_source="package_table",
+            ),
+            ComponentRecord(
+                primitive_id="c_usb1",
+                designator="J1",
+                name="USB-C",
+                footprint="USB-C-16P",
+                side="top",
+                x_mm=2.5,
+                y_mm=20.0,
+                bbox_mm=(0.0, 15.5, 6.5, 24.5),
+                height_mm=3.3,
+                height_source="package_table",
+            ),
+            ComponentRecord(
+                primitive_id="c_led1",
+                designator="D1",
+                name="LED_STATUS",
+                footprint="LED-0805",
+                side="top",
+                x_mm=50.0,
+                y_mm=20.0,
+                bbox_mm=(48.5, 19.0, 51.5, 21.0),
+                height_mm=1.1,
+                height_source="package_table",
+            ),
+        ],
+        pads=pads,
+        nets=nets,
+    )
+
+
+def _exec_plan_jig(
+    dut: DutIR,
+    board: dict[str, Any],
+    data: dict[str, Any],
+    out_dir: Path,
+    *,
+    progress_cb: Any = None,
+) -> dict[str, Any]:
+    raw_nets = data.get("nets")
+    if isinstance(raw_nets, str):
+        net_list = [n.strip() for n in raw_nets.split(",") if n.strip()] or None
+    elif isinstance(raw_nets, list):
+        net_list = [str(n).strip() for n in raw_nets if str(n).strip()] or None
+    else:
+        net_list = None
+    probe_type = str(data.get("probe_type", "P75")).upper()
+    if probe_type not in {"P100", "P75", "P50"}:
+        probe_type = "P75"
+    allow_vias = bool(data.get("allow_vias", False))
+    allow_downgrade = bool(data.get("allow_downgrade", True))
+    gen_3d = bool(data.get("generate_3d", False))
+    enclosure_mode = bool(data.get("enclosure_mode", False))
+    build_report = bool(data.get("build_report", True))
+    margin_mm = float(data.get("margin_mm", 8.0))
+
+    if progress_cb:
+        progress_cb("plan_probes", 25, "正在规划探针阵列与镜像 SVG…")
+    probe_plan = plan_probes(
+        dut,
+        target_nets=net_list,
+        probe_type=probe_type,  # type: ignore[arg-type]
+        allow_vias=allow_vias,
+        allow_downgrade=allow_downgrade,
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "dut_ir.json").write_text(dut.model_dump_json(indent=2), encoding="utf-8")
+    (out_dir / "probe_plan.json").write_text(probe_plan.model_dump_json(indent=2), encoding="utf-8")
+    svg_path = out_dir / "overlay_verify.svg"
+    render_overlay_svg(dut, probe_plan, svg_path)
+
+    cad_res = None
+    intf_res = None
+    preview_png_path: Path | None = None
+    interference_mm3: float | None = None
+    viewer_bundle: dict[str, Any] | None = None
+    if gen_3d:
+        if progress_cb:
+            progress_cb("build_jig", 55, "正在生成 3D 针床与干涉核验…")
+        cad_dir = out_dir / "cad_out"
+        params = JigParams(margin_mm=margin_mm, enclosure_mode=enclosure_mode)
+        cad_res = export_cad_outputs(dut, probe_plan, cad_dir, params)
+        preview_png_path = cad_dir / "preview_views.png"
+        intf_res = check_interference(
+            dut,
+            probe_plan,
+            cad_res,
+            params=params,
+            render_png_path=preview_png_path,
+        )
+        export_solidworks_bundle(dut, probe_plan, cad_res, cad_dir, params)
+        (cad_dir / "cad_build.json").write_text(cad_res.model_dump_json(indent=2), encoding="utf-8")
+        (cad_dir / "interference_report.json").write_text(
+            intf_res.model_dump_json(indent=2), encoding="utf-8"
+        )
+        interference_mm3 = float(intf_res.total_interference_volume_mm3)
+        viewer_bundle = _register_viewer_bundle(
+            dut,
+            cad_dir,
+            [
+                ("bottom", "下托盘/底壳", "#38bdf8", -1.0, cad_res.tray_stl),
+                ("top", "上压盖/上壳", "#f59e0b", 1.0, cad_res.lid_stl),
+            ],
+        )
+
+    if build_report:
+        if progress_cb:
+            progress_cb("report", 85, "正在输出测试脚本与 HTML 报告…")
+        pinout = export_pinout_json(probe_plan, out_dir / "pinout.json")
+        generate_test_script(dut, probe_plan, out_dir / "test_runner.py")
+        generate_html_report(
+            dut,
+            probe_plan,
+            out_dir / "report.html",
+            cad_result=cad_res,
+            interference_report=intf_res,
+            overlay_svg_path=svg_path,
+            preview_png_path=preview_png_path,
+            pinout_data=pinout,
+        )
+    if progress_cb:
+        progress_cb("done", 100, "单板针床规划完成")
+    return {
+        "ok": bool(probe_plan.ok and (intf_res.ok if intf_res is not None else True)),
+        "kind": "plan_jig",
+        "project_name": dut.project_name,
+        "board": board,
+        "output_dir": str(out_dir.resolve()),
+        "probe_count": len(probe_plan.probes),
+        "target_net_count": len(probe_plan.target_nets),
+        "coverage_ratio": round(float(probe_plan.coverage_ratio), 4),
+        "alignment_strategy": probe_plan.alignment_strategy,
+        "issues": [iss.model_dump() for iss in probe_plan.issues],
+        "overlay_svg_b64": _file_to_b64(svg_path),
+        "preview_png": str(preview_png_path.resolve()) if preview_png_path and preview_png_path.exists() else None,
+        "preview_png_b64": _file_to_b64(preview_png_path),
+        "interference_mm3": interference_mm3,
+        "viewer_bundle": viewer_bundle,
+        "files": _collect_artifact_files(out_dir),
+    }
+
+
+def _exec_gen_form(
+    dut: DutIR,
+    board: dict[str, Any],
+    data: dict[str, Any],
+    out_dir: Path,
+    *,
+    progress_cb: Any = None,
+    cancel_ev: Any = None,
+) -> dict[str, Any]:
+    custom_recipe_obj = None
+    raw_recipe = data.get("custom_recipe")
+    if isinstance(raw_recipe, dict):
+        try:
+            custom_recipe_obj = CustomShellRecipe.model_validate(raw_recipe)
+        except Exception as exc:
+            raise _HttpError(400, f"invalid custom_recipe: {exc}") from exc
+    try:
+        params = FormShellParams(
+            style=str(data.get("style", "robot")).lower(),  # type: ignore[arg-type]
+            custom_recipe=custom_recipe_obj,
+            wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
+            clearance_mm=float(data.get("clearance_mm", 0.6)),
+            led_windows=bool(data.get("led_windows", True)),
+            generate_mold=bool(data.get("mold", False)),
+            mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
+            mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
+            mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
+            allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
+            optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+            fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+            vent_grille=bool(data.get("vent_grille", False)),
+            auto_parting_z=bool(data.get("auto_parting_z", False)),
+            export_hybrid_step=bool(data.get("export_hybrid_step", False)),
+            vent_grille_pro=bool(data.get("vent_grille_pro", False)),
+            vent_pattern=str(data.get("vent_pattern", "louver")).lower(),  # type: ignore[arg-type]
+            led_light_tubes=bool(data.get("led_light_tubes", False)),
+            top_engrave_text=str(data.get("top_engrave_text") or ""),
+            battery_door=bool(data.get("battery_door", False)),
+            oring_seal_groove=bool(data.get("oring_seal_groove", False)),
+            oring_cs_mm=float(data.get("oring_cs_mm", 1.5)),
+            oring_compression_pct=float(data.get("oring_compression_pct", 20.0)),
+        )
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise _HttpError(400, f"invalid parameters: {exc}") from exc
+
+    res = generate_form_enclosure(
+        dut, out_dir, params, progress_cb=progress_cb, cancel_event=cancel_ev
+    )
+    form_specs: list[tuple[str, str, str, float, str | Path | None]] = [
+        ("bottom", "下壳", "#38bdf8", -1.0, res.bottom_shell_stl),
+        ("top", "上壳", "#f59e0b", 1.0, res.top_shell_stl),
+    ]
+    if res.mold is not None:
+        form_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, res.mold.mold_bottom_stl))
+        form_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, res.mold.mold_top_stl))
+    viewer_bundle = _register_viewer_bundle(dut, out_dir, form_specs)
+    return {
+        "ok": res.ok,
+        "kind": "gen_form",
+        "project_name": dut.project_name,
+        "style_or_mesh": res.style_or_mesh,
+        "board": board,
+        "output_dir": str(out_dir.resolve()),
+        "preview_png": res.preview_png,
+        "preview_png_b64": _file_to_b64(res.preview_png),
+        "draft_heatmap_png": res.draft_heatmap_png,
+        "draft_heatmap_b64": _file_to_b64(res.draft_heatmap_png),
+        "draft_report": res.draft_report,
+        "assembly_step": res.assembly_step,
+        "interference_mm3": res.total_interference_volume_mm3,
+        "warnings": res.warnings,
+        "dfam_orientations": res.dfam_orientations,
+        "exploded_view_png": res.exploded_view_png,
+        "mechanical_bom_md": res.mechanical_bom_md,
+        "mechanical_bom_csv": res.mechanical_bom_csv,
+        "feature_meta": res.feature_meta,
+        "boolean_engine": res.boolean_engine,
+        "viewer_bundle": viewer_bundle,
+        "files": _collect_artifact_files(out_dir),
+    }
+
+
+def _exec_ai_shell(
+    dut: DutIR,
+    board: dict[str, Any],
+    data: dict[str, Any],
+    out_dir: Path,
+    *,
+    progress_cb: Any = None,
+    cancel_ev: Any = None,
+) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    provider = str(data.get("provider", "replay")).lower()
+    mesh_path_raw = data.get("mesh_path")
+    mesh_path_final: str | None = None
+    image_path_final: str | None = None
+
+    mesh_b64 = data.get("mesh_file_b64")
+    if not mesh_b64 and mesh_path_raw:
+        raise _HttpError(
+            400,
+            "server-side mesh_path is disabled on bridge API; upload mesh via mesh_file_b64",
+        )
+    if provider == "file" and not mesh_b64:
+        raise _HttpError(400, "provider='file' requires mesh_file_b64 upload")
+    if mesh_b64:
+        raw_name = str(data.get("mesh_filename") or "uploaded.glb")
+        suffix = Path(raw_name).suffix.lower()
+        if suffix not in _ALLOWED_MESH_EXTS:
+            raise _HttpError(400, f"unsupported mesh extension: {suffix}")
+        try:
+            raw_bytes = base64.b64decode(str(mesh_b64), validate=False)
+        except Exception as exc:
+            raise _HttpError(400, f"invalid mesh base64: {exc}") from exc
+        if len(raw_bytes) > _MAX_UPLOAD_BYTES:
+            raise _HttpError(413, "mesh file exceeds 30MB limit")
+        safe_name = f"upload_{_safe_stem(Path(raw_name).stem)}{suffix}"
+        upload_path = out_dir / safe_name
+        upload_path.write_bytes(raw_bytes)
+        mesh_path_final = str(upload_path.resolve())
+        provider = "file"
+
+    img_b64 = data.get("image_b64")
+    if img_b64:
+        raw_img_name = str(data.get("image_filename") or "concept.png")
+        img_suffix = Path(raw_img_name).suffix.lower()
+        if img_suffix in _ALLOWED_IMG_EXTS:
+            try:
+                img_bytes = base64.b64decode(str(img_b64), validate=False)
+                if len(img_bytes) <= _MAX_UPLOAD_BYTES:
+                    img_path = out_dir / f"concept_{_safe_stem(Path(raw_img_name).stem)}{img_suffix}"
+                    img_path.write_bytes(img_bytes)
+                    image_path_final = str(img_path.resolve())
+            except Exception:
+                pass
+
+    try:
+        raw_scale = data.get("scale")
+        scale_val = float(raw_scale) if raw_scale not in (None, "", 0, "0") else None
+        endpoint_raw = data.get("endpoint_url")
+        req = MeshGenerationRequest(
+            provider=provider,  # type: ignore[arg-type]
+            prompt=str(data.get("prompt") or "极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽"),
+            image_path=image_path_final,
+            mesh_path=mesh_path_final,
+            endpoint_url=str(endpoint_raw).strip() if endpoint_raw else None,
+            allow_private_endpoint=(os.environ.get("JIGCRAFT_ALLOW_PRIVATE_ENDPOINTS", "").strip() == "1"),
+            up_axis="z" if str(data.get("up_axis", "y")).lower() == "z" else "y",
+            export_step=bool(data.get("export_step", False)),
+        )
+        params = FormShellParams(
+            auto_repair_mesh=bool(data.get("auto_repair_mesh", True)),
+            wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
+            clearance_mm=float(data.get("clearance_mm", 0.6)),
+            scale=scale_val,
+            mesh_rotate_z_deg=float(data.get("rotate_z_deg", 0.0)),
+            generate_mold=bool(data.get("mold", False)),
+            mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
+            mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
+            mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
+            fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+            vent_grille=bool(data.get("vent_grille", False)),
+            auto_parting_z=bool(data.get("auto_parting_z", True)),
+            export_hybrid_step=bool(data.get("export_hybrid_step", False)),
+            allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
+            optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+        )
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise _HttpError(400, f"invalid parameters: {exc}") from exc
+
+    res = run_ai_prompt_to_enclosure(
+        dut, out_dir, req, params, progress_cb=progress_cb, cancel_event=cancel_ev
+    )
+    mg = res.mesh_generation
+    fr = res.form_result
+    ai_specs: list[tuple[str, str, str, float, str | Path | None]] = [
+        ("bottom", "下壳", "#38bdf8", -1.0, fr.bottom_shell_stl),
+        ("top", "上壳", "#f59e0b", 1.0, fr.top_shell_stl),
+    ]
+    if fr.mold is not None:
+        ai_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, fr.mold.mold_bottom_stl))
+        ai_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, fr.mold.mold_top_stl))
+    viewer_bundle = _register_viewer_bundle(dut, out_dir, ai_specs)
+    return {
+        "ok": fr.ok,
+        "kind": "ai_shell",
+        "project_name": dut.project_name,
+        "board": board,
+        "provider": mg.provider,
+        "raw_watertight": mg.watertight_raw,
+        "faces_raw": mg.faces_raw,
+        "vertices_raw": mg.vertices_raw,
+        "interference_mm3": fr.total_interference_volume_mm3,
+        "boolean_engine": fr.boolean_engine,
+        "preview_png": fr.preview_png,
+        "preview_png_b64": _file_to_b64(fr.preview_png),
+        "exploded_view_png": fr.exploded_view_png,
+        "mechanical_bom_csv": fr.mechanical_bom_csv,
+        "mechanical_bom_md": fr.mechanical_bom_md,
+        "draft_heatmap_b64": _file_to_b64(fr.draft_heatmap_png),
+        "draft_report": fr.draft_report,
+        "assembly_step": fr.assembly_step,
+        "output_dir": str(out_dir.resolve()),
+        "warnings": fr.warnings,
+        "viewer_bundle": viewer_bundle,
+        "files": _collect_artifact_files(out_dir),
+    }
+
+
+def _exec_ai_codegen(
+    dut: DutIR,
+    board: dict[str, Any],
+    data: dict[str, Any],
+    out_dir: Path,
+    *,
+    progress_cb: Any = None,
+    cancel_ev: Any = None,
+    process_reg: Any = None,
+    process_unreg: Any = None,
+    initial_code_override: str | None = None,
+) -> dict[str, Any]:
+    mode = str(data.get("mode", "prompt")).lower()
+    prompt = str(data.get("prompt") or "圆角工业盒，带顶部视窗")
+    raw_code = data.get("code")
+    initial_code = (
+        initial_code_override
+        if initial_code_override is not None
+        else (str(raw_code) if mode == "code" and raw_code is not None else None)
+    )
+    graft_outer = bool(data.get("graft_outer", False))
+    try:
+        max_attempts = max(1, min(5, int(data.get("max_attempts", 3) or 3)))
+        timeout_sec = max(5.0, min(60.0, float(data.get("timeout_sec", 30.0) or 30.0)))
+        simulate_clash = bool(data.get("simulate_clash", False))
+        fp = FormShellParams(
+            wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
+            clearance_mm=float(data.get("clearance_mm", 0.6)),
+            fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
+            vent_grille=bool(data.get("vent_grille", False)),
+            vent_grille_pro=bool(data.get("vent_grille_pro", False)),
+            led_windows=bool(data.get("led_windows", True)),
+            led_light_tubes=bool(data.get("led_light_tubes", False)),
+            battery_door=bool(data.get("battery_door", False)),
+            oring_seal_groove=bool(data.get("oring_seal_groove", False)),
+            generate_mold=bool(data.get("mold", False)),
+            mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
+            mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
+            optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
+        )
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise _HttpError(400, f"invalid parameters: {exc}") from exc
+
+    loop_res = run_self_healing_codegen(
+        dut,
+        out_dir,
+        prompt=prompt,
+        initial_code=initial_code,
+        preset=(str(data.get("preset") or "").strip() or None),
+        enable_vision_reflection=bool(data.get("enable_vision_reflection", False)),
+        graft_outer=graft_outer,
+        max_attempts=max_attempts,
+        timeout_sec=timeout_sec,
+        simulate_clash=simulate_clash,
+        form_params=fp,
+        cancel_event=cancel_ev,
+        progress_cb=progress_cb,
+        process_reg=process_reg,
+        process_unreg=process_unreg,
+    )
+
+    attempt_payloads: list[dict[str, Any]] = []
+    for att in loop_res.attempts:
+        specs: list[tuple[Any, ...]] = []
+        if att.bottom_shell_stl:
+            specs.append(("bottom", "下壳", "#38bdf8", -1.0, att.bottom_shell_stl))
+        if att.top_shell_stl:
+            specs.append(("top", "上壳", "#f59e0b", 1.0, att.top_shell_stl))
+        if not specs and att.result_stl:
+            specs.append(("result", "实体", "#38bdf8", 0.0, att.result_stl))
+        if not specs and att.outer_solid_stl:
+            specs.append(("outer", "外廓", "#38bdf8", 0.0, att.outer_solid_stl, 0.72, False))
+        if att.mold_bottom_stl:
+            specs.append(("mold_bottom", "下模具", "#64748b", -1.6, att.mold_bottom_stl))
+        if att.mold_top_stl:
+            specs.append(("mold_top", "上模具", "#94a3b8", 1.6, att.mold_top_stl, 0.72, False))
+        if att.clash_overlay_stl:
+            specs.append(("clash", "干涉红区", "#ef4444", 0.0, att.clash_overlay_stl, 0.78, True))
+
+        att_dir = out_dir / f"attempt_{att.attempt_index}"
+        att_bundle = _register_viewer_bundle(dut, att_dir if att_dir.exists() else out_dir, specs) if specs else None
+        attempt_payloads.append(
+            {
+                "attempt_index": att.attempt_index,
+                "ok": att.ok,
+                "stage_failed": att.stage_failed,
+                "output_mode": att.output_mode,
+                "source": att.source,
+                "brep_valid": att.brep_valid,
+                "watertight": att.watertight,
+                "single_body": att.single_body,
+                "interference_mm3": att.interference_mm3,
+                "total_volume_mm3": att.total_volume_mm3,
+                "interference_delta_mm3": att.interference_delta_mm3,
+                "volume_delta_mm3": att.volume_delta_mm3,
+                "elapsed_ms": att.elapsed_ms,
+                "extents_mm": att.extents_mm,
+                "has_clash_overlay": bool(att.clash_overlay_stl),
+                "clashes": [c.model_dump() for c in att.clashes],
+                "diagnostics": att.diagnostics,
+                "code": att.code,
+                "code_diff_unified": att.code_diff_unified,
+                "code_diff_lines": [d.model_dump() for d in att.code_diff_lines],
+                "preview_png": att.preview_png,
+                "preview_png_b64": _file_to_b64(att.preview_png),
+                "draft_heatmap_b64": _file_to_b64(att.draft_heatmap_png),
+                "viewer_bundle": att_bundle,
+            }
+        )
+
+    final_payload = attempt_payloads[-1] if attempt_payloads else {}
+    return {
+        "ok": loop_res.ok,
+        "kind": "ai_codegen",
+        "project_name": dut.project_name,
+        "board": board,
+        "source": loop_res.source,
+        "graft_outer": loop_res.graft_outer,
+        "final_attempt_index": loop_res.final_attempt_index,
+        "final_code": loop_res.final_code,
+        "attempts": attempt_payloads,
+        "preview_png": final_payload.get("preview_png"),
+        "preview_png_b64": final_payload.get("preview_png_b64", ""),
+        "draft_heatmap_b64": final_payload.get("draft_heatmap_b64", ""),
+        "viewer_bundle": final_payload.get("viewer_bundle"),
+        "output_dir": str(out_dir.resolve()),
+        "files": _collect_artifact_files(out_dir),
+    }
 
 
 def _safe_stem(name: str) -> str:
@@ -637,6 +1218,10 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 {"ok": True, "project": project_key, "overrides": self._load_overrides(project_key) if project_key else []},
             )
             return
+        if path_only == "/api/demo-board":
+            demo_dut = _build_demo_single_board()
+            self._send_json(200, {"ok": True, "dut_ir": demo_dut.model_dump(), "board": _dut_telemetry(demo_dut)})
+            return
         if path_only == "/api/multiboard/demo":
             self._send_json(200, {"ok": True, **build_demo_multiboard_payload()})
             return
@@ -821,6 +1406,37 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "project": project_key, "overrides": saved})
             return
 
+        if self.path == "/api/open-dir":
+            raw_path = str((data or {}).get("path") or "").strip() if isinstance(data, dict) else ""
+            if not raw_path:
+                self._send_json(400, {"ok": False, "error": "missing path"})
+                return
+            root = self._base_out_root().resolve()
+            target = Path(raw_path).resolve()
+            if target != root and root not in target.parents:
+                self._send_json(403, {"ok": False, "error": "path outside bridge output directory"})
+                return
+            if not target.exists():
+                self._send_json(404, {"ok": False, "error": "path not found"})
+                return
+            if target.is_file():
+                target = target.parent
+            if os.environ.get("JIGCRAFT_DISABLE_OS_OPEN", "").strip() == "1":
+                self._send_json(200, {"ok": True, "opened": str(target), "dry_run": True})
+                return
+            try:
+                if sys.platform == "win32":
+                    os.startfile(str(target))  # type: ignore[attr-defined]
+                elif sys.platform == "darwin":
+                    subprocess.Popen(["open", str(target)])
+                else:
+                    subprocess.Popen(["xdg-open", str(target)])
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"open-dir failed: {exc}"})
+                return
+            self._send_json(200, {"ok": True, "opened": str(target)})
+            return
+
         if self.path == "/api/export-carrier-fab":
             stem = _safe_stem(str((data or {}).get("stem") or "carrier_pcb"))
             carrier_uuid = (data or {}).get("carrier_pcb_uuid")
@@ -989,6 +1605,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             out_dir_job = self._resolve_out_dir(data, dut_job, f"job_{kind}")
             job_data = dict(data)
 
+            board_job = _dut_telemetry(dut_job)
+
             def _worker(
                 _jid: str,
                 cancel_ev: threading.Event,
@@ -997,159 +1615,25 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 unreg_proc: Any,
             ) -> dict[str, Any]:
                 if kind == "gen_form":
-                    fp_j = FormShellParams(
-                        style=str(job_data.get("style", "robot")).lower(),  # type: ignore[arg-type]
-                        wall_thickness_mm=float(job_data.get("wall_thickness_mm", 2.2)),
-                        clearance_mm=float(job_data.get("clearance_mm", 0.6)),
-                        led_windows=bool(job_data.get("led_windows", True)),
-                        generate_mold=bool(job_data.get("mold", False)),
-                        fastener_type=str(job_data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                        vent_grille=bool(job_data.get("vent_grille", False)),
-                        vent_grille_pro=bool(job_data.get("vent_grille_pro", False)),
-                        vent_pattern=str(job_data.get("vent_pattern", "louver")).lower(),  # type: ignore[arg-type]
-                        led_light_tubes=bool(job_data.get("led_light_tubes", False)),
-                        top_engrave_text=str(job_data.get("top_engrave_text") or ""),
-                        battery_door=bool(job_data.get("battery_door", False)),
-                        oring_seal_groove=bool(job_data.get("oring_seal_groove", False)),
-                        oring_cs_mm=float(job_data.get("oring_cs_mm", 1.5)),
-                        oring_compression_pct=float(job_data.get("oring_compression_pct", 20.0)),
+                    return _exec_gen_form(
+                        dut_job, board_job, job_data, out_dir_job,
+                        progress_cb=progress_cb, cancel_ev=cancel_ev,
                     )
-                    res_j = generate_form_enclosure(
-                        dut_job, out_dir_job, fp_j, progress_cb=progress_cb, cancel_event=cancel_ev
-                    )
-                    vb = _register_viewer_bundle(
-                        dut_job,
-                        out_dir_job,
-                        [
-                            ("bottom", "下壳", "#38bdf8", -1.0, res_j.bottom_shell_stl),
-                            ("top", "上壳", "#f59e0b", 1.0, res_j.top_shell_stl),
-                        ],
-                    )
-                    return {
-                        "ok": res_j.ok,
-                        "kind": kind,
-                        "project_name": dut_job.project_name,
-                        "output_dir": str(out_dir_job.resolve()),
-                        "preview_png": res_j.preview_png,
-                        "preview_png_b64": _file_to_b64(res_j.preview_png),
-                        "exploded_view_png": res_j.exploded_view_png,
-                        "mechanical_bom_csv": res_j.mechanical_bom_csv,
-                        "mechanical_bom_md": res_j.mechanical_bom_md,
-                        "interference_mm3": res_j.total_interference_volume_mm3,
-                        "viewer_bundle": vb,
-                        "files": _collect_artifact_files(out_dir_job),
-                    }
                 if kind == "ai_codegen":
-                    preset_j = str(job_data.get("preset") or "").strip() or None
-                    code_in = initial_code_override if initial_code_override is not None else (
-                        str(job_data["code"]) if str(job_data.get("mode", "prompt")).lower() == "code" and job_data.get("code") is not None else None
+                    return _exec_ai_codegen(
+                        dut_job, board_job, job_data, out_dir_job,
+                        progress_cb=progress_cb, cancel_ev=cancel_ev,
+                        process_reg=reg_proc, process_unreg=unreg_proc,
+                        initial_code_override=initial_code_override,
                     )
-                    fp_c = FormShellParams(
-                        wall_thickness_mm=float(job_data.get("wall_thickness_mm", 2.2)),
-                        clearance_mm=float(job_data.get("clearance_mm", 0.6)),
-                        fastener_type=str(job_data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                        vent_grille_pro=bool(job_data.get("vent_grille_pro", False)),
-                        led_light_tubes=bool(job_data.get("led_light_tubes", False)),
-                        battery_door=bool(job_data.get("battery_door", False)),
-                        oring_seal_groove=bool(job_data.get("oring_seal_groove", False)),
-                    )
-                    loop_j = run_self_healing_codegen(
-                        dut_job,
-                        out_dir_job,
-                        prompt=prompt_str or "圆角工业盒",
-                        initial_code=code_in,
-                        preset=preset_j,
-                        enable_vision_reflection=bool(job_data.get("enable_vision_reflection", False)),
-                        graft_outer=bool(job_data.get("graft_outer", False)),
-                        max_attempts=max(1, min(5, int(job_data.get("max_attempts", 3) or 3))),
-                        timeout_sec=max(5.0, min(60.0, float(job_data.get("timeout_sec", 30.0) or 30.0))),
-                        form_params=fp_c,
-                        cancel_event=cancel_ev,
-                        progress_cb=progress_cb,
-                        process_reg=reg_proc,
-                        process_unreg=unreg_proc,
-                    )
-                    fin = loop_j.attempts[-1] if loop_j.attempts else None
-                    vb = None
-                    if fin:
-                        specs = []
-                        if fin.bottom_shell_stl:
-                            specs.append(("bottom", "下壳", "#38bdf8", -1.0, fin.bottom_shell_stl))
-                        if fin.top_shell_stl:
-                            specs.append(("top", "上壳", "#f59e0b", 1.0, fin.top_shell_stl))
-                        if not specs and fin.outer_solid_stl:
-                            specs.append(("outer", "外廓", "#38bdf8", 0.0, fin.outer_solid_stl, 0.72, False))
-                        if specs:
-                            vb = _register_viewer_bundle(dut_job, out_dir_job, specs)
-                    return {
-                        "ok": loop_j.ok,
-                        "kind": kind,
-                        "project_name": dut_job.project_name,
-                        "output_dir": str(out_dir_job.resolve()),
-                        "preview_png": fin.preview_png if fin else None,
-                        "preview_png_b64": _file_to_b64(fin.preview_png if fin else None),
-                        "final_code": loop_j.final_code,
-                        "attempts": [a.model_dump() for a in loop_j.attempts],
-                        "viewer_bundle": vb,
-                        "files": _collect_artifact_files(out_dir_job),
-                    }
                 if kind == "ai_shell":
-                    req_j = MeshGenerationRequest(
-                        provider=str(job_data.get("provider", "replay")).lower(),  # type: ignore[arg-type]
-                        prompt=prompt_str or "极简圆润桌面小机器人外壳",
-                        export_step=bool(job_data.get("export_step", False)),
-                        allow_private_endpoint=(os.environ.get("JIGCRAFT_ALLOW_PRIVATE_ENDPOINTS", "").strip() == "1"),
+                    return _exec_ai_shell(
+                        dut_job, board_job, job_data, out_dir_job,
+                        progress_cb=progress_cb, cancel_ev=cancel_ev,
                     )
-                    ai_j = run_ai_prompt_to_enclosure(
-                        dut_job,
-                        out_dir_job,
-                        req_j,
-                        FormShellParams(auto_repair_mesh=True, optimize_print_orientation=True),
-                        progress_cb=progress_cb,
-                        cancel_event=cancel_ev,
-                    )
-                    fr_j = ai_j.form_result
-                    vb = _register_viewer_bundle(
-                        dut_job,
-                        out_dir_job,
-                        [
-                            ("bottom", "下壳", "#38bdf8", -1.0, fr_j.bottom_shell_stl),
-                            ("top", "上壳", "#f59e0b", 1.0, fr_j.top_shell_stl),
-                        ],
-                    )
-                    return {
-                        "ok": fr_j.ok,
-                        "kind": kind,
-                        "project_name": dut_job.project_name,
-                        "boolean_engine": fr_j.boolean_engine,
-                        "output_dir": str(out_dir_job.resolve()),
-                        "preview_png": fr_j.preview_png,
-                        "preview_png_b64": _file_to_b64(fr_j.preview_png),
-                        "viewer_bundle": vb,
-                        "files": _collect_artifact_files(out_dir_job),
-                    }
-                # plan_jig
-                progress_cb("plan_probes", 25, "正在规划探针阵列…")
-                plan_j = plan_probes(dut_job, probe_type=str(job_data.get("probe_type", "P75")).upper())  # type: ignore[arg-type]
-                progress_cb("build_jig", 60, "正在生成 3D 针床与干涉核验…")
-                cad_j = export_cad_outputs(dut_job, plan_j, out_dir_job, JigParams(margin_mm=float(job_data.get("margin_mm", 8.0))))
-                inter_j = check_interference(dut_job, plan_j, cad_j, JigParams(margin_mm=float(job_data.get("margin_mm", 8.0))), preview_png_path=out_dir_job / "preview_views.png")
-                vb = _register_viewer_bundle(
-                    dut_job,
-                    out_dir_job,
-                    [("bottom", "下托盘", "#38bdf8", -1.0, cad_j.tray_stl), ("top", "上压盖", "#f59e0b", 1.0, cad_j.lid_stl)],
+                return _exec_plan_jig(
+                    dut_job, board_job, job_data, out_dir_job, progress_cb=progress_cb,
                 )
-                return {
-                    "ok": inter_j.ok,
-                    "kind": kind,
-                    "project_name": dut_job.project_name,
-                    "output_dir": str(out_dir_job.resolve()),
-                    "preview_png": inter_j.preview_png,
-                    "preview_png_b64": _file_to_b64(inter_j.preview_png),
-                    "interference_mm3": inter_j.total_interference_volume_mm3,
-                    "viewer_bundle": vb,
-                    "files": _collect_artifact_files(out_dir_job),
-                }
 
             rec = jm.submit(kind, _worker, project_name=dut_job.project_name, prompt=prompt_str)  # type: ignore[arg-type]
             self._send_json(
@@ -1231,102 +1715,15 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/plan-jig":
             out_dir = self._resolve_out_dir(data, dut, "dft_jig")
-            raw_nets = data.get("nets")
-            if isinstance(raw_nets, str):
-                net_list = [n.strip() for n in raw_nets.split(",") if n.strip()] or None
-            elif isinstance(raw_nets, list):
-                net_list = [str(n).strip() for n in raw_nets if str(n).strip()] or None
-            else:
-                net_list = None
-            probe_type = str(data.get("probe_type", "P75")).upper()
-            if probe_type not in {"P100", "P75", "P50"}:
-                probe_type = "P75"
-            allow_vias = bool(data.get("allow_vias", False))
-            allow_downgrade = bool(data.get("allow_downgrade", True))
-            gen_3d = bool(data.get("generate_3d", False))
-            enclosure_mode = bool(data.get("enclosure_mode", False))
-            build_report = bool(data.get("build_report", True))
             try:
-                probe_plan = plan_probes(
-                    dut,
-                    target_nets=net_list,
-                    probe_type=probe_type,  # type: ignore[arg-type]
-                    allow_vias=allow_vias,
-                    allow_downgrade=allow_downgrade,
-                )
-                (out_dir / "dut_ir.json").write_text(dut.model_dump_json(indent=2), encoding="utf-8")
-                (out_dir / "probe_plan.json").write_text(probe_plan.model_dump_json(indent=2), encoding="utf-8")
-                svg_path = out_dir / "overlay_verify.svg"
-                render_overlay_svg(dut, probe_plan, svg_path)
-
-                cad_res = None
-                intf_res = None
-                preview_png_path: Path | None = None
-                interference_mm3: float | None = None
-                viewer_bundle: dict[str, Any] | None = None
-                if gen_3d:
-                    cad_dir = out_dir / "cad_out"
-                    params = JigParams(enclosure_mode=enclosure_mode)
-                    cad_res = export_cad_outputs(dut, probe_plan, cad_dir, params)
-                    preview_png_path = cad_dir / "preview_views.png"
-                    intf_res = check_interference(
-                        dut,
-                        probe_plan,
-                        cad_res,
-                        params=params,
-                        render_png_path=preview_png_path,
-                    )
-                    export_solidworks_bundle(dut, probe_plan, cad_res, cad_dir, params)
-                    (cad_dir / "cad_build.json").write_text(cad_res.model_dump_json(indent=2), encoding="utf-8")
-                    (cad_dir / "interference_report.json").write_text(
-                        intf_res.model_dump_json(indent=2), encoding="utf-8"
-                    )
-                    interference_mm3 = float(intf_res.total_interference_volume_mm3)
-                    viewer_bundle = _register_viewer_bundle(
-                        dut,
-                        cad_dir,
-                        [
-                            ("bottom", "下托盘/底壳", "#38bdf8", -1.0, cad_res.tray_stl),
-                            ("top", "上压盖/上壳", "#f59e0b", 1.0, cad_res.lid_stl),
-                        ],
-                    )
-
-                if build_report:
-                    pinout = export_pinout_json(probe_plan, out_dir / "pinout.json")
-                    generate_test_script(dut, probe_plan, out_dir / "test_runner.py")
-                    generate_html_report(
-                        dut,
-                        probe_plan,
-                        out_dir / "report.html",
-                        cad_result=cad_res,
-                        interference_report=intf_res,
-                        overlay_svg_path=svg_path,
-                        preview_png_path=preview_png_path,
-                        pinout_data=pinout,
-                    )
+                resp = _exec_plan_jig(dut, board, data, out_dir)
+            except _HttpError as exc:
+                self._send_json(exc.status, {"ok": False, "error": exc.message})
+                return
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": f"plan-jig failed: {exc}"})
                 return
-
-            self._send_json(
-                200,
-                {
-                    "ok": bool(probe_plan.ok and (intf_res.ok if intf_res is not None else True)),
-                    "project_name": dut.project_name,
-                    "board": board,
-                    "output_dir": str(out_dir.resolve()),
-                    "probe_count": len(probe_plan.probes),
-                    "target_net_count": len(probe_plan.target_nets),
-                    "coverage_ratio": round(float(probe_plan.coverage_ratio), 4),
-                    "alignment_strategy": probe_plan.alignment_strategy,
-                    "issues": [iss.model_dump() for iss in probe_plan.issues],
-                    "overlay_svg_b64": _file_to_b64(svg_path),
-                    "preview_png_b64": _file_to_b64(preview_png_path),
-                    "interference_mm3": interference_mm3,
-                    "viewer_bundle": viewer_bundle,
-                    "files": _collect_artifact_files(out_dir),
-                },
-            )
+            self._send_json(200, resp)
             return
 
         if self.path == "/api/plan-carrier-pcb":
@@ -1461,82 +1858,15 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/gen-form":
             out_dir = self._resolve_out_dir(data, dut, "form_shell")
-            custom_recipe_obj = None
-            raw_recipe = data.get("custom_recipe")
-            if isinstance(raw_recipe, dict):
-                try:
-                    custom_recipe_obj = CustomShellRecipe.model_validate(raw_recipe)
-                except Exception as exc:
-                    self._send_json(400, {"ok": False, "error": f"invalid custom_recipe: {exc}"})
-                    return
             try:
-                params = FormShellParams(
-                    style=str(data.get("style", "robot")).lower(),  # type: ignore[arg-type]
-                    custom_recipe=custom_recipe_obj,
-                    wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
-                    clearance_mm=float(data.get("clearance_mm", 0.6)),
-                    led_windows=bool(data.get("led_windows", True)),
-                    generate_mold=bool(data.get("mold", False)),
-                    mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
-                    mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
-                    mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
-                    allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
-                    optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
-                    fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                    vent_grille=bool(data.get("vent_grille", False)),
-                    auto_parting_z=bool(data.get("auto_parting_z", False)),
-                    export_hybrid_step=bool(data.get("export_hybrid_step", False)),
-                    vent_grille_pro=bool(data.get("vent_grille_pro", False)),
-                    vent_pattern=str(data.get("vent_pattern", "louver")).lower(),  # type: ignore[arg-type]
-                    led_light_tubes=bool(data.get("led_light_tubes", False)),
-                    top_engrave_text=str(data.get("top_engrave_text") or ""),
-                    battery_door=bool(data.get("battery_door", False)),
-                    oring_seal_groove=bool(data.get("oring_seal_groove", False)),
-                    oring_cs_mm=float(data.get("oring_cs_mm", 1.5)),
-                    oring_compression_pct=float(data.get("oring_compression_pct", 20.0)),
-                )
-            except (ValidationError, ValueError, TypeError) as exc:
-                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                resp = _exec_gen_form(dut, board, data, out_dir)
+            except _HttpError as exc:
+                self._send_json(exc.status, {"ok": False, "error": exc.message})
                 return
-            try:
-                res = generate_form_enclosure(dut, out_dir, params)
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": f"form generation failed: {exc}"})
                 return
-            form_specs: list[tuple[str, str, str, float, str | Path | None]] = [
-                ("bottom", "下壳", "#38bdf8", -1.0, res.bottom_shell_stl),
-                ("top", "上壳", "#f59e0b", 1.0, res.top_shell_stl),
-            ]
-            if res.mold is not None:
-                form_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, res.mold.mold_bottom_stl))
-                form_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, res.mold.mold_top_stl))
-            viewer_bundle = _register_viewer_bundle(dut, out_dir, form_specs)
-            self._send_json(
-                200,
-                {
-                    "ok": res.ok,
-                    "project_name": dut.project_name,
-                    "style_or_mesh": res.style_or_mesh,
-                    "board": board,
-                    "output_dir": str(out_dir.resolve()),
-                    "preview_png": res.preview_png,
-                    "preview_png_b64": _file_to_b64(res.preview_png),
-                    "draft_heatmap_png": res.draft_heatmap_png,
-                    "draft_heatmap_b64": _file_to_b64(res.draft_heatmap_png),
-                    "draft_report": res.draft_report,
-                    "assembly_step": res.assembly_step,
-                    "interference_mm3": res.total_interference_volume_mm3,
-                    "warnings": res.warnings,
-                    "dfam_orientations": res.dfam_orientations,
-                    "exploded_view_png": res.exploded_view_png,
-                    "mechanical_bom_md": res.mechanical_bom_md,
-                    "mechanical_bom_csv": res.mechanical_bom_csv,
-                    "feature_meta": res.feature_meta,
-                    "boolean_engine": res.boolean_engine,
-                    "viewer_bundle": viewer_bundle,
-                    "files": _collect_artifact_files(out_dir),
-                },
-            )
+            self._send_json(200, resp)
             return
 
         if self.path == "/api/gen-shell":
@@ -1624,244 +1954,31 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/ai-shell":
             out_dir = self._resolve_out_dir(data, dut, "ai_shell")
-            provider = str(data.get("provider", "replay")).lower()
-            mesh_path_raw = data.get("mesh_path")
-            mesh_path_final: str | None = None
-            image_path_final: str | None = None
-
-            mesh_b64 = data.get("mesh_file_b64")
-            if not mesh_b64 and mesh_path_raw:
-                self._send_json(
-                    400,
-                    {"ok": False, "error": "server-side mesh_path is disabled on bridge API; upload mesh via mesh_file_b64"},
-                )
-                return
-            if provider == "file" and not mesh_b64:
-                self._send_json(400, {"ok": False, "error": "provider='file' requires mesh_file_b64 upload"})
-                return
-            if mesh_b64:
-                raw_name = str(data.get("mesh_filename") or "uploaded.glb")
-                suffix = Path(raw_name).suffix.lower()
-                if suffix not in _ALLOWED_MESH_EXTS:
-                    self._send_json(400, {"ok": False, "error": f"unsupported mesh extension: {suffix}"})
-                    return
-                try:
-                    raw_bytes = base64.b64decode(str(mesh_b64), validate=False)
-                except Exception as exc:
-                    self._send_json(400, {"ok": False, "error": f"invalid mesh base64: {exc}"})
-                    return
-                if len(raw_bytes) > _MAX_UPLOAD_BYTES:
-                    self._send_json(413, {"ok": False, "error": "mesh file exceeds 30MB limit"})
-                    return
-                safe_name = f"upload_{_safe_stem(Path(raw_name).stem)}{suffix}"
-                upload_path = out_dir / safe_name
-                upload_path.write_bytes(raw_bytes)
-                mesh_path_final = str(upload_path.resolve())
-                provider = "file"
-
-            img_b64 = data.get("image_b64")
-            if img_b64:
-                raw_img_name = str(data.get("image_filename") or "concept.png")
-                img_suffix = Path(raw_img_name).suffix.lower()
-                if img_suffix in _ALLOWED_IMG_EXTS:
-                    try:
-                        img_bytes = base64.b64decode(str(img_b64), validate=False)
-                        if len(img_bytes) <= _MAX_UPLOAD_BYTES:
-                            img_path = out_dir / f"concept_{_safe_stem(Path(raw_img_name).stem)}{img_suffix}"
-                            img_path.write_bytes(img_bytes)
-                            image_path_final = str(img_path.resolve())
-                    except Exception:
-                        pass
-
             try:
-                raw_scale = data.get("scale")
-                scale_val = float(raw_scale) if raw_scale not in (None, "", 0, "0") else None
-                endpoint_raw = data.get("endpoint_url")
-                req = MeshGenerationRequest(
-                    provider=provider,  # type: ignore[arg-type]
-                    prompt=str(data.get("prompt") or "极简圆润桌面小机器人外壳，带双耳装饰与正面凹槽"),
-                    image_path=image_path_final,
-                    mesh_path=mesh_path_final,
-                    endpoint_url=str(endpoint_raw).strip() if endpoint_raw else None,
-                    allow_private_endpoint=(os.environ.get("JIGCRAFT_ALLOW_PRIVATE_ENDPOINTS", "").strip() == "1"),
-                    up_axis="z" if str(data.get("up_axis", "y")).lower() == "z" else "y",
-                    export_step=bool(data.get("export_step", False)),
-                )
-                params = FormShellParams(
-                    auto_repair_mesh=bool(data.get("auto_repair_mesh", True)),
-                    wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
-                    clearance_mm=float(data.get("clearance_mm", 0.6)),
-                    scale=scale_val,
-                    mesh_rotate_z_deg=float(data.get("rotate_z_deg", 0.0)),
-                    generate_mold=bool(data.get("mold", False)),
-                    mold_target=str(data.get("mold_target", "outer")).lower(),  # type: ignore[arg-type]
-                    mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
-                    mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
-                    fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                    vent_grille=bool(data.get("vent_grille", False)),
-                    auto_parting_z=bool(data.get("auto_parting_z", True)),
-                    export_hybrid_step=bool(data.get("export_hybrid_step", False)),
-                    allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
-                    optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
-                )
-            except (ValidationError, ValueError, TypeError) as exc:
-                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                resp = _exec_ai_shell(dut, board, data, out_dir)
+            except _HttpError as exc:
+                self._send_json(exc.status, {"ok": False, "error": exc.message})
                 return
-            try:
-                res = run_ai_prompt_to_enclosure(dut, out_dir, req, params)
             except ValueError as exc:
                 self._send_json(400, {"ok": False, "error": f"invalid ai-shell request: {exc}"})
                 return
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": f"ai-shell failed: {exc}"})
                 return
-            mg = res.mesh_generation
-            fr = res.form_result
-            ai_specs: list[tuple[str, str, str, float, str | Path | None]] = [
-                ("bottom", "下壳", "#38bdf8", -1.0, fr.bottom_shell_stl),
-                ("top", "上壳", "#f59e0b", 1.0, fr.top_shell_stl),
-            ]
-            if fr.mold is not None:
-                ai_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, fr.mold.mold_bottom_stl))
-                ai_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, fr.mold.mold_top_stl))
-            viewer_bundle = _register_viewer_bundle(dut, out_dir, ai_specs)
-            self._send_json(
-                200,
-                {
-                    "ok": fr.ok,
-                    "project_name": dut.project_name,
-                    "board": board,
-                    "provider": mg.provider,
-                    "raw_watertight": mg.watertight_raw,
-                    "faces_raw": mg.faces_raw,
-                    "vertices_raw": mg.vertices_raw,
-                    "interference_mm3": fr.total_interference_volume_mm3,
-                    "boolean_engine": fr.boolean_engine,
-                    "preview_png_b64": _file_to_b64(fr.preview_png),
-                    "exploded_view_png": fr.exploded_view_png,
-                    "mechanical_bom_csv": fr.mechanical_bom_csv,
-                    "mechanical_bom_md": fr.mechanical_bom_md,
-                    "draft_heatmap_b64": _file_to_b64(fr.draft_heatmap_png),
-                    "draft_report": fr.draft_report,
-                    "assembly_step": fr.assembly_step,
-                    "output_dir": str(out_dir.resolve()),
-                    "warnings": fr.warnings,
-                    "viewer_bundle": viewer_bundle,
-                    "files": _collect_artifact_files(out_dir),
-                },
-            )
+            self._send_json(200, resp)
             return
 
         if self.path == "/api/ai-codegen":
             out_dir = self._resolve_out_dir(data, dut, "ai_codegen")
-            mode = str(data.get("mode", "prompt")).lower()
-            prompt = str(data.get("prompt") or "圆角工业盒，带顶部视窗")
-            raw_code = data.get("code")
-            initial_code = str(raw_code) if mode == "code" and raw_code is not None else None
-            graft_outer = bool(data.get("graft_outer", False))
             try:
-                max_attempts = max(1, min(5, int(data.get("max_attempts", 3) or 3)))
-                timeout_sec = max(5.0, min(60.0, float(data.get("timeout_sec", 30.0) or 30.0)))
-                simulate_clash = bool(data.get("simulate_clash", False))
-                fp = FormShellParams(
-                    wall_thickness_mm=float(data.get("wall_thickness_mm", 2.2)),
-                    clearance_mm=float(data.get("clearance_mm", 0.6)),
-                    fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
-                    vent_grille=bool(data.get("vent_grille", False)),
-                    led_windows=bool(data.get("led_windows", True)),
-                    generate_mold=bool(data.get("mold", False)),
-                    mold_mode=str(data.get("mold_mode", "solid")).lower(),  # type: ignore[arg-type]
-                    mold_type=str(data.get("mold_type", "silicone")).lower(),  # type: ignore[arg-type]
-                    optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),
-                )
-            except (ValidationError, ValueError, TypeError) as exc:
-                self._send_json(400, {"ok": False, "error": f"invalid parameters: {exc}"})
+                resp = _exec_ai_codegen(dut, board, data, out_dir)
+            except _HttpError as exc:
+                self._send_json(exc.status, {"ok": False, "error": exc.message})
                 return
-            try:
-                loop_res = run_self_healing_codegen(
-                    dut,
-                    out_dir,
-                    prompt=prompt,
-                    initial_code=initial_code,
-                    preset=(str(data.get("preset") or "").strip() or None),
-                    enable_vision_reflection=bool(data.get("enable_vision_reflection", False)),
-                    graft_outer=graft_outer,
-                    max_attempts=max_attempts,
-                    timeout_sec=timeout_sec,
-                    simulate_clash=simulate_clash,
-                    form_params=fp,
-                )
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": f"ai-codegen failed: {exc}"})
                 return
-
-            attempt_payloads: list[dict[str, Any]] = []
-            for att in loop_res.attempts:
-                specs: list[tuple[Any, ...]] = []
-                if att.bottom_shell_stl:
-                    specs.append(("bottom", "下壳", "#38bdf8", -1.0, att.bottom_shell_stl))
-                if att.top_shell_stl:
-                    specs.append(("top", "上壳", "#f59e0b", 1.0, att.top_shell_stl))
-                if not specs and att.result_stl:
-                    specs.append(("result", "实体", "#38bdf8", 0.0, att.result_stl))
-                if not specs and att.outer_solid_stl:
-                    specs.append(("outer", "外廓", "#38bdf8", 0.0, att.outer_solid_stl, 0.72, False))
-                if att.mold_bottom_stl:
-                    specs.append(("mold_bottom", "下模具", "#64748b", -1.6, att.mold_bottom_stl))
-                if att.mold_top_stl:
-                    specs.append(("mold_top", "上模具", "#94a3b8", 1.6, att.mold_top_stl, 0.72, False))
-                if att.clash_overlay_stl:
-                    specs.append(("clash", "干涉红区", "#ef4444", 0.0, att.clash_overlay_stl, 0.78, True))
-
-                att_dir = out_dir / f"attempt_{att.attempt_index}"
-                att_bundle = _register_viewer_bundle(dut, att_dir if att_dir.exists() else out_dir, specs) if specs else None
-                attempt_payloads.append(
-                    {
-                        "attempt_index": att.attempt_index,
-                        "ok": att.ok,
-                        "stage_failed": att.stage_failed,
-                        "output_mode": att.output_mode,
-                        "source": att.source,
-                        "brep_valid": att.brep_valid,
-                        "watertight": att.watertight,
-                        "single_body": att.single_body,
-                        "interference_mm3": att.interference_mm3,
-                        "total_volume_mm3": att.total_volume_mm3,
-                        "interference_delta_mm3": att.interference_delta_mm3,
-                        "volume_delta_mm3": att.volume_delta_mm3,
-                        "elapsed_ms": att.elapsed_ms,
-                        "extents_mm": att.extents_mm,
-                        "has_clash_overlay": bool(att.clash_overlay_stl),
-                        "clashes": [c.model_dump() for c in att.clashes],
-                        "diagnostics": att.diagnostics,
-                        "code": att.code,
-                        "code_diff_unified": att.code_diff_unified,
-                        "code_diff_lines": [d.model_dump() for d in att.code_diff_lines],
-                        "preview_png_b64": _file_to_b64(att.preview_png),
-                        "draft_heatmap_b64": _file_to_b64(att.draft_heatmap_png),
-                        "viewer_bundle": att_bundle,
-                    }
-                )
-
-            final_payload = attempt_payloads[-1] if attempt_payloads else {}
-            self._send_json(
-                200,
-                {
-                    "ok": loop_res.ok,
-                    "project_name": dut.project_name,
-                    "board": board,
-                    "source": loop_res.source,
-                    "graft_outer": loop_res.graft_outer,
-                    "final_attempt_index": loop_res.final_attempt_index,
-                    "final_code": loop_res.final_code,
-                    "attempts": attempt_payloads,
-                    "preview_png_b64": final_payload.get("preview_png_b64", ""),
-                    "draft_heatmap_b64": final_payload.get("draft_heatmap_b64", ""),
-                    "viewer_bundle": final_payload.get("viewer_bundle"),
-                    "output_dir": str(out_dir.resolve()),
-                    "files": _collect_artifact_files(out_dir),
-                },
-            )
+            self._send_json(200, resp)
             return
 
         if self.path == "/api/sync-dxf":

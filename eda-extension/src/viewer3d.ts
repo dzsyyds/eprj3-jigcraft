@@ -4,6 +4,15 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 
 export type ViewerTheme = 'light' | 'dark';
 export type ClipAxis = 'none' | 'z' | 'x';
+export type ViewPreset = 'iso' | 'top' | 'front' | 'right';
+
+export interface ViewerStateSnapshot {
+	explode: number;
+	clipAxis: ClipAxis;
+	clipRatio: number;
+	wireframe: boolean;
+	hiddenKeys: string[];
+}
 
 export interface ViewerPartInput {
 	key: string;
@@ -22,10 +31,14 @@ export interface JigCraftViewerController {
 	setPartVisible: (key: string, visible: boolean) => void;
 	setWireframe: (enabled: boolean) => void;
 	setTheme: (theme: ViewerTheme) => void;
+	setViewPreset: (preset: ViewPreset) => void;
+	setPaused: (paused: boolean) => void;
+	getState: () => ViewerStateSnapshot;
+	applyViewState: (snap: Partial<ViewerStateSnapshot>) => void;
 	resetCamera: () => void;
 	resize: () => void;
 	dispose: () => void;
-	getStats: () => { partCount: number; triangles: number; hasWebGL: boolean };
+	getStats: () => { partCount: number; triangles: number; hasWebGL: boolean; sizeMm: [number, number, number] };
 }
 
 interface PartEntry {
@@ -144,6 +157,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	const parts: PartEntry[] = [];
 	const combinedBox = new THREE.Box3();
 	let baseCenter = new THREE.Vector3();
+	const baseSize = new THREE.Vector3(0, 0, 0);
 	let baseRadius = 45;
 	let currentClipAxis: ClipAxis = 'none';
 	let currentClipRatio = 1.0;
@@ -151,7 +165,50 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	let currentExplode = 0;
 	let gridSpan = 180;
 	let disposed = false;
+	let paused = false;
+	let pointerActive = false;
+	let settleFrames = 0;
 	let rafId = 0;
+
+	function tick(): void {
+		rafId = 0;
+		if (disposed || paused) {
+			return;
+		}
+		const prevPos = camera.position.clone();
+		const prevTgt = controls.target.clone();
+		controls.update();
+		renderer.render(scene, camera);
+		const moved = prevPos.distanceToSquared(camera.position) + prevTgt.distanceToSquared(controls.target) > 1e-8;
+		if (settleFrames > 0) {
+			settleFrames -= 1;
+		}
+		if (pointerActive || moved || settleFrames > 0) {
+			rafId = requestAnimationFrame(tick);
+		}
+	}
+
+	function scheduleRender(frames = 2): void {
+		if (disposed || paused) {
+			return;
+		}
+		settleFrames = Math.max(settleFrames, frames);
+		if (!rafId) {
+			rafId = requestAnimationFrame(tick);
+		}
+	}
+
+	controls.addEventListener('start', () => {
+		pointerActive = true;
+		scheduleRender(4);
+	});
+	controls.addEventListener('change', () => {
+		scheduleRender(2);
+	});
+	controls.addEventListener('end', () => {
+		pointerActive = false;
+		scheduleRender(12);
+	});
 
 	function applyClipState(): void {
 		if (currentClipAxis === 'none') {
@@ -201,12 +258,27 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		}
 	}
 
-	function resetCamera(): void {
+	function setViewPreset(preset: ViewPreset): void {
 		const dist = Math.max(36, baseRadius * 2.55);
-		camera.position.set(dist * 0.72, -dist * 0.84, dist * 0.62);
+		if (preset === 'top') {
+			camera.position.set(0, -0.01, dist * 1.18);
+		}
+		else if (preset === 'front') {
+			camera.position.set(0, -dist * 1.18, 0.01);
+		}
+		else if (preset === 'right') {
+			camera.position.set(dist * 1.18, 0, 0.01);
+		}
+		else {
+			camera.position.set(dist * 0.72, -dist * 0.84, dist * 0.62);
+		}
 		controls.target.set(0, 0, 0);
 		controls.update();
-		renderer.render(scene, camera);
+		scheduleRender(2);
+	}
+
+	function resetCamera(): void {
+		setViewPreset('iso');
 	}
 
 	function clearParts(): void {
@@ -276,13 +348,12 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 			rootGroup.add(mesh);
 		}
 		if (!combinedBox.isEmpty()) {
-			const size = new THREE.Vector3();
 			combinedBox.getCenter(baseCenter);
-			combinedBox.getSize(size);
+			combinedBox.getSize(baseSize);
 			rootGroup.position.set(-baseCenter.x, -baseCenter.y, -baseCenter.z);
-			baseRadius = Math.max(12, size.length() * 0.5);
+			baseRadius = Math.max(12, baseSize.length() * 0.5);
 			grid.position.z = combinedBox.min.z - baseCenter.z - Math.max(4, currentExplode);
-			gridSpan = Math.max(120, Math.ceil(Math.max(size.x, size.y) * 2.4 / 10) * 10);
+			gridSpan = Math.max(120, Math.ceil(Math.max(baseSize.x, baseSize.y) * 2.4 / 10) * 10);
 			scene.remove(grid);
 			grid.geometry.dispose();
 			(grid.material as THREE.Material).dispose();
@@ -294,6 +365,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		}
 		else {
 			baseCenter = new THREE.Vector3();
+			baseSize.set(0, 0, 0);
 			baseRadius = 45;
 		}
 		applyExplode();
@@ -304,21 +376,21 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	function setExplode(mm: number): void {
 		currentExplode = Math.max(0, Number(mm) || 0);
 		applyExplode();
-		renderer.render(scene, camera);
+		scheduleRender(2);
 	}
 
 	function setClip(axis: ClipAxis, ratio: number): void {
 		currentClipAxis = axis;
 		currentClipRatio = Math.max(0, Math.min(1, Number(ratio)));
 		applyClipState();
-		renderer.render(scene, camera);
+		scheduleRender(2);
 	}
 
 	function setPartVisible(key: string, visible: boolean): void {
 		const found = parts.find(p => p.key === key);
 		if (found) {
 			found.mesh.visible = Boolean(visible);
-			renderer.render(scene, camera);
+			scheduleRender(2);
 		}
 	}
 
@@ -327,7 +399,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		for (const entry of parts) {
 			entry.material.wireframe = currentWireframe;
 		}
-		renderer.render(scene, camera);
+		scheduleRender(2);
 	}
 
 	function setTheme(nextTheme: ViewerTheme): void {
@@ -346,7 +418,59 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		grid.rotation.x = Math.PI / 2;
 		grid.position.z = oldPosZ;
 		scene.add(grid);
-		renderer.render(scene, camera);
+		scheduleRender(2);
+	}
+
+	function setPaused(nextPaused: boolean): void {
+		paused = Boolean(nextPaused);
+		if (paused) {
+			if (rafId) {
+				cancelAnimationFrame(rafId);
+				rafId = 0;
+			}
+			return;
+		}
+		resize();
+		scheduleRender(2);
+	}
+
+	function getState(): ViewerStateSnapshot {
+		return {
+			explode: currentExplode,
+			clipAxis: currentClipAxis,
+			clipRatio: currentClipRatio,
+			wireframe: currentWireframe,
+			hiddenKeys: parts.filter(p => !p.mesh.visible).map(p => p.key),
+		};
+	}
+
+	function applyViewState(snap: Partial<ViewerStateSnapshot>): void {
+		if (snap.explode != null) {
+			currentExplode = Math.max(0, Number(snap.explode) || 0);
+			applyExplode();
+		}
+		if (snap.clipAxis != null) {
+			currentClipAxis = snap.clipAxis;
+		}
+		if (snap.clipRatio != null) {
+			currentClipRatio = Math.max(0, Math.min(1, Number(snap.clipRatio)));
+		}
+		if (snap.clipAxis != null || snap.clipRatio != null) {
+			applyClipState();
+		}
+		if (snap.wireframe != null) {
+			currentWireframe = Boolean(snap.wireframe);
+			for (const entry of parts) {
+				entry.material.wireframe = currentWireframe;
+			}
+		}
+		if (Array.isArray(snap.hiddenKeys)) {
+			const hidden = new Set(snap.hiddenKeys);
+			for (const entry of parts) {
+				entry.mesh.visible = !hidden.has(entry.key);
+			}
+		}
+		scheduleRender(2);
 	}
 
 	let lastW = 0;
@@ -367,7 +491,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		camera.aspect = w / h;
 		camera.updateProjectionMatrix();
 		renderer.setSize(w, h, false);
-		renderer.render(scene, camera);
+		scheduleRender(2);
 	}
 
 	const ro = typeof ResizeObserver === 'function'
@@ -385,19 +509,14 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		ro.observe(container);
 	}
 
-	function animate(): void {
-		if (disposed) {
-			return;
-		}
-		rafId = requestAnimationFrame(animate);
-		controls.update();
-		renderer.render(scene, camera);
-	}
-	animate();
+	scheduleRender(2);
 
 	function dispose(): void {
 		disposed = true;
-		cancelAnimationFrame(rafId);
+		if (rafId) {
+			cancelAnimationFrame(rafId);
+			rafId = 0;
+		}
 		if (resizeRafId !== null) {
 			cancelAnimationFrame(resizeRafId);
 			resizeRafId = null;
@@ -415,11 +534,16 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		}
 	}
 
-	function getStats(): { partCount: number; triangles: number; hasWebGL: boolean } {
+	function getStats(): { partCount: number; triangles: number; hasWebGL: boolean; sizeMm: [number, number, number] } {
 		return {
 			partCount: parts.length,
 			triangles: parts.reduce((acc, p) => acc + p.triangles, 0),
 			hasWebGL: true,
+			sizeMm: [
+				Number(baseSize.x.toFixed(1)),
+				Number(baseSize.y.toFixed(1)),
+				Number(baseSize.z.toFixed(1)),
+			],
 		};
 	}
 
@@ -430,6 +554,10 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		setPartVisible,
 		setWireframe,
 		setTheme,
+		setViewPreset,
+		setPaused,
+		getState,
+		applyViewState,
 		resetCamera,
 		resize,
 		dispose,
