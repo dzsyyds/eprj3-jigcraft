@@ -8,7 +8,7 @@
  */
 import extensionConfig from '../extension.json' with { type: 'json' };
 
-const EXT_VERSION = '0.9.2';
+const EXT_VERSION = '0.9.3';
 const BRIDGE_REQ_HEADERS = {
 	'Content-Type': 'application/json',
 	'X-JigCraft-Ext-Version': EXT_VERSION,
@@ -204,7 +204,7 @@ export async function exportPcbSnapshot(): Promise<void> {
 export async function openWorkbench(): Promise<void> {
 	try {
 		await eda.sys_IFrame.openIFrame('/iframe/panel.html', 980, 720, 'jigcraft-panel', {
-			title: 'JigCraft 智治 v0.9.2 · 机电协同与多板叠层工作台',
+			title: 'JigCraft 智治 v0.9.3 · 机电协同与多板叠层工作台',
 			maximizeButton: true,
 			minimizeButton: true,
 		});

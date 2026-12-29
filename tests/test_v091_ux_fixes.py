@@ -59,7 +59,7 @@ def test_v091_demo_board_audit_open_dir_and_async_jobs(tmp_path: Path, monkeypat
     try:
         st, health = _get_json(f"{base}/health")
         assert st == 200
-        assert health["version"] == "0.9.2"
+        assert health["version"] == "0.9.3"
         assert "/api/demo-board" in health["endpoints"]
         assert "/api/open-dir" in health["endpoints"]
 
