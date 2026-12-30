@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eprj3-jigcraft"
-version = "0.1.0"
+dynamic = ["version"]
 description = "嘉立创 .eprj3 DFT 针床测试治具与板壳机电协同编译引擎"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -36,6 +36,9 @@ jigcraft-mcp = "jigcraft.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "jigcraft.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

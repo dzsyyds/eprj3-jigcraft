@@ -49,6 +49,7 @@ def _make_clean_dut() -> DutIR:
             rotation_deg=270.0,
             bbox_mm=(0.1, 13.0, 6.8, 23.0),
             height_mm=3.26,
+            height_source="model_3d",
         ),
         ComponentRecord(
             primitive_id="c_sw1",
@@ -61,6 +62,7 @@ def _make_clean_dut() -> DutIR:
             rotation_deg=90.0,
             bbox_mm=(47.0, 17.8, 51.8, 26.2),
             height_mm=1.6,
+            height_source="model_3d",
         ),
         ComponentRecord(
             primitive_id="c_j2",
@@ -73,6 +75,7 @@ def _make_clean_dut() -> DutIR:
             rotation_deg=0.0,
             bbox_mm=(9.7, 7.7, 13.3, 9.3),
             height_mm=6.0,
+            height_source="model_3d",
         ),
     ]
     pads = [

@@ -90,6 +90,7 @@ class MultiBoardShellParams(BaseModel):
     oring_seal_groove: bool = False
     safety_margin_mm: float = Field(default=1.0, ge=0.2, le=10.0)
     auto_fix_standoff: bool = False
+    print_profile: Literal["custom", "fdm_04", "jlc_sla", "sls_nylon"] = "custom"
 
 
 class MultiBoardShellResult(BaseModel):
@@ -119,6 +120,8 @@ class MultiBoardShellResult(BaseModel):
     clashes: list[ClashRecord] = Field(default_factory=list)
     mesh_qualities: list[MeshQuality] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    print_plate_3mf: str | None = None
+    print_profile_meta: dict[str, Any] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -1149,6 +1152,23 @@ def generate_multiboard_enclosure(
 ) -> MultiBoardShellResult:
     """生成支持多板平行叠层/错位子板/上下盖分装的水密外壳、爆炸图与铜柱 BOM。"""
     p = params or MultiBoardShellParams()
+    from jigcraft.cad.print_profile import resolve_print_settings
+    from jigcraft.cad.threemf_plate import export_print_plate_3mf
+
+    p_settings = resolve_print_settings(
+        p.print_profile,
+        float(p.wall_thickness_mm),
+        float(p.clearance_mm),
+        float(p.pcb_fit_mm),
+    )
+    if p.print_profile != "custom":
+        p = p.model_copy(
+            update={
+                "wall_thickness_mm": float(p_settings["wall_mm"]),
+                "clearance_mm": float(p_settings["clearance_mm"]),
+                "pcb_fit_mm": float(p_settings["pcb_fit_mm"]),
+            }
+        )
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1480,6 +1500,10 @@ def generate_multiboard_enclosure(
     top_mesh.export(str(top_stl))
     bot_mesh.export(str(bot_3mf), file_type="3mf")
     top_mesh.export(str(top_3mf), file_type="3mf")
+    plate_info = export_print_plate_3mf(
+        [("bottom_shell", bot_mesh, "bottom_shell"), ("top_shell", top_mesh, "top_shell")],
+        out_dir / "print_plate.3mf",
+    )
     trimesh.util.concatenate([bot_mesh, top_mesh]).export(str(asm_stl))
 
     # 渲染多板分层爆炸图（下壳 -> 各层 PCB -> 上壳）
@@ -1545,6 +1569,8 @@ def generate_multiboard_enclosure(
         clashes=clashes,
         mesh_qualities=mesh_qualities,
         warnings=extra_warnings,
+        print_plate_3mf=plate_info["path"],
+        print_profile_meta=p_settings,
     )
 
 

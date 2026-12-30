@@ -256,9 +256,12 @@ def test_sa02_sa06_bridge_hardening(tmp_path: Path) -> None:
 
 def test_sa03_extension_no_default_hot_reload_or_new_function() -> None:
     panel_html = (REPO_ROOT / "eda-extension" / "iframe" / "panel.html").read_text(encoding="utf-8")
-    assert "dev_hot=1" in panel_html
+    panel_js = (REPO_ROOT / "eda-extension" / "iframe" / "panel.bundle.js").read_text(encoding="utf-8")
     assert "new Function(" not in panel_html
+    assert "new Function(" not in panel_js
+    assert "dev_hot=1" in panel_js
     assert "nohot=1" not in panel_html
+    assert "nohot=1" not in panel_js
 
     dev_ts = (REPO_ROOT / "eda-extension" / "build" / "dev.ts").read_text(encoding="utf-8")
     assert "host: '127.0.0.1'" in dev_ts
@@ -333,8 +336,8 @@ def test_sa05_cli_allowlist_mcp_and_delete_guard() -> None:
     assert dxf_args["dutPcbUuid"] == "dut-pcb-uuid-123"
     assert "REFUSE_DELETE_DUT_PCB" in _GEN_CARRIER_PCB_JS
     assert "REFUSE_DELETE_DUT_PCB" in _LIVE_SYNC_CLONE_JS
-    panel_html = (REPO_ROOT / "eda-extension" / "iframe" / "panel.html").read_text(encoding="utf-8")
-    assert panel_html.count("REFUSE_DELETE_DUT_PCB") >= 2
+    panel_js = (REPO_ROOT / "eda-extension" / "iframe" / "panel.bundle.js").read_text(encoding="utf-8")
+    assert panel_js.count("REFUSE_DELETE_DUT_PCB") >= 2
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 
@@ -28,14 +29,41 @@ export interface ViewerPartInput {
 	buffer: ArrayBuffer;
 }
 
+export interface ViewerPickTarget {
+	designator: string;
+	name: string;
+	footprint: string;
+	side: string;
+	height_mm: number;
+	height_source: string;
+	x_mm: number;
+	y_mm: number;
+	bbox_mm: [number, number, number, number];
+	z0_mm: number;
+	z1_mm: number;
+	board_id?: string | null;
+}
+
+export interface ViewerMeasureResult {
+	p1: [number, number, number];
+	p2: [number, number, number] | null;
+	dist_mm: number | null;
+	dx_mm: number | null;
+	dy_mm: number | null;
+	dz_mm: number | null;
+}
+
 export interface JigCraftViewerController {
-	loadParts: (parts: ViewerPartInput[]) => Promise<void>;
+	loadParts: (parts: ViewerPartInput[], options?: { pickTargets?: ViewerPickTarget[] }) => Promise<void>;
 	setExplode: (mm: number) => void;
 	setClip: (axis: ClipAxis, ratio: number) => void;
 	setPartVisible: (key: string, visible: boolean) => void;
 	setWireframe: (enabled: boolean) => void;
 	setTheme: (theme: ViewerTheme) => void;
 	setViewPreset: (preset: ViewPreset) => void;
+	setMeasureMode: (enabled: boolean) => void;
+	clearMeasure: () => void;
+	selectComponent: (designator: string | null) => void;
 	setPaused: (paused: boolean) => void;
 	getState: () => ViewerStateSnapshot;
 	applyViewState: (snap: Partial<ViewerStateSnapshot>) => void;
@@ -137,9 +165,18 @@ function disposeObjectTree(obj: THREE.Object3D): void {
 	});
 }
 
-function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme }): JigCraftViewerController {
+function createViewer(
+	container: HTMLElement,
+	options?: {
+		theme?: ViewerTheme;
+		onPick?: (target: ViewerPickTarget | null) => void;
+		onMeasure?: (res: ViewerMeasureResult | null) => void;
+	},
+): JigCraftViewerController {
 	const theme: ViewerTheme = options?.theme === 'dark' ? 'dark' : 'light';
 	const pal = PALETTES[theme];
+	const onPick = typeof options?.onPick === 'function' ? options.onPick : null;
+	const onMeasure = typeof options?.onMeasure === 'function' ? options.onMeasure : null;
 
 	const scene = new THREE.Scene();
 	scene.background = new THREE.Color(pal.bg);
@@ -168,6 +205,14 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	renderer.domElement.style.display = 'block';
 	container.innerHTML = '';
 	container.appendChild(renderer.domElement);
+
+	// Procedural studio IBL environment for PBR reflections (zero external HDRI)
+	const pmremGenerator = new THREE.PMREMGenerator(renderer);
+	const roomEnv = new RoomEnvironment();
+	const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+	roomEnv.dispose();
+	scene.environment = envRT.texture;
+	scene.environmentIntensity = theme === 'dark' ? 0.65 : 0.85;
 
 	const controls = new OrbitControls(camera, renderer.domElement);
 	controls.enableDamping = true;
@@ -199,6 +244,28 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 
 	const rootGroup = new THREE.Group();
 	scene.add(rootGroup);
+
+	const pickGroup = new THREE.Group();
+	pickGroup.name = '__pick_targets__';
+	rootGroup.add(pickGroup);
+
+	const highlightGroup = new THREE.Group();
+	highlightGroup.name = '__pick_highlight__';
+	rootGroup.add(highlightGroup);
+
+	const measureGroup = new THREE.Group();
+	measureGroup.name = '__measure_overlay__';
+	rootGroup.add(measureGroup);
+
+	const raycaster = new THREE.Raycaster();
+	const pointerNdc = new THREE.Vector2();
+	let measureMode = false;
+	let measureP1: THREE.Vector3 | null = null;
+	let measureP2: THREE.Vector3 | null = null;
+	let pickTargetsList: ViewerPickTarget[] = [];
+	let downX = 0;
+	let downY = 0;
+	let downBtn = -1;
 
 	const stlLoader = new STLLoader();
 	const gltfLoader = new GLTFLoader();
@@ -364,7 +431,216 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		parts.length = 0;
 	}
 
-	async function loadParts(inputs: ViewerPartInput[]): Promise<void> {
+	function clearHighlight(): void {
+		while (highlightGroup.children.length > 0) {
+			const child = highlightGroup.children.pop()!;
+			disposeObjectTree(child);
+		}
+	}
+
+	function rebuildPickTargets(targets: ViewerPickTarget[]): void {
+		while (pickGroup.children.length > 0) {
+			const child = pickGroup.children.pop()!;
+			disposeObjectTree(child);
+		}
+		clearHighlight();
+		pickTargetsList = Array.isArray(targets) ? targets.slice() : [];
+		const hitMat = new THREE.MeshBasicMaterial({
+			visible: false,
+			side: THREE.DoubleSide,
+		});
+		for (const t of pickTargetsList) {
+			if (!Array.isArray(t.bbox_mm) || t.bbox_mm.length < 4) {
+				continue;
+			}
+			const [bx0, by0, bx1, by1] = t.bbox_mm;
+			const sx = Math.max(0.8, bx1 - bx0);
+			const sy = Math.max(0.8, by1 - by0);
+			const sz = Math.max(0.8, (t.z1_mm ?? 2) - (t.z0_mm ?? 0));
+			const geom = new THREE.BoxGeometry(sx, sy, sz);
+			const mesh = new THREE.Mesh(geom, hitMat.clone());
+			mesh.position.set(0.5 * (bx0 + bx1), 0.5 * (by0 + by1), 0.5 * ((t.z0_mm ?? 0) + (t.z1_mm ?? sz)));
+			mesh.userData.pickTarget = t;
+			pickGroup.add(mesh);
+		}
+		hitMat.dispose();
+	}
+
+	function showTargetHighlight(t: ViewerPickTarget | null): void {
+		clearHighlight();
+		if (!t || !Array.isArray(t.bbox_mm) || t.bbox_mm.length < 4) {
+			scheduleRender(2);
+			return;
+		}
+		const [bx0, by0, bx1, by1] = t.bbox_mm;
+		const sx = Math.max(1.0, (bx1 - bx0) + 0.5);
+		const sy = Math.max(1.0, (by1 - by0) + 0.5);
+		const sz = Math.max(1.0, ((t.z1_mm ?? 2) - (t.z0_mm ?? 0)) + 0.5);
+		const boxGeo = new THREE.BoxGeometry(sx, sy, sz);
+		const edges = new THREE.EdgesGeometry(boxGeo);
+		boxGeo.dispose();
+		const lineMat = new THREE.LineBasicMaterial({
+			color: 0x06b6d4,
+			depthTest: false,
+			transparent: true,
+			opacity: 0.96,
+		});
+		const lines = new THREE.LineSegments(edges, lineMat);
+		lines.position.set(0.5 * (bx0 + bx1), 0.5 * (by0 + by1), 0.5 * ((t.z0_mm ?? 0) + (t.z1_mm ?? sz)));
+		lines.renderOrder = 25;
+		highlightGroup.add(lines);
+		scheduleRender(3);
+	}
+
+	function selectComponent(designator: string | null): void {
+		if (!designator) {
+			showTargetHighlight(null);
+			return;
+		}
+		const found = pickTargetsList.find(t => t.designator === designator) || null;
+		showTargetHighlight(found);
+	}
+
+	function clearMeasure(): void {
+		measureP1 = null;
+		measureP2 = null;
+		while (measureGroup.children.length > 0) {
+			const child = measureGroup.children.pop()!;
+			disposeObjectTree(child);
+		}
+		if (onMeasure) {
+			onMeasure(null);
+		}
+		scheduleRender(2);
+	}
+
+	function drawMeasureOverlay(): void {
+		while (measureGroup.children.length > 0) {
+			const child = measureGroup.children.pop()!;
+			disposeObjectTree(child);
+		}
+		const r = Math.max(0.55, baseRadius * 0.014);
+		if (measureP1) {
+			const g1 = new THREE.SphereGeometry(r, 14, 10);
+			const m1 = new THREE.MeshBasicMaterial({ color: 0xf97316, depthTest: false });
+			const s1 = new THREE.Mesh(g1, m1);
+			s1.position.copy(measureP1);
+			s1.renderOrder = 30;
+			measureGroup.add(s1);
+		}
+		if (measureP1 && measureP2) {
+			const g2 = new THREE.SphereGeometry(r, 14, 10);
+			const m2 = new THREE.MeshBasicMaterial({ color: 0x06b6d4, depthTest: false });
+			const s2 = new THREE.Mesh(g2, m2);
+			s2.position.copy(measureP2);
+			s2.renderOrder = 30;
+			measureGroup.add(s2);
+
+			const lineGeo = new THREE.BufferGeometry().setFromPoints([measureP1, measureP2]);
+			const lineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false });
+			const line = new THREE.Line(lineGeo, lineMat);
+			line.renderOrder = 29;
+			measureGroup.add(line);
+		}
+		scheduleRender(3);
+	}
+
+	function setMeasureMode(enabled: boolean): void {
+		measureMode = Boolean(enabled);
+		renderer.domElement.style.cursor = measureMode ? 'crosshair' : 'grab';
+		if (!measureMode) {
+			scheduleRender(2);
+		}
+	}
+
+	function handlePointerDown(ev: PointerEvent): void {
+		downX = ev.clientX;
+		downY = ev.clientY;
+		downBtn = ev.button;
+	}
+
+	function handlePointerUp(ev: PointerEvent): void {
+		if (disposed || downBtn !== 0 || ev.button !== 0) {
+			return;
+		}
+		if (Math.hypot(ev.clientX - downX, ev.clientY - downY) >= 5) {
+			return;
+		}
+		const rect = renderer.domElement.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) {
+			return;
+		}
+		pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+		pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+		raycaster.setFromCamera(pointerNdc, camera);
+
+		if (measureMode) {
+			const meshObjs = parts.filter(p => p.object.visible).map(p => p.object);
+			const hits = raycaster.intersectObjects(meshObjs, true);
+			if (!hits.length) {
+				return;
+			}
+			const hitLocal = hits[0].point.clone().sub(rootGroup.position);
+			if (!measureP1 || (measureP1 && measureP2)) {
+				measureP1 = hitLocal;
+				measureP2 = null;
+				drawMeasureOverlay();
+				if (onMeasure) {
+					onMeasure({
+						p1: [Number(hitLocal.x.toFixed(2)), Number(hitLocal.y.toFixed(2)), Number(hitLocal.z.toFixed(2))],
+						p2: null,
+						dist_mm: null,
+						dx_mm: null,
+						dy_mm: null,
+						dz_mm: null,
+					});
+				}
+			}
+			else {
+				measureP2 = hitLocal;
+				drawMeasureOverlay();
+				const dx = measureP2.x - measureP1.x;
+				const dy = measureP2.y - measureP1.y;
+				const dz = measureP2.z - measureP1.z;
+				const dist = measureP1.distanceTo(measureP2);
+				if (onMeasure) {
+					onMeasure({
+						p1: [Number(measureP1.x.toFixed(2)), Number(measureP1.y.toFixed(2)), Number(measureP1.z.toFixed(2))],
+						p2: [Number(measureP2.x.toFixed(2)), Number(measureP2.y.toFixed(2)), Number(measureP2.z.toFixed(2))],
+						dist_mm: Number(dist.toFixed(2)),
+						dx_mm: Number(dx.toFixed(2)),
+						dy_mm: Number(dy.toFixed(2)),
+						dz_mm: Number(dz.toFixed(2)),
+					});
+				}
+			}
+			return;
+		}
+
+		if (pickGroup.children.length > 0) {
+			rootGroup.updateMatrixWorld(true);
+			const hits = raycaster.intersectObjects(pickGroup.children, false);
+			if (hits.length > 0) {
+				const target = hits[0].object.userData.pickTarget as ViewerPickTarget | undefined;
+				if (target) {
+					showTargetHighlight(target);
+					if (onPick) {
+						onPick(target);
+					}
+					return;
+				}
+			}
+			showTargetHighlight(null);
+			if (onPick) {
+				onPick(null);
+			}
+		}
+	}
+
+	renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+	renderer.domElement.addEventListener('pointerup', handlePointerUp);
+
+	async function loadParts(inputs: ViewerPartInput[], loadOptions?: { pickTargets?: ViewerPickTarget[] }): Promise<void> {
 		const mySeq = ++loadSeq;
 		const parsedEntries: PartEntry[] = [];
 		const nextBox = new THREE.Box3();
@@ -540,6 +816,8 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		}
 		applyExplode();
 		applyClipState();
+		rebuildPickTargets(loadOptions?.pickTargets || []);
+		clearMeasure();
 		resetCamera();
 	}
 
@@ -577,6 +855,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	function setTheme(nextTheme: ViewerTheme): void {
 		const p = PALETTES[nextTheme === 'dark' ? 'dark' : 'light'];
 		scene.background = new THREE.Color(p.bg);
+		scene.environmentIntensity = nextTheme === 'dark' ? 0.65 : 0.85;
 		hemiLight.color.setHex(p.hemiSky);
 		hemiLight.groundColor.setHex(p.hemiGround);
 		keyLight.intensity = p.keyIntensity;
@@ -699,10 +978,20 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		if (ro) {
 			ro.disconnect();
 		}
+		renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
+		renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+		clearHighlight();
+		clearMeasure();
+		while (pickGroup.children.length > 0) {
+			disposeObjectTree(pickGroup.children.pop()!);
+		}
 		clearParts();
 		controls.dispose();
 		grid.geometry.dispose();
 		(grid.material as THREE.Material).dispose();
+		scene.environment = null;
+		envRT.dispose();
+		pmremGenerator.dispose();
 		renderer.dispose();
 		if (renderer.domElement.parentNode === container) {
 			container.removeChild(renderer.domElement);
@@ -730,6 +1019,9 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		setWireframe,
 		setTheme,
 		setViewPreset,
+		setMeasureMode,
+		clearMeasure,
+		selectComponent,
 		setPaused,
 		getState,
 		applyViewState,

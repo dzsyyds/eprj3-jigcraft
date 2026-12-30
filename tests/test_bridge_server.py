@@ -86,7 +86,7 @@ def test_bridge_server_health_audit_and_gen_form(tmp_path: Path) -> None:
         st, h = _http_json(f"{base}/health")
         assert st == 200
         assert h["ok"] is True
-        assert h["version"] == "0.9.5"
+        assert h["version"] == __import__("jigcraft").__version__
         assert "/api/parse-recipe" in h["endpoints"]
         assert "/api/plan-jig" in h["endpoints"]
         assert "/api/panel-dft" in h["endpoints"]
@@ -309,10 +309,12 @@ def test_bridge_server_validation_errors_return_400_json(tmp_path: Path) -> None
         srv.server_close()
         t.join(timeout=3)
 
-    panel_html = (Path(__file__).resolve().parents[1] / "eda-extension" / "iframe" / "panel.html").read_text(
-        encoding="utf-8"
-    )
-    assert "['RECT', 67, 67]" not in panel_html
-    assert "['RECT', 67, 67, 0]" in panel_html
-    assert "pcb_Autoroute.start" not in panel_html
-    assert "pcb_Document.autoRouting" in panel_html
+    ext_iframe = Path(__file__).resolve().parents[1] / "eda-extension" / "iframe"
+    panel_text = (ext_iframe / "panel.html").read_text(encoding="utf-8") + "\n" + (
+        ext_iframe / "panel.bundle.js"
+    ).read_text(encoding="utf-8")
+    assert "['RECT', 67, 67]" not in panel_text
+    assert '["RECT", 67, 67]' not in panel_text
+    assert "['RECT', 67, 67, 0]" in panel_text or '["RECT", 67, 67, 0]' in panel_text
+    assert "pcb_Autoroute.start" not in panel_text
+    assert "pcb_Document.autoRouting" in panel_text

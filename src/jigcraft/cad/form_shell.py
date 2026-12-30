@@ -348,13 +348,29 @@ def build_parametric_form_shell(
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    from jigcraft.cad.port_overmold import build_port_overmold_recess_parts
+    from jigcraft.cad.print_profile import resolve_print_settings
+    from jigcraft.cad.threemf_plate import export_print_plate_3mf
+
+    p_settings = resolve_print_settings(
+        params.print_profile,
+        float(params.wall_thickness_mm),
+        float(params.clearance_mm),
+        float(params.pcb_fit_mm),
+    )
+    eff_clearance = float(p_settings["clearance_mm"])
+    eff_pcb_fit = float(p_settings["pcb_fit_mm"])
+    hole_comp_r = float(p_settings["hole_comp_r_mm"])
+    snap_tol = float(p_settings["snap_tol_mm"])
+    overmold_clr = float(p_settings["overmold_clearance_mm"])
+
     feat = extract_pcb_features(dut_ir)
     cx, cy = feat.cx, feat.cy
     d_min_x, d_min_y, d_max_x, d_max_y = feat.bbox_mm
     pcb_t = feat.thickness_mm
-    wall = max(1.6, float(params.wall_thickness_mm))
-    bot_clear = max(1.0, feat.max_bot_h_mm + params.clearance_mm)
-    top_clear = max(2.6, feat.max_top_h_mm + params.clearance_mm)
+    wall = max(1.6, float(p_settings["wall_mm"]))
+    bot_clear = max(1.0, feat.max_bot_h_mm + eff_clearance)
+    top_clear = max(2.6, feat.max_top_h_mm + eff_clearance)
 
     margin = max(7.2, wall + 4.8)
     body_w = feat.width_mm + 2.0 * margin
@@ -694,7 +710,11 @@ def build_parametric_form_shell(
     top_part = top_part - _extrude_rect_rounded(cx, cy, cav_w, cav_h, 2.0, z_split - 0.2, z_ceil)
 
     # 减去精确 PCB + 全器件避让实体
-    keepout = _build_keepout_part(dut_ir, feat, params)
+    keepout = _build_keepout_part(
+        dut_ir,
+        feat,
+        params.model_copy(update={"clearance_mm": eff_clearance, "pcb_fit_mm": eff_pcb_fit}),
+    )
     bot_part = bot_part - keepout
     top_part = top_part - keepout
 
@@ -879,6 +899,25 @@ def build_parametric_form_shell(
         top_part = top_part - tunnel
         bot_part = bot_part - tunnel
 
+    # v1.0 插头包胶（Overmold）阶梯凹槽避让
+    overmold_ports: list[dict[str, Any]] = []
+    if params.plug_overmold_recess and feat.ports:
+        outer_bbox_xy = (
+            float(obbox.min.X),
+            float(obbox.min.Y),
+            float(obbox.max.X),
+            float(obbox.max.Y),
+        )
+        recess_parts, overmold_ports = build_port_overmold_recess_parts(
+            feat,
+            outer_bbox_xy,
+            cut_span,
+            extra_clearance_mm=overmold_clr,
+        )
+        for rc in recess_parts:
+            top_part = top_part - rc
+            bot_part = bot_part - rc
+
     # 四角紧固结构（pin / m2_insert / m3_screw / snap_fit），尊重 shield/no_snap 禁区
     no_snap_boxes = [
         (c.bbox_mm[0] - 1.5, c.bbox_mm[1] - 1.5, c.bbox_mm[2] + 1.5, c.bbox_mm[3] + 1.5)
@@ -893,40 +932,52 @@ def build_parametric_form_shell(
     fastener_spec: FastenerSpec
     if fk == "m2_insert":
         bot_depth = min(4.8, max(2.2, (z_split - z_bot) - 1.2))
+        ins_r = 1.6 + hole_comp_r
+        clr_r = 1.15 + hole_comp_r
         for hx, hy in corner_holes:
             with BuildPart() as p_hole:
                 with Locations((hx, hy, z_split - bot_depth)):
-                    Cylinder(radius=1.6, height=bot_depth + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=ins_r, height=bot_depth + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
             with BuildPart() as ch:
                 with Locations((hx, hy, z_split - 0.5)):
-                    Cylinder(radius=1.85, height=0.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=ins_r + 0.25, height=0.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
             bot_part = bot_part - p_hole.part - ch.part
             with BuildPart() as t_hole:
                 with Locations((hx, hy, z_split - 0.2)):
-                    Cylinder(radius=1.15, height=(z_top - z_split) + 1.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=clr_r, height=(z_top - z_split) + 1.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
             with BuildPart() as cb:
                 with Locations((hx, hy, z_top - 1.6)):
-                    Cylinder(radius=2.1, height=2.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=2.1 + hole_comp_r, height=2.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
             top_part = top_part - t_hole.part - cb.part
         fastener_spec = FastenerSpec(
-            kind="m2_insert", locations_mm=corner_holes, hole_diameter_mm=3.2, boss_outer_diameter_mm=5.6, depth_mm=round(bot_depth, 2)
+            kind="m2_insert",
+            locations_mm=corner_holes,
+            hole_diameter_mm=round(ins_r * 2.0, 2),
+            boss_outer_diameter_mm=5.6,
+            depth_mm=round(bot_depth, 2),
         )
     elif fk == "m3_screw":
         bot_depth = min(5.5, max(2.5, (z_split - z_bot) - 1.2))
+        ins_r = 2.0 + hole_comp_r
+        clr_r = 1.65 + hole_comp_r
         for hx, hy in corner_holes:
             with BuildPart() as p_hole:
                 with Locations((hx, hy, z_split - bot_depth)):
-                    Cylinder(radius=2.0, height=bot_depth + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=ins_r, height=bot_depth + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
             bot_part = bot_part - p_hole.part
             with BuildPart() as t_hole:
                 with Locations((hx, hy, z_split - 0.2)):
-                    Cylinder(radius=1.65, height=(z_top - z_split) + 1.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=clr_r, height=(z_top - z_split) + 1.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
             with BuildPart() as cb:
                 with Locations((hx, hy, z_top - 2.0)):
-                    Cylinder(radius=2.9, height=2.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=2.9 + hole_comp_r, height=2.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
             top_part = top_part - t_hole.part - cb.part
         fastener_spec = FastenerSpec(
-            kind="m3_screw", locations_mm=corner_holes, hole_diameter_mm=4.0, boss_outer_diameter_mm=6.6, depth_mm=round(bot_depth, 2)
+            kind="m3_screw",
+            locations_mm=corner_holes,
+            hole_diameter_mm=round(ins_r * 2.0, 2),
+            boss_outer_diameter_mm=6.6,
+            depth_mm=round(bot_depth, 2),
         )
     elif fk == "snap_fit":
         active_snap_locs = [(hx, hy) for hx, hy in corner_holes if not _in_no_snap(hx, hy)]
@@ -934,17 +985,18 @@ def build_parametric_form_shell(
             tab = _extrude_rect(hx, hy, 3.6, 1.2, z_split - 0.2, z_split + 3.0)
             lip = _extrude_rect(hx, hy + 0.25, 3.6, 1.65, z_split + 2.1, z_split + 2.9)
             bot_part = (bot_part + tab + lip) - keepout
-            pocket = _extrude_rect(hx, hy + 0.1, 4.1, 2.2, z_split - 0.2, z_split + 3.4)
+            pocket = _extrude_rect(hx, hy + 0.1, 3.6 + 2.0 * snap_tol, 1.7 + 2.0 * snap_tol, z_split - 0.2, z_split + 3.4)
             top_part = (top_part - pocket) - keepout
         fastener_spec = FastenerSpec(
-            kind="snap_fit", locations_mm=active_snap_locs, hole_diameter_mm=2.2, boss_outer_diameter_mm=3.6, depth_mm=3.2
+            kind="snap_fit", locations_mm=active_snap_locs, hole_diameter_mm=round(1.7 + 2.0 * snap_tol, 2), boss_outer_diameter_mm=3.6, depth_mm=3.2
         )
     else:
+        pin_r = 1.55 + hole_comp_r
         for hx, hy in corner_holes:
             with BuildPart() as hole:
                 with Locations((hx, hy, z_bot - 1.0)):
                     Cylinder(
-                        radius=1.55,
+                        radius=pin_r,
                         height=(z_top - z_bot) + 3.0,
                         align=(Align.CENTER, Align.CENTER, Align.MIN),
                     )
@@ -952,10 +1004,10 @@ def build_parametric_form_shell(
             top_part = top_part - hole.part
             with BuildPart() as cb:
                 with Locations((hx, hy, z_top - 1.4)):
-                    Cylinder(radius=2.8, height=2.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                    Cylinder(radius=2.8 + hole_comp_r, height=2.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
             top_part = top_part - cb.part
         fastener_spec = FastenerSpec(
-            kind="pin", locations_mm=corner_holes, hole_diameter_mm=3.1, boss_outer_diameter_mm=5.6, depth_mm=round(z_top - z_bot, 2)
+            kind="pin", locations_mm=corner_holes, hole_diameter_mm=round(pin_r * 2.0, 2), boss_outer_diameter_mm=5.6, depth_mm=round(z_top - z_bot, 2)
         )
 
     # v0.8.0 产线级结构特征插件（全部默认关闭，按需独立开关）
@@ -1058,6 +1110,16 @@ def build_parametric_form_shell(
     bm.export(str(bot_3mf), file_type="3mf")
     tm.export(str(top_3mf), file_type="3mf")
 
+    plate_parts: list[tuple[str, trimesh.Trimesh, str]] = [
+        ("bottom_shell", bm, "bottom_shell"),
+        ("top_shell", tm, "top_shell"),
+    ]
+    if battery_door_stl_path and Path(battery_door_stl_path).exists():
+        plate_parts.append(
+            ("battery_door", trimesh.load(battery_door_stl_path, force="mesh"), "battery_door")
+        )
+    plate_info = export_print_plate_3mf(plate_parts, out_dir / "print_plate.3mf")
+
     tm_lifted = tm.copy()
     tm_lifted.apply_translation([0.0, 0.0, 8.0])
     trimesh.util.concatenate([bm, tm_lifted]).export(str(asm_stl))
@@ -1086,6 +1148,9 @@ def build_parametric_form_shell(
         warnings=list(feat.port_issues),
         battery_door_stl=battery_door_stl_path,
         feature_meta=feature_meta,
+        print_plate_3mf=plate_info["path"],
+        print_profile_meta=p_settings,
+        overmold_ports=overmold_ports,
     )
 
 

@@ -1058,6 +1058,23 @@ def serve_cmd(host: str, port: int) -> None:
     run_bridge_server(host=host, port=port)
 
 
+@main.command("tray")
+@click.option("--host", default="127.0.0.1", show_default=True, help="仅建议绑定本地环回地址")
+@click.option("--port", type=int, default=18765, show_default=True, help="本地 HTTP 桥接端口")
+@click.option("--log-dir", default=None, help="日志与托盘脚本目录（默认 %LOCALAPPDATA%\\JigCraft\\logs）")
+@click.option("--open-ui", is_flag=True, default=False, help="启动托盘后自动打开工作台 /ui")
+@click.option("--script-out", default=None, help="仅导出托盘 .ps1 启动脚本而不拉起窗口")
+def tray_cmd(host: str, port: int, log_dir: str | None, open_ui: bool, script_out: str | None) -> None:
+    """启动 Windows 原生系统托盘伴侣进程（零额外 GUI 依赖，自动守护桥接服务）。"""
+    from jigcraft.tray import run_tray
+
+    out = run_tray(host=host, port=port, log_dir=log_dir, open_ui=open_ui, script_out=script_out)
+    if script_out:
+        click.echo(f"[jigcraft tray] script exported -> {out}")
+    else:
+        click.echo(f"[jigcraft tray] launched tray daemon for http://{host}:{port} ({out})")
+
+
 @main.command("mcp")
 def mcp_cmd() -> None:
     """以标准 stdio 模式启动 eprj3-jigcraft MCP Server。"""

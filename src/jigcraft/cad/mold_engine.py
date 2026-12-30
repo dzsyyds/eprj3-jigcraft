@@ -45,6 +45,10 @@ class PortOpening(BaseModel):
     aligned: bool = True
     inferred_normal: tuple[float, float] | None = None
     setback_mm: float = 0.0
+    connector_kind: str | None = None
+    overmold_width_mm: float | None = None
+    overmold_height_mm: float | None = None
+    recess_depth_mm: float = 0.0
 
 
 class LedFeature(BaseModel):
@@ -146,6 +150,8 @@ class FormShellParams(BaseModel):
     draft_analysis: bool = True
     min_draft_deg: float = 2.0
     export_hybrid_step: bool = False
+    print_profile: Literal["custom", "fdm_04", "jlc_sla", "sls_nylon"] = "custom"
+    plug_overmold_recess: bool = True
     # v0.8.0 产线级结构特征（全部默认关闭，按需显式开启）
     vent_grille_pro: bool = False
     vent_pattern: Literal["louver", "hex"] = "louver"
@@ -204,6 +210,9 @@ class FormShellResult(BaseModel):
     mechanical_bom: list[dict] = Field(default_factory=list)
     feature_meta: dict = Field(default_factory=dict)
     boolean_engine: str = "build123d"
+    print_plate_3mf: str | None = None
+    print_profile_meta: dict = Field(default_factory=dict)
+    overmold_ports: list[dict] = Field(default_factory=list)
 
 
 def manifold_boolean(
@@ -424,6 +433,21 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
             z_bot = -h
             z_top = 0.3
 
+        from jigcraft.cad.port_overmold import (
+            classify_port_connector_kind,
+            compute_overmold_dimensions,
+        )
+
+        ckind = classify_port_connector_kind(comp.footprint, comp.name, comp.designator)
+        om_w: float | None = None
+        om_h: float | None = None
+        om_depth = 0.0
+        if ckind is not None:
+            om_dims = compute_overmold_dimensions(ckind, span, z_top - z_bot)
+            om_w = float(om_dims["width_mm"])
+            om_h = float(om_dims["height_mm"])
+            om_depth = float(om_dims["recess_depth_mm"])
+
         ports.append(
             PortOpening(
                 designator=comp.designator or f"PORT{len(ports) + 1}",
@@ -439,6 +463,10 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
                     (round(inferred[0], 4), round(inferred[1], 4)) if inferred is not None else None
                 ),
                 setback_mm=round(edge_dist, 3),
+                connector_kind=ckind,
+                overmold_width_mm=om_w,
+                overmold_height_mm=om_h,
+                recess_depth_mm=om_depth,
             )
         )
 

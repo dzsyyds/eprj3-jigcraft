@@ -8,7 +8,7 @@
  */
 import extensionConfig from '../extension.json' with { type: 'json' };
 
-const EXT_VERSION = '0.9.5';
+const EXT_VERSION = String(extensionConfig.version || '0.9.5');
 const BRIDGE_REQ_HEADERS = {
 	'Content-Type': 'application/json',
 	'X-JigCraft-Ext-Version': EXT_VERSION,

@@ -3,7 +3,7 @@
 [![CI](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/dzsyyds/eprj3-jigcraft/actions/workflows/ci.yml)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dzsyyds/eprj3-jigcraft/blob/master/notebooks/ai_prompt_to_enclosure_colab.ipynb)
 
-> **#嘉立创EDA AI生态热身赛** · 工具生态赛道（EDA `.eext` v0.7.0 伴侣插件 / 离线 Three.js 3D 视口 + 干涉红区高亮 / `build123d` 受限沙箱与自愈闭环 / CLI / Python SDK / 13-Tool MCP Server）
+> **嘉立创EDA专业版（`lceda-pro`）** 开源伴侣工具（`.eext` **v0.9.5** 伴侣扩展 / 离线 Three.js 分色 PBR 3D 视口 / 单板与多板叠层外壳 / 真实 3D 器件层高提取 / CLI / Python SDK / **14-Tool MCP Server**）
 
 面向 **嘉立创EDA专业版（`lceda-pro`）** 的确定性 DFT 针床测试治具与板壳机电协同编译引擎：读取任意 `.eprj3` 工程或在线会话，自动求解 Pogo-Pin 针床探针布局，一键生成 1:1 可打板测试底板 PCB（0 DRC）、可发三维猴打印与导入 SolidWorks 的 B-Rep 3D 夹具/外壳（STEP / STL / 3MF + VBA 宏 + 1:1 DXF）、独立交互式 HTML 验收报告与产测脚本模板，并支持结构改版 DXF 反向同步回 PCB。
 
@@ -72,12 +72,14 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 
 ### 3. 嘉立创 EDA 专业版伴侣插件（`eda-extension/`）
 
-提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.7.0.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载，并勾选「允许外部交互」），在 PCB 顶部菜单新增 **JigCraft 智治**：
-- **打开智治协同面板 (6 大工程工作台 + 离线 Three.js 3D 视口 + `build123d` 代码自愈)**：通过 `eda.sys_IFrame.openIFrame` 打开内置工作台（默认浅色工程主题并支持深色切换、兼容 `≤640px` 窄侧栏），完整覆盖机械审计与画布交叉高亮定位、单板针床 (DFT) + 一键新建 1:1 镜像 0-DRC 测试底板 PCB、多联拼板产测 (Panel DFT)、自由定制真 CAD 积木 (`custom`)/预设主题外壳与翻模模具 + 原生 `.epcb2` 3D 外壳、AI 3D 塑壳（拖拽上传 `.glb/.gltf/.stl/.obj/.3mf` 与概念图、Z 轴旋转/缩放，并内置 **受限 `build123d` 代码自愈工作台**：AST 白名单 + 独立子进程硬超时、`outer_solid` 外廓嫁接、3D 干涉红区高亮 `clash_overlay.stl`、多轮 Unified Diff 与 Δ 指标对比），以及 **ECAD ↔ MCAD DXF 双向同步**；内置离线打包 Three.js (`viewer3d.bundle.js`) 支持 **旋转/缩放/平移、爆炸图滑块、Z/X 实时剖切面、零件显隐与线框、全屏 3D 灯箱**，以及 `/ui` 本地热加载壳；
-- **一键机械审计 / 一键生成异形外壳 (本地桥接)**：通过 `eda.sys_ClientUrl.request` 直连本地 `jigcraft serve`（仅监听 `127.0.0.1:18765`），自动调用 `doCrossProbeSelect` 高亮风险器件并弹窗回显结论；
-- **导出 PCB 治具快照 (JSON)**：导出 `<project>_jigcraft_snapshot.json`，可直接通过 `jigcraft extract --eprj3 <snapshot>.json -o dut_ir.json` 消费；
-- **导出 3D 器件高度模型 (OBJ)**：导出 `<project>_components.obj`，搭配 `--obj-3d` 提取真实器件高度；
+提供原生可导入扩展包 `eda-extension/build/dist/eprj3-jigcraft-companion_v0.9.5.eext`（在 EDA 客户端内通过 `高级 -> 扩展管理器... -> 导入` 加载，并勾选「允许外部交互」），在 PCB 顶部菜单新增 **JigCraft 智治**：
+- **核心主线「快速出壳」与「机械与层高」**：默认打开单板/多板外壳工作台，支持真实 3D OBJ+MTL/ZIP 模型自动对齐转为 **分色 PBR `.glb`**（含半透明「安全包络」开关、多板 **LRU 8 板缓存** 与明确回退原因提示）、参数化主题/定制外壳、多板叠层铜柱防撞检测与爆炸图 BOM、立创器件属性与 3D 净高自动提取，以及可配置本地桥接地址/端口；
+- **「更多工具」抽屉（维护模式）**：收敛保留 AI 3D 网格/受限 `build123d` 代码自愈工作台、ECAD ↔ MCAD DXF 双向同步、单板 DFT 针床与 1:1 镜像 0-DRC 测试底板 PCB (`JigCarrier_*`)、多联拼板产测以及原生 `.epcb2` 3D 外壳；
+- **离线 Three.js 3D 视口与桥接**：内置 `viewer3d.bundle.js`、`panel.css`、`panel.bundle.js`（`esbuild` 离线打包，零外部 CDN），默认监听 `127.0.0.1:18765` 并支持在面板顶栏自定义本地环回端口；
+- **导出 PCB 治具快照 (JSON)** 与 **导出 3D 器件高度模型 (OBJ)**，支持 CLI 离线消费；
 - **产线测试脚本多后端**：`report` 生成的 `test_runner.py` 支持 `--backend dry-run`（含 `--inject-fault short|voltage`）、`--backend serial --port COMx` 与 `--backend pyvisa --visa-resource USB0::...`。
+
+> **v1.0.0 路线图（进行中，尚未宣称实物打印验收通过）**：正在按 4 个垂直切片推进 — `V1-S1` 止血重构与导航收敛（已完成） → `V1-S2` 真打印工艺公差（FDM/三维猴 SLA/尼龙）、常见接口插头胶头避让、带命名免支撑 `.3mf` 导出与 3D 拾取/测距/2D 叠层拖拽对齐 → `V1-S3` Windows 零门槛伴侣安装器（内嵌 `.whl` + `uv` + 国内镜像，免 `git`/系统 Python）与系统托盘 → `V1-S4` 真实 PCB 实物 3D 打印装机复盘并发布 `v1.0.0`。
 
 ### 4. MCP Server 配置（Claude Desktop / Cursor / Antigravity）
 
@@ -92,7 +94,7 @@ jigcraft sync-dxf dut_ir.json modified_layout.dxf -o sync_out
 }
 ```
 
-暴露 13 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`generate_native_shell_tool`、`generate_form_shell_tool`、`generate_ai_shell_tool`、`generate_panel_dft_tool`、`parse_recipe_tool`、`sync_dxf_tool`、`build_report_tool`、`run_build123d_sandbox_tool`、`generate_ai_codegen_shell_tool`（双 MCP / Colab T4 工作流详见 [docs/MCP_AI_MESH_WORKFLOW.md](./docs/MCP_AI_MESH_WORKFLOW.md)）。
+暴露 14 个标准化工具：`extract_dut`、`plan_probes_tool`、`generate_carrier_pcb_tool`、`generate_3d_jig_tool`、`generate_native_shell_tool`、`generate_form_shell_tool`、`generate_ai_shell_tool`、`generate_panel_dft_tool`、`parse_recipe_tool`、`sync_dxf_tool`、`build_report_tool`、`run_build123d_sandbox_tool`、`generate_ai_codegen_shell_tool`（双 MCP / Colab T4 工作流详见 [docs/MCP_AI_MESH_WORKFLOW.md](./docs/MCP_AI_MESH_WORKFLOW.md)）。
 
 ---
 
