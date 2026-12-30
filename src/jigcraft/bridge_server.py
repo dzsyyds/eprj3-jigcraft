@@ -26,6 +26,7 @@ from jigcraft.cad.code_sandbox import run_self_healing_codegen
 from jigcraft.cad.custom_recipe import CustomShellRecipe, parse_prompt_to_recipe
 from jigcraft.cad.form_shell import FormShellParams, generate_form_enclosure
 from jigcraft.cad.interference import _build_component_mesh, _build_dut_pcb_mesh, _build_protrusion_mesh, check_interference
+from jigcraft.cad.pcb_visual import build_pcb_viewer_parts
 from jigcraft.cad.multiboard import (
     MultiBoardShellParams,
     build_demo_multiboard_payload,
@@ -65,7 +66,7 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.9.4"
+BRIDGE_VERSION = "0.9.5"
 API_VERSION = 2
 MIN_EXTENSION_VERSION = "0.7.1"
 _ENDPOINTS = [
@@ -133,6 +134,8 @@ def _ext_version_upgrade_error(raw_ver: str | None) -> dict[str, Any] | None:
 _VIEWER_LOCK = threading.Lock()
 _VIEWER_BUNDLES: OrderedDict[str, dict[str, Path]] = OrderedDict()
 _VIEWER_MAX_BUNDLES = 32
+_OBJ3D_CACHE: OrderedDict[str, tuple[str | None, str | None]] = OrderedDict()
+_OBJ3D_MAX_ITEMS = 6
 _MAX_DXF_BYTES = 10 * 1024 * 1024
 _MAX_BODY_BYTES = 48 * 1024 * 1024
 _MAX_CHUNK_HEADER_LINE = 4096
@@ -225,27 +228,84 @@ def _export_dut_pcb_preview_stl(dut: DutIR, out_dir: Path) -> Path | None:
         return None
 
 
+def _obj3d_cache_key(snapshot: Any, dut: DutIR) -> str:
+    if isinstance(snapshot, dict):
+        pcb_uuid = str(snapshot.get("pcbUuid") or snapshot.get("pcb_uuid") or "").strip()
+        if pcb_uuid:
+            return f"pcb:{pcb_uuid}"
+        proj_uuid = str(snapshot.get("projectUuid") or snapshot.get("project_uuid") or "").strip()
+        proj_name = str(snapshot.get("projectName") or snapshot.get("project_name") or "").strip()
+        if proj_uuid or proj_name:
+            return f"proj:{proj_uuid}:{proj_name}"
+    if dut.project_uuid:
+        return f"proj:{dut.project_uuid}:{dut.project_name}"
+    return f"name:{dut.project_name}"
+
+
+def _resolve_snapshot_obj3d(snapshot: Any, dut: DutIR) -> tuple[str | None, str | None]:
+    """提取或复用同板缓存的嘉立创EDA 3D OBJ/ZIP 载荷。"""
+    obj_text: str | None = None
+    obj_zip_b64: str | None = None
+    use_cached = True
+    if isinstance(snapshot, dict):
+        raw_t = snapshot.get("obj3DText")
+        raw_z = snapshot.get("obj3DZipBase64")
+        if isinstance(raw_t, str) and raw_t.strip():
+            obj_text = raw_t
+        if isinstance(raw_z, str) and raw_z.strip():
+            obj_zip_b64 = raw_z
+        if snapshot.get("useCachedObj3D") is False:
+            use_cached = False
+
+    key = _obj3d_cache_key(snapshot, dut)
+    with _VIEWER_LOCK:
+        if obj_text or obj_zip_b64:
+            _OBJ3D_CACHE[key] = (obj_text, obj_zip_b64)
+            _OBJ3D_CACHE.move_to_end(key)
+            while len(_OBJ3D_CACHE) > _OBJ3D_MAX_ITEMS:
+                _OBJ3D_CACHE.popitem(last=False)
+            return obj_text, obj_zip_b64
+        if use_cached and key in _OBJ3D_CACHE:
+            _OBJ3D_CACHE.move_to_end(key)
+            return _OBJ3D_CACHE[key]
+    return None, None
+
+
 def _register_viewer_bundle(
     dut: DutIR,
     out_dir: Path,
     part_specs: list[tuple[Any, ...]],
+    *,
+    obj_text: str | None = None,
+    obj_zip_b64: str | None = None,
 ) -> dict[str, Any] | None:
-    pcb_stl = _export_dut_pcb_preview_stl(dut, out_dir)
-    entries: list[tuple[str, str, str, float, Path, float | None, bool]] = []
+    entries: list[tuple[str, str, str, float, Path, float | None, bool, str, bool]] = []
     for spec in part_specs:
         key, label, color, explode_dir, raw_path = spec[:5]
         opacity = float(spec[5]) if len(spec) >= 6 and spec[5] is not None else None
         highlight = bool(spec[6]) if len(spec) >= 7 else False
         p = Path(raw_path) if raw_path else None
         if p is not None and p.exists() and p.is_file():
-            entries.append((str(key), str(label), str(color), float(explode_dir), p.resolve(), opacity, highlight))
-    if pcb_stl is not None and pcb_stl.exists():
-        entries.append(("pcb", "PCB 板卡", "#10b981", 0.0, pcb_stl.resolve(), None, False))
+            fmt = "glb" if p.suffix.lower() == ".glb" else "stl"
+            entries.append((str(key), str(label), str(color), float(explode_dir), p.resolve(), opacity, highlight, fmt, True))
+
+    pcb_parts, has_real_3d = build_pcb_viewer_parts(
+        dut,
+        out_dir,
+        obj_text=obj_text,
+        obj_zip_b64=obj_zip_b64,
+    )
+    if pcb_parts:
+        entries.extend(pcb_parts)
+    else:
+        pcb_stl = _export_dut_pcb_preview_stl(dut, out_dir)
+        if pcb_stl is not None and pcb_stl.exists():
+            entries.append(("pcb", "PCB 板卡", "#10b981", 0.0, pcb_stl.resolve(), None, False, "stl", True))
     if not entries:
         return None
 
     token = secrets.token_hex(12)
-    path_map = {key: p for key, _, _, _, p, _, _ in entries}
+    path_map = {key: p for key, _, _, _, p, _, _, _, _ in entries}
     with _VIEWER_LOCK:
         _VIEWER_BUNDLES[token] = path_map
         _VIEWER_BUNDLES.move_to_end(token)
@@ -254,6 +314,7 @@ def _register_viewer_bundle(
 
         return {
             "token": token,
+            "has_real_3d": has_real_3d,
             "parts": [
                 {
                     "key": key,
@@ -262,31 +323,38 @@ def _register_viewer_bundle(
                     "explode_dir": explode_dir,
                     "opacity": opacity,
                     "highlight": highlight,
+                    "format": fmt,
+                    "default_visible": default_visible,
                     "bytes": int(p.stat().st_size),
                 }
-                for key, label, color, explode_dir, p, opacity, highlight in entries
+                for key, label, color, explode_dir, p, opacity, highlight, fmt, default_visible in entries
             ],
         }
 
 
 def _register_multiboard_viewer_bundle(res: Any) -> dict[str, Any] | None:
-    palette = ["#10b981", "#3b82f6", "#f59e0b", "#8b5cf6", "#ec4899"]
-    entries: list[tuple[str, str, str, float, Path, float | None, bool]] = []
+    palette = ["#146c43", "#1d4ed8", "#334155", "#6d28d9", "#9f1239"]
+    entries: list[tuple[str, str, str, float, Path, float | None, bool, str, bool]] = []
     b_stl = Path(res.bottom_shell_stl)
     t_stl = Path(res.top_shell_stl)
     if b_stl.exists():
-        entries.append(("bottom", "下壳", "#64748b", -1.4, b_stl.resolve(), 0.72, False))
+        entries.append(("bottom", "下壳", "#64748b", -1.4, b_stl.resolve(), 0.72, False, "stl", True))
+    glb_map: dict[str, str] = getattr(res, "board_glb_paths", None) or {}
+    real_flags: dict[str, bool] = getattr(res, "board_real_3d_flags", None) or {}
     for idx, (bid, p_str) in enumerate(res.board_stl_paths.items()):
-        bp = Path(p_str)
+        glb_str = glb_map.get(bid)
+        bp = Path(glb_str) if (glb_str and Path(glb_str).exists()) else Path(p_str)
         if bp.exists():
             col = palette[idx % len(palette)]
-            entries.append((f"board_{idx}", f"板层 {idx + 1}: {bid}", col, float(idx) * 0.85, bp.resolve(), None, False))
+            fmt = "glb" if bp.suffix.lower() == ".glb" else "stl"
+            suffix = " (真实3D)" if real_flags.get(bid) else ""
+            entries.append((f"board_{idx}", f"板层 {idx + 1}: {bid}{suffix}", col, float(idx) * 0.85, bp.resolve(), None, False, fmt, True))
     if t_stl.exists():
-        entries.append(("top", "上壳", "#94a3b8", float(len(res.board_stl_paths)) * 0.9 + 0.9, t_stl.resolve(), 0.55, False))
+        entries.append(("top", "上壳", "#94a3b8", float(len(res.board_stl_paths)) * 0.9 + 0.9, t_stl.resolve(), 0.55, False, "stl", True))
     if not entries:
         return None
     token = secrets.token_hex(12)
-    path_map = {key: p for key, _, _, _, p, _, _ in entries}
+    path_map = {key: p for key, _, _, _, p, _, _, _, _ in entries}
     with _VIEWER_LOCK:
         _VIEWER_BUNDLES[token] = path_map
         _VIEWER_BUNDLES.move_to_end(token)
@@ -294,6 +362,7 @@ def _register_multiboard_viewer_bundle(res: Any) -> dict[str, Any] | None:
             _VIEWER_BUNDLES.popitem(last=False)
     return {
         "token": token,
+        "has_real_3d": bool(real_flags and any(real_flags.values())),
         "parts": [
             {
                 "key": key,
@@ -302,9 +371,11 @@ def _register_multiboard_viewer_bundle(res: Any) -> dict[str, Any] | None:
                 "explode_dir": explode_dir,
                 "opacity": opacity,
                 "highlight": highlight,
+                "format": fmt,
+                "default_visible": default_visible,
                 "bytes": int(p.stat().st_size),
             }
-            for key, label, color, explode_dir, p, opacity, highlight in entries
+            for key, label, color, explode_dir, p, opacity, highlight, fmt, default_visible in entries
         ],
     }
 _ALLOWED_MESH_EXTS = {".glb", ".gltf", ".stl", ".obj", ".3mf"}
@@ -508,6 +579,7 @@ def _exec_plan_jig(
             intf_res.model_dump_json(indent=2), encoding="utf-8"
         )
         interference_mm3 = float(intf_res.total_interference_volume_mm3)
+        obj_text, obj_zip_b64 = _resolve_snapshot_obj3d(data.get("snapshot"), dut)
         viewer_bundle = _register_viewer_bundle(
             dut,
             cad_dir,
@@ -515,6 +587,8 @@ def _exec_plan_jig(
                 ("bottom", "下托盘/底壳", "#38bdf8", -1.0, cad_res.tray_stl),
                 ("top", "上压盖/上壳", "#f59e0b", 1.0, cad_res.lid_stl),
             ],
+            obj_text=obj_text,
+            obj_zip_b64=obj_zip_b64,
         )
 
     if build_report:
@@ -609,7 +683,14 @@ def _exec_gen_form(
     if res.mold is not None:
         form_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, res.mold.mold_bottom_stl))
         form_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, res.mold.mold_top_stl))
-    viewer_bundle = _register_viewer_bundle(dut, out_dir, form_specs)
+    obj_text, obj_zip_b64 = _resolve_snapshot_obj3d(data.get("snapshot"), dut)
+    viewer_bundle = _register_viewer_bundle(
+        dut,
+        out_dir,
+        form_specs,
+        obj_text=obj_text,
+        obj_zip_b64=obj_zip_b64,
+    )
     return {
         "ok": res.ok,
         "kind": "gen_form",
@@ -736,7 +817,14 @@ def _exec_ai_shell(
     if fr.mold is not None:
         ai_specs.append(("mold_bottom", "下模具", "#64748b", -1.6, fr.mold.mold_bottom_stl))
         ai_specs.append(("mold_top", "上模具", "#94a3b8", 1.6, fr.mold.mold_top_stl))
-    viewer_bundle = _register_viewer_bundle(dut, out_dir, ai_specs)
+    obj_text, obj_zip_b64 = _resolve_snapshot_obj3d(data.get("snapshot"), dut)
+    viewer_bundle = _register_viewer_bundle(
+        dut,
+        out_dir,
+        ai_specs,
+        obj_text=obj_text,
+        obj_zip_b64=obj_zip_b64,
+    )
     return {
         "ok": fr.ok,
         "kind": "ai_shell",
@@ -824,6 +912,7 @@ def _exec_ai_codegen(
         process_unreg=process_unreg,
     )
 
+    obj_text_cg, obj_zip_cg = _resolve_snapshot_obj3d(data.get("snapshot"), dut)
     attempt_payloads: list[dict[str, Any]] = []
     for att in loop_res.attempts:
         specs: list[tuple[Any, ...]] = []
@@ -843,7 +932,17 @@ def _exec_ai_codegen(
             specs.append(("clash", "干涉红区", "#ef4444", 0.0, att.clash_overlay_stl, 0.78, True))
 
         att_dir = out_dir / f"attempt_{att.attempt_index}"
-        att_bundle = _register_viewer_bundle(dut, att_dir if att_dir.exists() else out_dir, specs) if specs else None
+        att_bundle = (
+            _register_viewer_bundle(
+                dut,
+                att_dir if att_dir.exists() else out_dir,
+                specs,
+                obj_text=obj_text_cg,
+                obj_zip_b64=obj_zip_cg,
+            )
+            if specs
+            else None
+        )
         attempt_payloads.append(
             {
                 "attempt_index": att.attempt_index,
@@ -1105,6 +1204,19 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             or (Path.cwd() / "jigcraft_bridge_out")
         ).resolve()
 
+    def _extract_assembly_obj3d_map(self, data: Any, assembly: AssemblyIR) -> dict[str, tuple[str | None, str | None]]:
+        out: dict[str, tuple[str | None, str | None]] = {}
+        raw_boards = data.get("boards") if isinstance(data, dict) else None
+        if not isinstance(raw_boards, list):
+            return out
+        for idx, b in enumerate(assembly.boards):
+            item = raw_boards[idx] if idx < len(raw_boards) else None
+            snap = item.get("snapshot") if isinstance(item, dict) else None
+            pair = _resolve_snapshot_obj3d(snap, b.dut)
+            if pair[0] or pair[1]:
+                out[b.board_id] = pair
+        return out
+
     def _parse_assembly_payload(self, data: Any) -> AssemblyIR:
         if not isinstance(data, dict):
             raise ValueError("multiboard payload must be a JSON object")
@@ -1357,22 +1469,25 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 self._send_json(404, {"ok": False, "error": "mesh token or part not found"})
                 return
             raw = target.read_bytes()
+            fmt = "glb" if target.suffix.lower() == ".glb" else "stl"
             if encoding == "base64":
                 self._send_json(
                     200,
                     {
                         "ok": True,
                         "part": part,
+                        "format": fmt,
                         "bytes": len(raw),
                         "b64": base64.b64encode(raw).decode("ascii"),
                     },
                     extra_headers={"Cache-Control": "no-store"},
                 )
             else:
+                mime = "model/gltf-binary" if fmt == "glb" else "application/octet-stream"
                 self._send_bytes(
                     200,
                     raw,
-                    "application/octet-stream",
+                    mime,
                     extra_headers={"Cache-Control": "no-store"},
                 )
             return
@@ -1561,7 +1676,10 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             )
             stem = _safe_stem(assembly.assembly_name)
             out_dir_mb = self._base_out_root() / stem / "multiboard_shell"
-            res_mb = generate_multiboard_enclosure(assembly, out_dir_mb, mp)
+            mb_obj_map = self._extract_assembly_obj3d_map(data, assembly)
+            res_mb = generate_multiboard_enclosure(
+                assembly, out_dir_mb, mp, board_obj3d_map=mb_obj_map
+            )
             vb_mb = _register_multiboard_viewer_bundle(res_mb)
             self._send_json(
                 200,
@@ -1622,7 +1740,10 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                         auto_fix_standoff=bool(job_data_mb.get("auto_fix_standoff", False)),
                     )
                     progress_cb("build", 60, "构建水密多板外壳、爆炸图与铜柱 BOM")
-                    res_j = generate_multiboard_enclosure(assembly_job, out_dir_mb_job, mp_j)
+                    mb_obj_map_j = self._extract_assembly_obj3d_map(job_data_mb, assembly_job)
+                    res_j = generate_multiboard_enclosure(
+                        assembly_job, out_dir_mb_job, mp_j, board_obj3d_map=mb_obj_map_j
+                    )
                     vb_j = _register_multiboard_viewer_bundle(res_j)
                     progress_cb("done", 100, "完成多板装配校核")
                     return {
@@ -2094,6 +2215,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 p_png = cad_dir / "preview_views.png"
                 if p_png.exists():
                     preview_png_path = p_png
+                obj_text_dxf, obj_zip_dxf = _resolve_snapshot_obj3d(data.get("snapshot"), dut)
                 viewer_bundle = _register_viewer_bundle(
                     updated_ir,
                     cad_dir,
@@ -2101,6 +2223,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                         ("bottom", "改版下托盘", "#38bdf8", -1.0, cad_dir / "tray.stl"),
                         ("top", "改版上压盖", "#f59e0b", 1.0, cad_dir / "lid.stl"),
                     ],
+                    obj_text=obj_text_dxf,
+                    obj_zip_b64=obj_zip_dxf,
                 )
             highlight_designators = sorted(
                 {v.designator for v in res.diff.clearance_violations if v.designator}

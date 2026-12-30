@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>JigCraft 智治 v0.9.4 · 机电协同与多板叠层工作台</title>
+  <title>JigCraft 智治 v0.9.5 · 机电协同与多板叠层工作台</title>
   <style id="jigcraft-style">
     @property --fade-start {
       syntax: "<length>";
@@ -1586,6 +1586,10 @@
             <button type="button" data-sub-group="testing" data-sub-tab="panel" aria-pressed="false" hidden>多联拼板</button>
           </div>
           <div class="workspace-bar-actions">
+            <label class="toggle-chip" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-secondary);cursor:pointer;white-space:nowrap;margin-right:4px;" title="导出嘉立创EDA真实 3D 器件模型用于彩色视口与精确层高；同板自动缓存，关闭或离线时自动使用分色包络">
+              <input type="checkbox" id="chkReal3dModels" checked style="margin:0;accent-color:var(--accent);" />
+              <span>真实 3D 器件</span>
+            </label>
             <button type="button" class="btn sm" id="btnSync3DHeights" data-ctx-tab="audit" title="拉取 3D OBJ（支持 V4 ZIP）与立创器件属性并刷新实测层高">
               <span>同步 3D 实测层高</span>
             </button>
@@ -2396,7 +2400,7 @@
       </div>
       <div class="status-line">
         <span class="status-msg" id="statusMsg">就绪：点击任意模块按钮运行；打开面板时会自动检测桥接与当前 PCB。</span>
-        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.9.4</span>
+        <span class="mono" style="color:var(--text-muted);flex-shrink:0;">v0.9.5</span>
       </div>
     </footer>
   </div>
@@ -2419,7 +2423,7 @@
   <script id="jigcraft-app">
   (() => {
     const BRIDGE_BASE = 'http://127.0.0.1:18765';
-    const EXT_VERSION = '0.9.4';
+    const EXT_VERSION = '0.9.5';
     const PREFS_KEY = 'jigcraft_prefs_v1';
     const VIEWER_CACHE_LIMIT = 24;
     let activeJobId = null;
@@ -2483,6 +2487,7 @@
       lastCarrierStem: '',
       standaloneSnapshot: null,
       lightboxZoomActual: false,
+      obj3DCache: { key: '', obj3DText: '', obj3DZipBase64: '' },
     };
     const state = window.state;
     const activeViewers = new Map();
@@ -2920,17 +2925,25 @@
         } catch {}
       }
 
-      // 可选：抓真实 3D OBJ（兼容 JLCEDA V4 application/zip 包）
+      // 可选/自动：抓真实 3D OBJ+MTL（兼容 JLCEDA V4 application/zip 包，同板会话内自动缓存）
       let obj3DText = '';
       let obj3DZipBase64 = '';
-      if (opts && opts.include3DObj && api.pcb_ManufactureData && typeof api.pcb_ManufactureData.get3DFile === 'function') {
+      const real3dEl = $('chkReal3dModels');
+      const real3dPref = real3dEl ? Boolean(real3dEl.checked) : true;
+      const want3D = Boolean(opts && (opts.include3DObj === true || (opts.include3DObj === 'auto' && real3dPref)));
+      const forceRefresh3D = Boolean(opts && opts.forceRefresh3D);
+      const cacheKey3D = `${projInfo.uuid || ''}:${pcbUuid || ''}`;
+      if (want3D && !forceRefresh3D && state.obj3DCache && state.obj3DCache.key === cacheKey3D && (state.obj3DCache.obj3DText || state.obj3DCache.obj3DZipBase64)) {
+        obj3DText = state.obj3DCache.obj3DText || '';
+        obj3DZipBase64 = state.obj3DCache.obj3DZipBase64 || '';
+      } else if (want3D && api.pcb_ManufactureData && typeof api.pcb_ManufactureData.get3DFile === 'function') {
         try {
-          setStatus('正在导出 3D OBJ 实测模型...');
+          setStatus('正在导出 3D OBJ+MTL 真实器件模型...');
           const objFile = await api.pcb_ManufactureData.get3DFile('jigcraft_3d', 'obj', ['Component Model'], 'Parts', true);
           if (objFile) {
             const ab = await objFile.arrayBuffer();
             const u8 = new Uint8Array(ab);
-            if (u8.length <= 10 * 1024 * 1024) {
+            if (u8.length <= 18 * 1024 * 1024) {
               if (u8.length >= 2 && u8[0] === 0x50 && u8[1] === 0x4b) {
                 let bin = '';
                 const chunk = 0x8000;
@@ -2941,6 +2954,11 @@
               } else {
                 obj3DText = new TextDecoder().decode(u8);
               }
+              if (obj3DText || obj3DZipBase64) {
+                state.obj3DCache = { key: cacheKey3D, obj3DText, obj3DZipBase64 };
+              }
+            } else {
+              setStatus('真实 3D 模型超过 18MB 上限，已自动回退为分色器件包络。', 'warn');
             }
           }
         } catch {}
@@ -2986,6 +3004,11 @@
           if (el) {
             el.addEventListener('change', () => savePrefs({ [id]: el.value }));
           }
+        }
+        const real3dChk = $('chkReal3dModels');
+        if (real3dChk) {
+          if (prefs.real3dModels != null) real3dChk.checked = Boolean(prefs.real3dModels);
+          real3dChk.addEventListener('change', () => savePrefs({ real3dModels: real3dChk.checked }));
         }
         if (prefs.activeTab && (TAB_GROUP_MAP[prefs.activeTab] || $(`pane-${prefs.activeTab}`))) {
           activateTab(prefs.activeTab, false);
@@ -3207,6 +3230,8 @@
           explodeDir: Number(p.explode_dir || 0),
           opacity: p.opacity != null ? Number(p.opacity) : (p.key === 'mold_top' ? 0.72 : 1),
           highlight: Boolean(p.highlight || p.key === 'clash'),
+          format: p.format || 'stl',
+          defaultVisible: p.default_visible !== false,
           buffer: buf.slice(0),
         });
       }
@@ -3292,13 +3317,14 @@
         const curTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
         const ctrl = lib.createViewer(host, { theme: curTheme });
         host.appendChild(hint);
-        ctrl.loadParts(loadedParts);
+        await ctrl.loadParts(loadedParts);
 
         const st = typeof ctrl.getStats === 'function' ? ctrl.getStats() : null;
         if (st && Array.isArray(st.sizeMm) && (st.sizeMm[0] > 0 || st.sizeMm[1] > 0 || st.sizeMm[2] > 0)) {
           const dimsBadge = document.createElement('span');
           dimsBadge.className = 'viewer3d-dims mono';
-          dimsBadge.textContent = `${st.sizeMm[0]} × ${st.sizeMm[1]} × ${st.sizeMm[2]} mm · ${(st.triangles / 1000).toFixed(1)}k 面`;
+          const modeTag = bundle.has_real_3d ? ' · 真实 3D 器件' : ' · 分色器件包络';
+          dimsBadge.textContent = `${st.sizeMm[0]} × ${st.sizeMm[1]} × ${st.sizeMm[2]} mm · ${(st.triangles / 1000).toFixed(1)}k 面${modeTag}`;
           host.appendChild(dimsBadge);
         }
 
@@ -3307,7 +3333,8 @@
           const chip = document.createElement('button');
           chip.type = 'button';
           chip.className = 'viewer3d-chip';
-          chip.setAttribute('aria-pressed', 'true');
+          const initVis = p.defaultVisible !== false;
+          chip.setAttribute('aria-pressed', String(initVis));
           chip.innerHTML = `<span class="viewer3d-swatch" style="background:${escapeHtml(p.color)};"></span><span>${escapeHtml(p.label)}</span>`;
           chip.addEventListener('click', () => {
             const next = chip.getAttribute('aria-pressed') !== 'true';
@@ -3829,7 +3856,7 @@
       const isDirect = mode === 'code';
       setStatus(isDirect ? '正在受限沙箱中执行当前 build123d 代码...' : '正在生成 build123d 代码并执行干涉自愈闭环...');
       setStageLoading($('aiStage'));
-      const snapshot = await collectSnapshot();
+      const snapshot = await collectSnapshot({ include3DObj: 'auto' });
       const payload = {
         snapshot,
         mode,
@@ -3873,7 +3900,7 @@
 
     async function executeAudit(include3DObj) {
       setStatus(include3DObj ? '正在采集 PCB 与 3D 实测模型并执行审计...' : '正在采集 PCB 快照并执行机械审计...');
-      const snapshot = await collectSnapshot({ include3DObj });
+      const snapshot = await collectSnapshot({ include3DObj, forceRefresh3D: Boolean(include3DObj) });
       const data = await requestBridge('/api/audit', 'POST', { snapshot });
       updateTelemetry(data.board);
       state.auditIssues = data.issues || [];
@@ -3941,7 +3968,7 @@
       const mode = $('jig3dMode').value;
       setStatus(mode === 'fast' ? '正在规划 DFT 弹簧探针与 2D 镜像 SVG...' : '正在规划 DFT 针床并编译 3D 夹具与干涉校验...');
       setStageLoading($('jigStage'));
-      const snapshot = await collectSnapshot();
+      const snapshot = await collectSnapshot({ include3DObj: mode !== 'fast' ? 'auto' : false });
       const payload = {
         snapshot,
         probe_type: $('jigProbeType').value,
@@ -4283,7 +4310,7 @@
     $('btnRunShell').addEventListener('click', () => runWithBusy($('btnRunShell'), '编译外壳中...', async () => {
       setStatus('正在编译参数化异形外壳与拔模角分析...');
       setStageLoading($('shellStage'));
-      const snapshot = await collectSnapshot();
+      const snapshot = await collectSnapshot({ include3DObj: 'auto' });
       const style = $('shellStyle').value;
       const body = {
         snapshot,
@@ -4365,7 +4392,7 @@
     $('btnRunAi').addEventListener('click', () => runWithBusy($('btnRunAi'), '编译 AI 塑壳...', async () => {
       setStatus('正在执行 AI 3D 网格修补、掏空分壳与干涉门禁...');
       setStageLoading($('aiStage'));
-      const snapshot = await collectSnapshot();
+      const snapshot = await collectSnapshot({ include3DObj: 'auto' });
       const payload = {
         snapshot,
         provider: state.aiUploadMeshB64 ? 'file' : $('aiProvider').value,
@@ -4495,7 +4522,7 @@
       }
       setStatus('正在解析改版 DXF、执行净距校验并按需重生成 3D...');
       if ($('dxfRegen3d').checked) setStageLoading($('dxfStage'));
-      const snapshot = await collectSnapshot();
+      const snapshot = await collectSnapshot({ include3DObj: $('dxfRegen3d').checked ? 'auto' : false });
       const data = await requestBridge('/api/sync-dxf', 'POST', {
         snapshot,
         dxf_b64: state.dxfUploadB64,
@@ -4935,7 +4962,7 @@
             rBtn.addEventListener('click', async (e) => {
               e.stopPropagation();
               try {
-                const snap = await collectSnapshot();
+                const snap = await collectSnapshot({ include3DObj: 'auto' });
                 if (drawer) drawer.close();
                 if (openHistoryBtn) openHistoryBtn.setAttribute('aria-expanded', 'false');
                 activateTab('ai');
@@ -5218,7 +5245,7 @@
     }));
 
     if ($('btnMbAddCurrent')) $('btnMbAddCurrent').addEventListener('click', () => runWithBusy($('btnMbAddCurrent'), '采集中...', async () => {
-      const snap = await collectSnapshot();
+      const snap = await collectSnapshot({ include3DObj: 'auto' });
       const idx = mbState.boards.length;
       const pName = snap.projectName || snap.project_name || `PCB #${idx + 1}`;
       const isIr = Boolean(snap && snap.outline);
@@ -5257,7 +5284,7 @@
             await new Promise((r) => setTimeout(r, 400));
           }
         }
-        const snap = await collectSnapshot();
+        const snap = await collectSnapshot({ include3DObj: 'auto' });
         const idx = mbState.boards.length;
         const pName = info.name || snap.projectName || snap.project_name || `PCB #${idx + 1}`;
         mbState.boards.push({

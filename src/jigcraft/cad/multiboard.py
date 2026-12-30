@@ -108,6 +108,8 @@ class MultiBoardShellResult(BaseModel):
     bottom_shell_3mf: str
     top_shell_3mf: str
     board_stl_paths: dict[str, str] = Field(default_factory=dict)
+    board_glb_paths: dict[str, str] = Field(default_factory=dict)
+    board_real_3d_flags: dict[str, bool] = Field(default_factory=dict)
     preview_png: str
     exploded_view_png: str
     mechanical_bom_md: str
@@ -1142,6 +1144,8 @@ def generate_multiboard_enclosure(
     assembly: AssemblyIR,
     output_dir: str | Path,
     params: MultiBoardShellParams | None = None,
+    *,
+    board_obj3d_map: dict[str, tuple[str | None, str | None]] | None = None,
 ) -> MultiBoardShellResult:
     """生成支持多板平行叠层/错位子板/上下盖分装的水密外壳、爆炸图与铜柱 BOM。"""
     p = params or MultiBoardShellParams()
@@ -1175,7 +1179,15 @@ def generate_multiboard_enclosure(
     board_mesh_map: dict[str, tuple[trimesh.Trimesh, list[tuple[str, str, trimesh.Trimesh]]]] = {}
     keepout_parts: list[manifold3d.Manifold] = []
     board_stl_paths: dict[str, str] = {}
+    board_glb_paths: dict[str, str] = {}
+    board_real_3d_flags: dict[str, bool] = {}
     board_visual_entries: list[tuple[str, trimesh.Trimesh, tuple[int, int, int]]] = []
+
+    from jigcraft.cad.pcb_visual import (
+        MULTIBOARD_SOLDER_MASK_RGB,
+        build_colored_pcb_glb,
+        build_real_pcb_glb_from_obj_payload,
+    )
 
     for idx, b in enumerate(working_assembly.boards):
         bid = b.board_id
@@ -1184,12 +1196,39 @@ def generate_multiboard_enclosure(
         t_duts[bid] = t_dut
         board_mesh_map[bid] = (pcb_m, comp_ms)
 
-        # 导出各层独立组合 STL 供 Three.js 交互视口与爆炸图使用
+        # 导出各层独立组合 STL 供兼容性与静态校验使用
         combined_parts = [pcb_m] + [cm for _, _, cm in comp_ms]
         board_combined = trimesh.util.concatenate(combined_parts)
         b_stl = out_dir / f"board_{idx}_{bid}.stl"
         board_combined.export(str(b_stl))
         board_stl_paths[bid] = str(b_stl)
+
+        # 导出彩色 / 真实 3D 器件 GLB 供 Three.js 交互视口渲染
+        tint = MULTIBOARD_SOLDER_MASK_RGB[idx % len(MULTIBOARD_SOLDER_MASK_RGB)]
+        b_glb = out_dir / f"board_{idx}_{bid}.glb"
+        obj_pair = (board_obj3d_map or {}).get(bid)
+        glb_out: Path | None = None
+        is_real = False
+        if obj_pair and (obj_pair[0] or obj_pair[1]):
+            glb_out = build_real_pcb_glb_from_obj_payload(
+                b.dut,
+                b_glb,
+                obj_text=obj_pair[0],
+                obj_zip_b64=obj_pair[1],
+                pose=pose,
+                board_color_rgb=tint,
+            )
+            is_real = glb_out is not None
+        if glb_out is None:
+            glb_out = build_colored_pcb_glb(
+                b.dut,
+                b_glb,
+                pose=pose,
+                board_color_rgb=tint,
+            )
+        if glb_out is not None and glb_out.exists():
+            board_glb_paths[bid] = str(glb_out)
+        board_real_3d_flags[bid] = is_real
         board_visual_entries.append((bid, board_combined, BOARD_LAYER_COLORS[idx % len(BOARD_LAYER_COLORS)]))
 
         # 累加联合避让体 (PCB + 双面器件包络)
@@ -1495,6 +1534,8 @@ def generate_multiboard_enclosure(
         bottom_shell_3mf=str(bot_3mf),
         top_shell_3mf=str(top_3mf),
         board_stl_paths=board_stl_paths,
+        board_glb_paths=board_glb_paths,
+        board_real_3d_flags=board_real_3d_flags,
         preview_png=preview_png,
         exploded_view_png=exploded_png,
         mechanical_bom_md=bom_md,

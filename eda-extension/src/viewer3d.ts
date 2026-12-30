@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 
 export type ViewerTheme = 'light' | 'dark';
 export type ClipAxis = 'none' | 'z' | 'x';
 export type ViewPreset = 'iso' | 'top' | 'front' | 'right';
+export type PartFormat = 'stl' | 'glb';
 
 export interface ViewerStateSnapshot {
 	explode: number;
@@ -21,11 +23,13 @@ export interface ViewerPartInput {
 	opacity?: number;
 	explodeDir?: number;
 	highlight?: boolean;
+	format?: PartFormat;
+	defaultVisible?: boolean;
 	buffer: ArrayBuffer;
 }
 
 export interface JigCraftViewerController {
-	loadParts: (parts: ViewerPartInput[]) => void;
+	loadParts: (parts: ViewerPartInput[]) => Promise<void>;
 	setExplode: (mm: number) => void;
 	setClip: (axis: ClipAxis, ratio: number) => void;
 	setPartVisible: (key: string, visible: boolean) => void;
@@ -45,8 +49,8 @@ interface PartEntry {
 	key: string;
 	label: string;
 	explodeDir: number;
-	mesh: THREE.Mesh;
-	material: THREE.MeshStandardMaterial;
+	object: THREE.Object3D;
+	materials: THREE.Material[];
 	triangles: number;
 }
 
@@ -66,7 +70,7 @@ const PALETTES: Record<ViewerTheme, Palette> = {
 		gridSub: 0xE2E8F0,
 		hemiSky: 0xFFFFFF,
 		hemiGround: 0xCBD5E1,
-		keyIntensity: 1.05,
+		keyIntensity: 1.12,
 	},
 	dark: {
 		bg: 0x0F172A,
@@ -74,7 +78,7 @@ const PALETTES: Record<ViewerTheme, Palette> = {
 		gridSub: 0x1E293B,
 		hemiSky: 0xDCE8F8,
 		hemiGround: 0x1E293B,
-		keyIntensity: 1.15,
+		keyIntensity: 1.22,
 	},
 };
 
@@ -91,6 +95,48 @@ function isWebGLAvailable(): boolean {
 	}
 }
 
+function isGlbBuffer(buffer: ArrayBuffer, declaredFormat?: PartFormat): boolean {
+	if (declaredFormat === 'glb') {
+		return true;
+	}
+	if (buffer.byteLength >= 4) {
+		const magic = new Uint8Array(buffer, 0, 4);
+		// ASCII "glTF" = 0x67 0x6C 0x54 0x46
+		return magic[0] === 0x67 && magic[1] === 0x6C && magic[2] === 0x54 && magic[3] === 0x46;
+	}
+	return false;
+}
+
+function disposeObjectTree(obj: THREE.Object3D): void {
+	const disposedMaterials = new Set<THREE.Material>();
+	const disposedTextures = new Set<THREE.Texture>();
+	obj.traverse((child) => {
+		const mesh = child as THREE.Mesh;
+		if (mesh.geometry && typeof mesh.geometry.dispose === 'function') {
+			mesh.geometry.dispose();
+		}
+		if (!mesh.material) {
+			return;
+		}
+		const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+		for (const mat of mats) {
+			if (disposedMaterials.has(mat)) {
+				continue;
+			}
+			disposedMaterials.add(mat);
+			const rec = mat as unknown as Record<string, unknown>;
+			for (const prop of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) {
+				const tex = rec[prop];
+				if (tex && typeof (tex as THREE.Texture).dispose === 'function' && !disposedTextures.has(tex as THREE.Texture)) {
+					disposedTextures.add(tex as THREE.Texture);
+					(tex as THREE.Texture).dispose();
+				}
+			}
+			mat.dispose();
+		}
+	});
+}
+
 function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme }): JigCraftViewerController {
 	const theme: ViewerTheme = options?.theme === 'dark' ? 'dark' : 'light';
 	const pal = PALETTES[theme];
@@ -101,7 +147,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	const width = Math.max(120, container.clientWidth || 480);
 	const height = Math.max(120, container.clientHeight || 300);
 
-	// Use Z-up so CAD/STL coordinates match JLCEDA and build123d directly
+	// Use Z-up so CAD/STL/GLB coordinates match JLCEDA and build123d directly
 	const camera = new THREE.PerspectiveCamera(42, width / height, 0.2, 2000);
 	camera.up.set(0, 0, 1);
 	camera.position.set(85, -95, 72);
@@ -115,6 +161,8 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	renderer.setSize(width, height, false);
 	renderer.localClippingEnabled = true;
 	renderer.outputColorSpace = THREE.SRGBColorSpace;
+	renderer.toneMapping = THREE.ACESFilmicToneMapping;
+	renderer.toneMappingExposure = 1.08;
 	renderer.domElement.style.width = '100%';
 	renderer.domElement.style.height = '100%';
 	renderer.domElement.style.display = 'block';
@@ -128,7 +176,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	controls.minDistance = 8;
 	controls.maxDistance = 900;
 
-	const hemiLight = new THREE.HemisphereLight(pal.hemiSky, pal.hemiGround, 0.85);
+	const hemiLight = new THREE.HemisphereLight(pal.hemiSky, pal.hemiGround, 0.92);
 	hemiLight.position.set(0, 0, 160);
 	scene.add(hemiLight);
 
@@ -136,11 +184,11 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	keyLight.position.set(90, -110, 140);
 	scene.add(keyLight);
 
-	const fillLight = new THREE.DirectionalLight(0xBFD7FF, 0.55);
+	const fillLight = new THREE.DirectionalLight(0xBFD7FF, 0.65);
 	fillLight.position.set(-100, 95, 70);
 	scene.add(fillLight);
 
-	const rimLight = new THREE.DirectionalLight(0xFFFFFF, 0.35);
+	const rimLight = new THREE.DirectionalLight(0xFFFFFF, 0.42);
 	rimLight.position.set(0, 120, -80);
 	scene.add(rimLight);
 
@@ -152,7 +200,8 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	const rootGroup = new THREE.Group();
 	scene.add(rootGroup);
 
-	const loader = new STLLoader();
+	const stlLoader = new STLLoader();
+	const gltfLoader = new GLTFLoader();
 	const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 9999);
 	const parts: PartEntry[] = [];
 	const combinedBox = new THREE.Box3();
@@ -169,6 +218,22 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	let pointerActive = false;
 	let settleFrames = 0;
 	let rafId = 0;
+	let loadSeq = 0;
+
+	function parseGlbBuffer(buffer: ArrayBuffer): Promise<THREE.Group> {
+		return new Promise((resolve, reject) => {
+			gltfLoader.parse(
+				buffer,
+				'',
+				(gltf) => {
+					resolve(gltf.scene);
+				},
+				(err) => {
+					reject(err instanceof Error ? err : new Error(String(err)));
+				},
+			);
+		});
+	}
 
 	function tick(): void {
 		rafId = 0;
@@ -210,18 +275,26 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		scheduleRender(12);
 	});
 
+	function setMaterialWireframe(mat: THREE.Material, enabled: boolean): void {
+		if ('wireframe' in mat) {
+			(mat as THREE.MeshStandardMaterial).wireframe = enabled;
+		}
+	}
+
 	function applyClipState(): void {
 		if (currentClipAxis === 'none') {
 			for (const entry of parts) {
-				entry.material.clippingPlanes = [];
-				entry.material.needsUpdate = true;
+				for (const mat of entry.materials) {
+					mat.clippingPlanes = [];
+					mat.needsUpdate = true;
+				}
 			}
 			return;
 		}
 		const b = new THREE.Box3();
 		if (parts.length > 0) {
 			for (const entry of parts) {
-				b.expandByObject(entry.mesh);
+				b.expandByObject(entry.object);
 			}
 		}
 		if (b.isEmpty()) {
@@ -237,15 +310,17 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 			clipPlane.set(new THREE.Vector3(-1, 0, 0), val + 0.05);
 		}
 		for (const entry of parts) {
-			entry.material.clippingPlanes = [clipPlane];
-			entry.material.needsUpdate = true;
+			for (const mat of entry.materials) {
+				mat.clippingPlanes = [clipPlane];
+				mat.needsUpdate = true;
+			}
 		}
 	}
 
 	function applyExplode(): void {
 		let maxDrop = 0;
 		for (const entry of parts) {
-			entry.mesh.position.set(0, 0, entry.explodeDir * currentExplode);
+			entry.object.position.set(0, 0, entry.explodeDir * currentExplode);
 			if (entry.explodeDir < 0) {
 				maxDrop = Math.max(maxDrop, -entry.explodeDir * currentExplode);
 			}
@@ -283,27 +358,108 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 
 	function clearParts(): void {
 		for (const entry of parts) {
-			rootGroup.remove(entry.mesh);
-			entry.mesh.geometry.dispose();
-			entry.material.dispose();
+			rootGroup.remove(entry.object);
+			disposeObjectTree(entry.object);
 		}
 		parts.length = 0;
 	}
 
-	function loadParts(inputs: ViewerPartInput[]): void {
-		clearParts();
-		combinedBox.makeEmpty();
+	async function loadParts(inputs: ViewerPartInput[]): Promise<void> {
+		const mySeq = ++loadSeq;
+		const parsedEntries: PartEntry[] = [];
+		const nextBox = new THREE.Box3();
+
 		for (const item of inputs) {
-			if (!item.buffer || item.buffer.byteLength < 84) {
+			if (disposed || mySeq !== loadSeq) {
+				for (const pe of parsedEntries) {
+					disposeObjectTree(pe.object);
+				}
+				return;
+			}
+			if (!item.buffer || item.buffer.byteLength < 64) {
 				continue;
 			}
-			const geom = loader.parse(item.buffer);
+			const isHighlight = Boolean(item.highlight || item.key === 'clash');
+			const visible = item.defaultVisible !== false;
+
+			if (isGlbBuffer(item.buffer, item.format)) {
+				const gltfScene = await parseGlbBuffer(item.buffer);
+				if (disposed || mySeq !== loadSeq) {
+					disposeObjectTree(gltfScene);
+					for (const pe of parsedEntries) {
+						disposeObjectTree(pe.object);
+					}
+					return;
+				}
+				const wrapper = new THREE.Group();
+				wrapper.name = item.key;
+				wrapper.add(gltfScene);
+				wrapper.visible = visible;
+
+				const mats: THREE.Material[] = [];
+				let tris = 0;
+				const forceOpacity = item.opacity != null && item.opacity < 1 ? item.opacity : null;
+				wrapper.traverse((child) => {
+					const mesh = child as THREE.Mesh;
+					if (!mesh.isMesh) {
+						return;
+					}
+					const geom = mesh.geometry;
+					if (geom) {
+						if (!geom.getAttribute('normal')) {
+							geom.computeVertexNormals();
+						}
+						if (geom.index) {
+							tris += Math.floor(geom.index.count / 3);
+						}
+						else {
+							const posAttr = geom.getAttribute('position');
+							if (posAttr) {
+								tris += Math.floor(posAttr.count / 3);
+							}
+						}
+					}
+					const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+					for (const m of rawMats) {
+						if (!m) {
+							continue;
+						}
+						m.side = THREE.DoubleSide;
+						m.clippingPlanes = [];
+						setMaterialWireframe(m, currentWireframe);
+						if (forceOpacity !== null) {
+							m.transparent = true;
+							m.opacity = forceOpacity;
+							m.depthWrite = false;
+						}
+						m.needsUpdate = true;
+						mats.push(m);
+					}
+				});
+				const objBox = new THREE.Box3().setFromObject(wrapper);
+				if (!objBox.isEmpty()) {
+					nextBox.union(objBox);
+				}
+				parsedEntries.push({
+					key: item.key,
+					label: item.label,
+					explodeDir: isHighlight ? 0 : (item.explodeDir ?? 0),
+					object: wrapper,
+					materials: mats,
+					triangles: tris,
+				});
+				continue;
+			}
+
+			if (item.buffer.byteLength < 84) {
+				continue;
+			}
+			const geom = stlLoader.parse(item.buffer);
 			geom.computeVertexNormals();
 			geom.computeBoundingBox();
 			if (geom.boundingBox) {
-				combinedBox.union(geom.boundingBox);
+				nextBox.union(geom.boundingBox);
 			}
-			const isHighlight = Boolean(item.highlight || item.key === 'clash');
 			const opacity = item.opacity ?? (isHighlight ? 0.72 : 1);
 			const mat = isHighlight
 				? new THREE.MeshStandardMaterial({
@@ -332,20 +488,34 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 					});
 			const mesh = new THREE.Mesh(geom, mat);
 			mesh.name = item.key;
+			mesh.visible = visible;
 			if (isHighlight) {
 				mesh.renderOrder = 20;
 			}
 			const posAttr = geom.getAttribute('position');
 			const tris = posAttr ? Math.floor(posAttr.count / 3) : 0;
-			parts.push({
+			parsedEntries.push({
 				key: item.key,
 				label: item.label,
 				explodeDir: isHighlight ? 0 : (item.explodeDir ?? 0),
-				mesh,
-				material: mat,
+				object: mesh,
+				materials: [mat],
 				triangles: tris,
 			});
-			rootGroup.add(mesh);
+		}
+
+		if (disposed || mySeq !== loadSeq) {
+			for (const pe of parsedEntries) {
+				disposeObjectTree(pe.object);
+			}
+			return;
+		}
+
+		clearParts();
+		combinedBox.copy(nextBox);
+		for (const pe of parsedEntries) {
+			parts.push(pe);
+			rootGroup.add(pe.object);
 		}
 		if (!combinedBox.isEmpty()) {
 			combinedBox.getCenter(baseCenter);
@@ -389,7 +559,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	function setPartVisible(key: string, visible: boolean): void {
 		const found = parts.find(p => p.key === key);
 		if (found) {
-			found.mesh.visible = Boolean(visible);
+			found.object.visible = Boolean(visible);
 			scheduleRender(2);
 		}
 	}
@@ -397,7 +567,9 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 	function setWireframe(enabled: boolean): void {
 		currentWireframe = Boolean(enabled);
 		for (const entry of parts) {
-			entry.material.wireframe = currentWireframe;
+			for (const mat of entry.materials) {
+				setMaterialWireframe(mat, currentWireframe);
+			}
 		}
 		scheduleRender(2);
 	}
@@ -440,7 +612,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 			clipAxis: currentClipAxis,
 			clipRatio: currentClipRatio,
 			wireframe: currentWireframe,
-			hiddenKeys: parts.filter(p => !p.mesh.visible).map(p => p.key),
+			hiddenKeys: parts.filter(p => !p.object.visible).map(p => p.key),
 		};
 	}
 
@@ -461,13 +633,15 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 		if (snap.wireframe != null) {
 			currentWireframe = Boolean(snap.wireframe);
 			for (const entry of parts) {
-				entry.material.wireframe = currentWireframe;
+				for (const mat of entry.materials) {
+					setMaterialWireframe(mat, currentWireframe);
+				}
 			}
 		}
 		if (Array.isArray(snap.hiddenKeys)) {
 			const hidden = new Set(snap.hiddenKeys);
 			for (const entry of parts) {
-				entry.mesh.visible = !hidden.has(entry.key);
+				entry.object.visible = !hidden.has(entry.key);
 			}
 		}
 		scheduleRender(2);
@@ -513,6 +687,7 @@ function createViewer(container: HTMLElement, options?: { theme?: ViewerTheme })
 
 	function dispose(): void {
 		disposed = true;
+		loadSeq += 1;
 		if (rafId) {
 			cancelAnimationFrame(rafId);
 			rafId = 0;
