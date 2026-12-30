@@ -65,7 +65,7 @@ from jigcraft.solver.dft_planner import plan_probes
 from jigcraft.solver.panel_dft import build_panel_dft_bundle
 from jigcraft.solver.svg_overlay import render_overlay_svg
 
-BRIDGE_VERSION = "0.9.3"
+BRIDGE_VERSION = "0.9.4"
 API_VERSION = 2
 MIN_EXTENSION_VERSION = "0.7.1"
 _ENDPOINTS = [
