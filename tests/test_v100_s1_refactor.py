@@ -43,11 +43,17 @@ def test_version_ssot_and_modular_sizes() -> None:
     assert f"v{__version__}" in readme
     assert "14-Tool MCP Server" in readme
 
-    # Modular size gates
-    panel_html = (REPO_ROOT / "eda-extension" / "iframe" / "panel.html").read_text(encoding="utf-8")
+    # Modular size gates (source template stays small; compiled iframe/panel.html inlines CSS/JS for 嘉立创EDA openIFrame)
+    panel_tpl = (REPO_ROOT / "eda-extension" / "src" / "panel" / "template.html").read_text(encoding="utf-8")
     bridge_py = (REPO_ROOT / "src" / "jigcraft" / "bridge_server.py").read_text(encoding="utf-8")
-    assert len(panel_html.splitlines()) < 1200
+    assert len(panel_tpl.splitlines()) < 1200
     assert len(bridge_py.splitlines()) < 450
+
+    panel_html = (REPO_ROOT / "eda-extension" / "iframe" / "panel.html").read_text(encoding="utf-8")
+    assert '<style id="jigcraft-style">' in panel_html
+    assert '<script id="jigcraft-app">' in panel_html
+    assert 'href="./panel.css"' not in panel_html
+    assert 'src="./panel.bundle.js"' not in panel_html
 
 
 def test_dynamic_localhost_origin_and_panel_asset_routes(tmp_path: Path) -> None:
@@ -92,3 +98,8 @@ def test_eext_bundle_contains_modular_panel_assets() -> None:
             "extension.json",
         ):
             assert req in names, f"missing {req} inside .eext"
+        packaged_html = zf.read("iframe/panel.html").decode("utf-8")
+        assert '<style id="jigcraft-style">' in packaged_html
+        assert '<script id="jigcraft-app">' in packaged_html
+        assert 'href="./panel.css"' not in packaged_html
+        assert 'src="./panel.bundle.js"' not in packaged_html
