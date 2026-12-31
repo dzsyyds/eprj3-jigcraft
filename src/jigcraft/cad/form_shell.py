@@ -409,18 +409,39 @@ def build_parametric_form_shell(
     bot_clear = max(1.0, feat.max_bot_h_mm + eff_clearance)
     top_clear = max(2.6, feat.max_top_h_mm + eff_clearance)
 
+    style = params.style
+    is_graft = custom_outer_solid is not None
+    recipe = params.custom_recipe or CustomShellRecipe()
+
+    use_faceplate = bool(
+        not is_graft
+        and style != "open_frame"
+        and (
+            params.acrylic_faceplate
+            or (style == "custom" and recipe.acrylic_faceplate)
+            or style == "sandwich"
+        )
+    )
+    fp_t = max(1.0, min(3.5, float(params.faceplate_thickness_mm)))
+    fp_tol = max(0.1, min(0.6, float(params.faceplate_tolerance_mm)))
+
     margin = max(7.2, wall + 4.8)
     body_w = feat.width_mm + 2.0 * margin
     body_h = feat.height_mm + 2.0 * margin
 
-    z_bot = -(bot_clear + max(2.0, wall))
+    bot_wall_eff = max(2.0, wall)
+    if style == "custom" and not is_graft:
+        if recipe.mount_feature == "magnet_recess":
+            bot_wall_eff = max(bot_wall_eff, 3.8)
+        elif recipe.mount_feature == "carbon_tube":
+            bot_wall_eff = max(bot_wall_eff, 3.0)
+
+    z_bot = -(bot_clear + bot_wall_eff)
     z_split = pcb_t
     z_ceil = pcb_t + top_clear
-    z_top = z_ceil + max(2.6, wall + 0.6)
+    top_wall_eff = max(3.4, wall + fp_t * 0.65) if use_faceplate else max(2.6, wall + 0.6)
+    z_top = z_ceil + top_wall_eff
 
-    style = params.style
-    is_graft = custom_outer_solid is not None
-    recipe = params.custom_recipe or CustomShellRecipe()
     if style == "custom" and not is_graft:
         margin = max(7.2, wall + 4.8) + max(0.0, float(recipe.extra_margin_mm))
         body_w = feat.width_mm + 2.0 * margin
@@ -682,12 +703,66 @@ def build_parametric_form_shell(
                                 with Locations((cx + sx * fx_off, cy + sy * fy_off, z_bot - 2.0)):
                                     Cylinder(radius=3.5, height=2.3, align=(Align.CENTER, Align.CENTER, Align.MIN))
                             outer_bp.part = outer_bp.part + ft.part
+                elif mf_kind == "extrusion_2020":
+                    lr_ports = sum(1 for p in feat.ports if p.edge in ("left", "right"))
+                    tb_ports = sum(1 for p in feat.ports if p.edge in ("top", "bottom"))
+                    ear_h_z = min(4.2, max(3.6, z_split - z_bot))
+                    ear_w, ear_d = 16.0, 14.0
+                    if lr_ports >= tb_ports:
+                        # 放到上下对边，避开左右侧插口
+                        for sy in (-1.0, 1.0):
+                            ey = cy + sy * (body_h * 0.5 + ear_d * 0.5 - 2.2)
+                            hy = cy + sy * (body_h * 0.5 + 6.8)
+                            ear = _extrude_rect_rounded(cx, ey, ear_w, ear_d, 2.5, z_bot, z_bot + ear_h_z)
+                            ridge = _extrude_rect(cx, hy, 5.8, ear_d - 4.0, z_bot - 1.8, z_bot + 0.3)
+                            with BuildPart(mode=Mode.PRIVATE) as eh:
+                                with Locations((cx, hy, z_bot - 2.5)):
+                                    Cylinder(radius=2.25, height=ear_h_z + 4.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                            outer_bp.part = outer_bp.part + ear + ridge - eh.part
+                    else:
+                        # 放到左右对边
+                        for sx in (-1.0, 1.0):
+                            ex = cx + sx * (body_w * 0.5 + ear_d * 0.5 - 2.2)
+                            hx = cx + sx * (body_w * 0.5 + 6.8)
+                            ear = _extrude_rect_rounded(ex, cy, ear_d, ear_w, 2.5, z_bot, z_bot + ear_h_z)
+                            ridge = _extrude_rect(hx, cy, ear_d - 4.0, 5.8, z_bot - 1.8, z_bot + 0.3)
+                            with BuildPart(mode=Mode.PRIVATE) as eh:
+                                with Locations((hx, cy, z_bot - 2.5)):
+                                    Cylinder(radius=2.25, height=ear_h_z + 4.0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                            outer_bp.part = outer_bp.part + ear + ridge - eh.part
+                elif mf_kind == "carbon_tube":
+                    tube_d = max(10.0, min(30.0, float(recipe.carbon_tube_dia_mm)))
+                    tube_r = (tube_d + 0.4) * 0.5  # 预留 0.2mm 硅胶垫防滑层余量
+                    saddle_len = min(body_h * 0.62, max(16.0, tube_d + 6.0))
+                    saddle_w = tube_d + 16.0
+                    tube_cz = z_bot - tube_r - 1.8
+                    saddle_z0 = tube_cz
+                    saddle_z1 = z_bot + 1.5
+                    saddle = _extrude_rect_rounded(cx, cy, saddle_w, saddle_len, 2.4, saddle_z0, saddle_z1)
+                    with BuildPart(mode=Mode.PRIVATE) as tube_cut:
+                        with BuildSketch(Plane.XZ.offset(-(cy - saddle_len * 0.5 - 2.0))):
+                            with Locations((cx, tube_cz)):
+                                bd.Circle(radius=tube_r)
+                        extrude(amount=saddle_len + 4.0)
+                    ear_x_off = tube_r + 4.6
+                    bolt_holes = None
+                    for sx in (-1.0, 1.0):
+                        with BuildPart(mode=Mode.PRIVATE) as bh:
+                            with Locations((cx + sx * ear_x_off, cy, saddle_z0 - 1.0)):
+                                Cylinder(radius=1.65, height=(saddle_z1 - saddle_z0) + 2.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                        bolt_holes = bh.part if bolt_holes is None else (bolt_holes + bh.part)
+                    outer_bp.part = outer_bp.part + (saddle - tube_cut.part - bolt_holes)
 
             elif style == "open_frame":
                 max_port_top = max((p.z_top_mm for p in feat.ports), default=z_split + 2.0)
                 z_top = max(z_split + max(4.0, wall + 1.8), max_port_top + max(2.2, wall))
                 z_top_eff = z_top
                 outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 3.5, z_bot, z_top)
+
+            elif style == "sandwich":
+                z_top = z_ceil + max(3.4, wall + fp_t * 0.65)
+                z_top_eff = z_top
+                outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 4.5, z_bot, z_top)
 
             else:  # puck
                 pcb_diag_r = math.hypot(feat.width_mm, feat.height_mm) * 0.5
@@ -831,6 +906,13 @@ def build_parametric_form_shell(
         top_part = top_part - _extrude_rect_rounded(
             cx, cy, open_w, open_h, 1.5, z_split - 0.3, max(z_top, z_top_eff) + 8.0
         )
+    elif style == "sandwich":
+        # 极客三明治中框：中心大窗全通透，顶面亚克力面板沉台统一在后续 faceplate 步骤切割
+        open_w = max(8.0, feat.width_mm - 1.2)
+        open_h = max(8.0, feat.height_mm - 1.2)
+        top_part = top_part - _extrude_rect_rounded(
+            cx, cy, open_w, open_h, 2.2, z_split - 0.3, max(z_top, z_top_eff) + 8.0
+        )
     else:  # puck
         ring_r_out = max(10.0, min(body_w, body_h) * 0.34)
         ring_r_in = max(6.0, ring_r_out - 2.2)
@@ -846,8 +928,8 @@ def build_parametric_form_shell(
                 )
         top_part = top_part - ring.part
 
-    # LED 导光通孔（open_frame 顶面已全开，无需额外打孔）
-    if params.led_windows and feat.leds and style != "open_frame":
+    # LED 导光通孔（open_frame / sandwich 顶面已全开，无需额外打孔）
+    if params.led_windows and feat.leds and style not in ("open_frame", "sandwich"):
         led_cut_h = max(z_top, z_top_eff) - z_ceil + 25.0
         for led in feat.leds:
             with BuildPart() as lw:
@@ -859,8 +941,8 @@ def build_parametric_form_shell(
                     )
             top_part = top_part - lw.part
 
-    # 语义开窗与悬臂按压键帽（display 视窗 / button U 型悬臂槽 + 下伸按压柱；open_frame 顶面全开跳过）
-    if params.semantic_cutouts and feat.semantic_features and style != "open_frame":
+    # 语义开窗与悬臂按压键帽（display 视窗 / button U 型悬臂槽 + 下伸按压柱；open_frame / sandwich 顶面全开跳过）
+    if params.semantic_cutouts and feat.semantic_features and style not in ("open_frame", "sandwich"):
         top_cut_z_hi = max(z_top, z_top_eff) + 12.0
         obstacles: list[tuple[float, float, float, float]] = []
         if style == "custom":
@@ -880,6 +962,18 @@ def build_parametric_form_shell(
                     sf.x_mm, sf.y_mm, dw, dh, 0.8, z_ceil - 0.3, top_cut_z_hi
                 )
                 obstacles.append((sf.x_mm - dw * 0.5, sf.y_mm - dh * 0.5, sf.x_mm + dw * 0.5, sf.y_mm + dh * 0.5))
+            elif sf.kind == "rotary":
+                shaft_r = 3.8
+                with BuildPart() as rot_cut:
+                    with Locations((sf.x_mm, sf.y_mm, z_ceil - 0.4)):
+                        Cylinder(
+                            radius=shaft_r,
+                            height=(top_cut_z_hi - (z_ceil - 0.4)),
+                            align=(Align.CENTER, Align.CENTER, Align.MIN),
+                        )
+                top_part = top_part - rot_cut.part
+                pad_r = shaft_r + 1.2
+                obstacles.append((sf.x_mm - pad_r, sf.y_mm - pad_r, sf.x_mm + pad_r, sf.y_mm + pad_r))
             elif sf.kind == "button":
                 buttons.append(sf)
 
@@ -888,8 +982,8 @@ def build_parametric_form_shell(
                 top_part, buttons, obstacles, z_ceil, top_cut_z_hi, params.clearance_mm
             )
 
-    # 顶部散热栅格（3 条平行圆角长槽；open_frame 顶面全开跳过）
-    if params.vent_grille and style != "open_frame":
+    # 顶部散热栅格（3 条平行圆角长槽；open_frame / sandwich 顶面全开跳过）
+    if params.vent_grille and style not in ("open_frame", "sandwich"):
         vent_len = min(14.0, max(6.0, feat.width_mm * 0.35))
         vx, vy = cx, cy
         if any(
@@ -918,7 +1012,7 @@ def build_parametric_form_shell(
         ccx, ccy = (bx0 + bx1) * 0.5, (by0 + by1) * 0.5
         cw, ch = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
         if (
-            style != "open_frame"
+            style not in ("open_frame", "sandwich")
             and comp.keepout_action == "top_cutout"
             and comp.side == "top"
             and comp.designator not in port_des
@@ -1096,6 +1190,171 @@ def build_parametric_form_shell(
     feature_meta: dict[str, Any] = {}
     battery_door_stl_path: str | None = None
     recipe_ref = params.custom_recipe
+    if style == "custom" and recipe_ref is not None and recipe_ref.mount_feature != "none":
+        mf_meta: dict[str, Any] = {"kind": recipe_ref.mount_feature}
+        if recipe_ref.mount_feature == "carbon_tube":
+            mf_meta["carbon_tube_dia_mm"] = round(float(recipe_ref.carbon_tube_dia_mm), 2)
+        elif recipe_ref.mount_feature == "magnet_recess":
+            mag_r = 4.15  # 适配 Ø8x2mm 强磁铁
+            mag_depth = 2.2
+            mx_off = max(6.0, min(body_w * 0.5 - 7.0, feat.width_mm * 0.5 - 3.5))
+            my_off = max(6.0, min(body_h * 0.5 - 7.0, feat.height_mm * 0.5 - 3.5))
+            mag_locs: list[tuple[float, float]] = []
+            for sx in (-1.0, 1.0):
+                for sy in (-1.0, 1.0):
+                    mx, my = cx + sx * mx_off, cy + sy * my_off
+                    with BuildPart() as mcut:
+                        with Locations((mx, my, z_bot - 0.1)):
+                            Cylinder(
+                                radius=mag_r,
+                                height=mag_depth + 0.1,
+                                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                            )
+                    bot_part = bot_part - mcut.part
+                    mag_locs.append((round(mx, 2), round(my, 2)))
+            mf_meta["magnet_dia_mm"] = 8.0
+            mf_meta["recess_depth_mm"] = mag_depth
+            mf_meta["locations_mm"] = mag_locs
+        feature_meta["mount_feature"] = mf_meta
+
+    # 线束扎带防拉脱锚点（cable_tie_anchors）
+    use_cable_ties = bool(params.cable_tie_anchors or (style == "custom" and recipe_ref and recipe_ref.cable_tie_anchors))
+    if use_cable_ties and feat.ports:
+        tie_meta: list[dict[str, Any]] = []
+        edge_ports: dict[str, list[Any]] = {}
+        for p in feat.ports:
+            edge_ports.setdefault(p.edge, []).append(p)
+        body_min_x = cx - body_w * 0.5
+        body_max_x = cx + body_w * 0.5
+        body_min_y = cy - body_h * 0.5
+        body_max_y = cy + body_h * 0.5
+        for p in feat.ports:
+            px, py = float(p.center_xy[0]), float(p.center_xy[1])
+            nx, ny = float(p.outward_normal[0]), float(p.outward_normal[1])
+            tx, ty = -ny, nx
+            base_off = max(6.8, float(p.width_mm) * 0.5 + 3.2)
+            # 优先选取不与同边其他接口重叠的一侧
+            chosen_xy: tuple[float, float] | None = None
+            for sign in (1.0, -1.0):
+                cand_x = px + tx * sign * base_off
+                cand_y = py + ty * sign * base_off
+                # 贴壳体主体外墙边缘偏移（不受挂耳/抱箍外扩 bbox 干扰）
+                if p.edge == "left":
+                    wall_x, wall_y = body_min_x - 1.6, cand_y
+                elif p.edge == "right":
+                    wall_x, wall_y = body_max_x + 1.6, cand_y
+                elif p.edge == "bottom":
+                    wall_x, wall_y = cand_x, body_min_y - 1.6
+                else:
+                    wall_x, wall_y = cand_x, body_max_y + 1.6
+                # 限制在板框范围内
+                if p.edge in ("left", "right") and not (d_min_y - 1.0 <= wall_y <= d_max_y + 1.0):
+                    continue
+                if p.edge in ("bottom", "top") and not (d_min_x - 1.0 <= wall_x <= d_max_x + 1.0):
+                    continue
+                clash_other = False
+                for op in edge_ports.get(p.edge, []):
+                    if op.designator == p.designator:
+                        continue
+                    dist_t = abs((cand_x - op.center_xy[0]) * tx + (cand_y - op.center_xy[1]) * ty)
+                    if dist_t < (float(op.width_mm) * 0.5 + 2.8):
+                        clash_other = True
+                        break
+                if not clash_other:
+                    chosen_xy = (wall_x, wall_y)
+                    break
+            if chosen_xy is None:
+                continue
+            ax, ay = chosen_xy
+            bridge_z1 = min(z_split, z_bot + 4.4)
+            bridge_h = max(2.6, bridge_z1 - z_bot)
+            if p.edge in ("left", "right"):
+                bw_tie, bh_tie = 5.4, 5.2
+                sw_tie, sh_tie = 1.8, 3.4
+                sx_off = -0.6 if p.edge == "left" else 0.6
+                sy_off = 0.0
+            else:
+                bw_tie, bh_tie = 5.2, 5.4
+                sw_tie, sh_tie = 3.4, 1.8
+                sx_off = 0.0
+                sy_off = -0.6 if p.edge == "bottom" else 0.6
+            bridge = _extrude_rect_rounded(ax, ay, bw_tie, bh_tie, 0.9, z_bot, z_bot + bridge_h)
+            slot = _extrude_rect(ax + sx_off, ay + sy_off, sw_tie, sh_tie, z_bot - 0.5, z_bot + bridge_h + 0.5)
+            try:
+                bot_part = bot_part + (bridge - slot)
+                tie_meta.append(
+                    {
+                        "designator": p.designator,
+                        "edge": p.edge,
+                        "anchor_xy": [round(ax, 2), round(ay, 2)],
+                    }
+                )
+            except Exception:
+                continue
+        feature_meta["cable_tie_anchors"] = {
+            "enabled": True,
+            "count": len(tie_meta),
+            "items": tie_meta,
+        }
+
+    # 嘉立创亚克力面板沉台槽 + 1:1 DXF/SVG 联产导出
+    faceplate_dxf_path: str | None = None
+    faceplate_svg_path: str | None = None
+    faceplate_meta: dict[str, Any] = {}
+    if use_faceplate:
+        from jigcraft.cad.faceplate_export import export_acrylic_faceplate
+
+        recess_w = max(12.0, body_w - 2.0 * max(2.2, wall))
+        recess_h = max(12.0, body_h - 2.0 * max(2.2, wall))
+        recess_r = max(1.2, min(4.0, (recipe.corner_radius_mm if style == "custom" else 4.0) - 1.0))
+        slope_deg_eff = (
+            max(6.0, min(35.0, float(recipe.slope_deg or 18.0)))
+            if (style == "custom" and recipe.body_shape == "sloped_console")
+            else 0.0
+        )
+        if slope_deg_eff > 0.5:
+            rad = math.radians(slope_deg_eff)
+            y_front = cy - body_h * 0.5 - 4.0
+            z_front_top = z_top + 0.8
+            z_center_slope = z_front_top + (cy - y_front) * math.tan(rad)
+            recess_h_proj = recess_h / max(0.5, math.cos(rad))
+            slope_plane = Plane(
+                origin=(cx, cy, z_center_slope),
+                x_dir=(1.0, 0.0, 0.0),
+                z_dir=(0.0, -math.sin(rad), math.cos(rad)),
+            )
+            with BuildPart() as fp_cut:
+                with BuildSketch(slope_plane):
+                    RectangleRounded(recess_w, recess_h_proj, recess_r)
+                extrude(amount=-fp_t, mode=Mode.ADD)
+                with BuildSketch(slope_plane):
+                    RectangleRounded(recess_w, recess_h_proj, recess_r)
+                extrude(amount=4.0, mode=Mode.ADD)
+            top_part = top_part - fp_cut.part
+        else:
+            top_part = top_part - _extrude_rect_rounded(
+                cx, cy, recess_w, recess_h, recess_r, z_top - fp_t, max(z_top, z_top_eff) + 4.0
+            )
+        faceplate_meta = export_acrylic_faceplate(
+            center_xy=(cx, cy),
+            recess_w_mm=recess_w,
+            recess_h_mm=recess_h,
+            corner_radius_mm=recess_r,
+            thickness_mm=fp_t,
+            tolerance_mm=fp_tol,
+            feat=feat,
+            corner_holes=corner_holes,
+            fastener_type=params.fastener_type,
+            header_cutouts=header_cutouts,
+            top_cutouts=recipe.top_cutouts if style == "custom" else None,
+            engrave_text=params.top_engrave_text or (recipe.top_engrave_text if style == "custom" else ""),
+            project_name=dut_ir.project_name,
+            slope_deg=slope_deg_eff,
+            out_dir=out_dir,
+        )
+        faceplate_dxf_path = faceplate_meta["dxf_path"]
+        faceplate_svg_path = faceplate_meta["svg_path"]
+        feature_meta["faceplate"] = faceplate_meta
     use_oring = bool(params.oring_seal_groove or (recipe_ref and recipe_ref.oring_seal_groove))
     use_batt = bool(params.battery_door or (recipe_ref and recipe_ref.battery_door))
     use_led_tubes = bool(params.led_light_tubes or (recipe_ref and recipe_ref.led_light_tubes))
@@ -1234,6 +1493,9 @@ def build_parametric_form_shell(
         print_profile_meta=p_settings,
         overmold_ports=overmold_ports,
         header_cutouts=header_cutouts,
+        faceplate_dxf=faceplate_dxf_path,
+        faceplate_svg=faceplate_svg_path,
+        faceplate_meta=faceplate_meta,
     )
 
 

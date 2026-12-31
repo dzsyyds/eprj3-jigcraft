@@ -192,6 +192,10 @@ def _exec_gen_form(
             plug_overmold_recess=bool(data.get("plug_overmold_recess", True)),
             header_top_cutouts=bool(data.get("header_top_cutouts", True)),
             header_cutout_margin_mm=float(data.get("header_cutout_margin_mm", 0.9)),
+            acrylic_faceplate=bool(data.get("acrylic_faceplate", False)),
+            faceplate_thickness_mm=float(data.get("faceplate_thickness_mm", 2.0)),
+            faceplate_tolerance_mm=float(data.get("faceplate_tolerance_mm", 0.25)),
+            cable_tie_anchors=bool(data.get("cable_tie_anchors", False)),
         )
     except (ValidationError, ValueError, TypeError) as exc:
         raise _HttpError(400, f"invalid parameters: {exc}") from exc
@@ -239,6 +243,9 @@ def _exec_gen_form(
         "print_profile_meta": res.print_profile_meta,
         "overmold_ports": res.overmold_ports,
         "header_cutouts": res.header_cutouts,
+        "faceplate_dxf": res.faceplate_dxf,
+        "faceplate_svg": res.faceplate_svg,
+        "faceplate_meta": res.faceplate_meta,
         "viewer_bundle": viewer_bundle,
         "files": _collect_artifact_files(out_dir),
     }

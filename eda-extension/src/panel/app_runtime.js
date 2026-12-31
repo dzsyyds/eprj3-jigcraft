@@ -52,6 +52,19 @@ export function bootJigCraftPanel() {
       lightboxZoomActual: false,
       obj3DCache: new Obj3DLruCache(8),
       last3DModelStatus: null,
+      shellMode: 'wish',
+      wishGallery: [],
+      wishCapsules: [],
+      wishState: null,
+      wishQuestions: [],
+      wishDetectedComponents: [],
+      wishPrintGuide: null,
+      wishChanges: [],
+      wishDeepMode: false,
+      wishGalleryCollapsed: false,
+      wishOpenQuestions: new Set(['q_mount', 'q_components']),
+      wishUndoStack: [],
+      wishBusy: false,
     };
     const state = window.state;
     const activeViewers = new Map();
@@ -688,8 +701,9 @@ export function bootJigCraftPanel() {
         if (prefs.activeTab && (TAB_GROUP_MAP[prefs.activeTab] || $(`pane-${prefs.activeTab}`))) {
           activateTab(prefs.activeTab || 'shell', false);
         } else {
-          activateTab('audit', false);
+          activateTab('shell', false);
         }
+        setShellMode(prefs.shellMode === 'expert' ? 'expert' : 'wish', false);
       } catch {}
     }
 
@@ -705,10 +719,11 @@ export function bootJigCraftPanel() {
       const online = await checkBridge();
       if (!online) return;
       if (isStandalone) {
+        await loadWishGallery(state.standaloneSnapshot || null);
         if (state.standaloneSnapshot) {
           setStatus('独立预览模式：已载入板卡数据，全部模块均可直接运行。', 'ok');
         } else {
-          setStatus('独立预览模式：点击顶部「载入演示板」或「导入快照」，即可体验全部模块。');
+          setStatus('独立预览模式：点选左侧任意样式卡即可自动加载演示板并生成 3D 预览。');
         }
         return;
       }
@@ -716,8 +731,10 @@ export function bootJigCraftPanel() {
         const snapshot = await collectSnapshot();
         const data = await requestBridge('/api/inspect', 'POST', { snapshot });
         updateTelemetry(data.board);
+        await loadWishGallery(snapshot);
         setStatus(`已同步工程遥测: ${data.project_name}`, 'ok');
       } catch (err) {
+        await loadWishGallery(null);
         setStatus(err && err.message ? err.message : String(err));
       }
     }
@@ -891,13 +908,16 @@ export function bootJigCraftPanel() {
     function disposeStageViewer(stageEl) {
       if (!stageEl || !stageEl.id) return;
       const prev = activeViewers.get(stageEl.id);
+      if (prev && typeof prev.cleanup === 'function') {
+        prev.cleanup();
+      }
       if (prev && prev.ctrl && typeof prev.ctrl.dispose === 'function') {
         prev.ctrl.dispose();
       }
       activeViewers.delete(stageEl.id);
     }
 
-    async function mountViewerBundle(stageEl, zoomBtn, bundle, title, fallbackImg, initialViewState = null) {
+    async function mountViewerBundle(stageEl, zoomBtn, bundle, title, fallbackImg, initialViewState = null, viewerOpts = {}) {
       if (!stageEl) return null;
       disposeStageViewer(stageEl);
       if (!bundle || !bundle.token || !bundle.parts || bundle.parts.length === 0) {
@@ -975,40 +995,102 @@ export function bootJigCraftPanel() {
 
         const clearMeasureBtn = row1.querySelector('[data-v3d="clearMeasure"]');
         const curTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        const onComponentAction = (viewerOpts && typeof viewerOpts.onComponentAction === 'function')
+          ? viewerOpts.onComponentAction
+          : null;
+        const QUICK_ACTIONS = [
+          { action: 'avoid', label: '包进去' },
+          { action: 'ignore', label: '忽略' },
+          { action: 'top_cutout', label: '顶开窗' },
+          { action: 'side_slot', label: '侧开口' },
+          { action: 'button', label: '按压键帽' },
+          { action: 'display', label: '屏幕窗' },
+          { action: 'rotary', label: '旋钮孔' },
+          { action: 'auto', label: '恢复自动' },
+        ];
+        const hidePickCard = (clearSelection = true) => {
+          pickCard.hidden = true;
+          if (clearSelection && typeof ctrl.selectComponent === 'function') {
+            ctrl.selectComponent(null);
+          }
+        };
+        const renderPickCard = (t) => {
+          if (!t) {
+            pickCard.hidden = true;
+            return;
+          }
+          const actionGridHtml = onComponentAction
+            ? `
+              <div class="viewer3d-pick-actions" role="menu" aria-label="器件外壳处理策略">
+                ${QUICK_ACTIONS.map(a => `<button type="button" role="menuitem" class="viewer3d-pick-act" data-pick-action="${a.action}">${a.label}</button>`).join('')}
+              </div>
+              <div class="viewer3d-pick-hrow">
+                <span>高度</span>
+                <input type="number" step="0.5" min="0.2" max="80" value="${Number(t.height_mm || 2).toFixed(1)}" data-pick-height="1" aria-label="器件高度毫米" />
+                <span>mm</span>
+                <button type="button" class="btn sm" data-pick-apply-h="1" style="height:22px;padding:0 6px;font-size:10.5px;">改高度</button>
+              </div>
+            `
+            : '';
+          pickCard.innerHTML = `
+            <div class="viewer3d-pick-head">
+              <span>${escapeHtml(t.designator || '器件')}${t.board_id ? ' · ' + escapeHtml(t.board_id) : ''}</span>
+              <button type="button" class="btn sm" data-pick-close="1" style="height:20px;padding:0 5px;font-size:10.5px;">×</button>
+            </div>
+            <div class="viewer3d-pick-meta">${escapeHtml(t.name || '')} ${t.footprint ? '(' + escapeHtml(t.footprint) + ')' : ''}</div>
+            <div class="viewer3d-pick-meta mono">高度 ${Number(t.height_mm || 0).toFixed(2)} mm · ${escapeHtml(t.height_source || 'unknown')}</div>
+            ${actionGridHtml}
+            <button type="button" class="btn sm primary" data-pick-locate="1" style="margin-top:3px;">在嘉立创EDA定位</button>
+          `;
+          pickCard.hidden = false;
+          const cBtn = pickCard.querySelector('[data-pick-close]');
+          if (cBtn) cBtn.onclick = () => hidePickCard(true);
+          if (onComponentAction) {
+            pickCard.querySelectorAll('[data-pick-action]').forEach((aBtn) => {
+              aBtn.onclick = async () => {
+                const act = aBtn.dataset.pickAction;
+                pickCard.hidden = true;
+                await onComponentAction({ designator: t.designator, action: act });
+              };
+            });
+            const applyHBtn = pickCard.querySelector('[data-pick-apply-h]');
+            const hInput = pickCard.querySelector('[data-pick-height]');
+            if (applyHBtn && hInput) {
+              applyHBtn.onclick = async () => {
+                const hVal = Number(hInput.value);
+                if (!Number.isFinite(hVal) || hVal < 0.2 || hVal > 80) {
+                  setStatus('器件高度须在 0.2–80 mm 之间', 'warn');
+                  return;
+                }
+                pickCard.hidden = true;
+                await onComponentAction({ designator: t.designator, action: 'auto', height_mm: hVal });
+              };
+            }
+          }
+          const lBtn = pickCard.querySelector('[data-pick-locate]');
+          if (lBtn) lBtn.onclick = async () => {
+            const api = getEda();
+            if (api && t.designator && api.pcb_SelectControl && typeof api.pcb_SelectControl.doCrossProbeSelect === 'function') {
+              try {
+                await api.pcb_SelectControl.doCrossProbeSelect([t.designator], [], [], true, true);
+                setStatus(`已在嘉立创EDA画布定位 ${t.designator}`, 'ok');
+              } catch (e) {
+                setStatus(`画布定位失败: ${e && e.message ? e.message : String(e)}`, 'warn');
+              }
+            } else {
+              setStatus(`独立预览模式：已选中 ${t.designator}（在嘉立创EDA内可一键交叉定位）`, 'warn');
+            }
+          };
+        };
+        const onPickKeydown = (ev) => {
+          if (ev.key === 'Escape' && !pickCard.hidden) {
+            hidePickCard(true);
+          }
+        };
+        document.addEventListener('keydown', onPickKeydown);
         const ctrl = lib.createViewer(host, {
           theme: curTheme,
-          onPick: (t) => {
-            if (!t) {
-              pickCard.hidden = true;
-              return;
-            }
-            pickCard.innerHTML = `
-              <div class="viewer3d-pick-head">
-                <span>${escapeHtml(t.designator || '器件')}${t.board_id ? ' · ' + escapeHtml(t.board_id) : ''}</span>
-                <button type="button" class="btn sm" data-pick-close="1" style="height:20px;padding:0 5px;font-size:10.5px;">×</button>
-              </div>
-              <div class="viewer3d-pick-meta">${escapeHtml(t.name || '')} ${t.footprint ? '(' + escapeHtml(t.footprint) + ')' : ''}</div>
-              <div class="viewer3d-pick-meta mono">高度 ${Number(t.height_mm || 0).toFixed(2)} mm · ${escapeHtml(t.height_source || 'unknown')}</div>
-              <button type="button" class="btn sm primary" data-pick-locate="1" style="margin-top:2px;">在嘉立创EDA定位</button>
-            `;
-            pickCard.hidden = false;
-            const cBtn = pickCard.querySelector('[data-pick-close]');
-            if (cBtn) cBtn.onclick = () => { pickCard.hidden = true; if (typeof ctrl.selectComponent === 'function') ctrl.selectComponent(null); };
-            const lBtn = pickCard.querySelector('[data-pick-locate]');
-            if (lBtn) lBtn.onclick = async () => {
-              const api = getEda();
-              if (api && t.designator && api.pcb_SelectControl && typeof api.pcb_SelectControl.doCrossProbeSelect === 'function') {
-                try {
-                  await api.pcb_SelectControl.doCrossProbeSelect([t.designator], [], [], true, true);
-                  setStatus(`已在嘉立创EDA画布定位 ${t.designator}`, 'ok');
-                } catch (e) {
-                  setStatus(`画布定位失败: ${e && e.message ? e.message : String(e)}`, 'warn');
-                }
-              } else {
-                setStatus(`独立预览模式：已选中 ${t.designator}（在嘉立创EDA内可一键交叉定位）`, 'warn');
-              }
-            };
-          },
+          onPick: (t) => renderPickCard(t),
           onMeasure: (m) => {
             if (!m) {
               measureHud.hidden = true;
@@ -1125,7 +1207,18 @@ export function bootJigCraftPanel() {
           }
         }
 
-        const handle = { ctrl, bundle, explodeEl, explodeVal, clipAxisEl, clipPosEl, wireBtn };
+        const showPickCardForTarget = (designator) => {
+          const targets = Array.isArray(bundle.pick_targets) ? bundle.pick_targets : [];
+          const found = targets.find(item => String(item.designator || '').toUpperCase() === String(designator || '').toUpperCase());
+          if (!found) return false;
+          if (typeof ctrl.selectComponent === 'function') ctrl.selectComponent(found.designator);
+          renderPickCard(found);
+          return true;
+        };
+        const cleanup = () => {
+          document.removeEventListener('keydown', onPickKeydown);
+        };
+        const handle = { ctrl, bundle, explodeEl, explodeVal, clipAxisEl, clipPosEl, wireBtn, showPickCardForTarget, cleanup };
         if (stageEl.id) activeViewers.set(stageEl.id, handle);
         if (zoomBtn) {
           zoomBtn.disabled = false;
@@ -1342,7 +1435,15 @@ export function bootJigCraftPanel() {
         state.shellView = btn.dataset.shellView;
         document.querySelectorAll('[data-shell-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
         if (state.shellView === '3d') {
-          mountViewerBundle($('shellStage'), $('btnZoomShell'), state.shellViewerBundle, '异形外壳 3D 交互预览', state.shellAssets.preview);
+          mountViewerBundle(
+            $('shellStage'),
+            $('btnZoomShell'),
+            state.shellViewerBundle,
+            '异形外壳 3D 交互预览',
+            state.shellAssets.preview,
+            null,
+            { onComponentAction: handleShellComponentAction },
+          );
         } else {
           const src = state.shellAssets[state.shellView];
           const title = state.shellView === 'preview' ? '外壳与装配 4 视图预览' : '拔模角与倒扣热力图';
@@ -1799,7 +1900,15 @@ export function bootJigCraftPanel() {
       if (state.shellViewerBundle) {
         state.shellView = '3d';
         document.querySelectorAll('[data-shell-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.shellView === '3d')));
-        mountViewerBundle($('shellStage'), $('btnZoomShell'), state.shellViewerBundle, '异形外壳 3D 交互预览', state.shellAssets.preview);
+        mountViewerBundle(
+          $('shellStage'),
+          $('btnZoomShell'),
+          state.shellViewerBundle,
+          '异形外壳 3D 交互预览',
+          state.shellAssets.preview,
+          null,
+          { onComponentAction: handleShellComponentAction },
+        );
       } else if (state.shellAssets.draft) {
         renderStageImage($('shellStage'), $('btnZoomShell'), state.shellAssets.draft, '拔模角与倒扣热力图');
       }
@@ -1811,7 +1920,8 @@ export function bootJigCraftPanel() {
       $('kpiShellUndercut').textContent = dr.undercut_area_ratio != null ? `${(Number(dr.undercut_area_ratio) * 100).toFixed(2)}%` : '--';
       $('kpiShellParting').textContent = dr.recommended_parting_z_mm != null ? `${Number(dr.recommended_parting_z_mm).toFixed(2)} mm` : '--';
       setDeliverables(data.output_dir, data.files);
-      setStatus(`外壳生成完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉 ${Number(data.interference_mm3 ?? 0).toFixed(4)} mm³`, data.ok ? 'ok' : 'err');
+      const fpNote = data.faceplate_dxf ? ' · 已同步导出 faceplate.dxf' : '';
+      setStatus(`外壳生成完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉 ${Number(data.interference_mm3 ?? 0).toFixed(4)} mm³${fpNote}`, data.ok ? 'ok' : 'err');
     }
 
     $('btnRunShell').addEventListener('click', () => runWithBusy($('btnRunShell'), '编译外壳中...', async () => {
@@ -1831,6 +1941,8 @@ export function bootJigCraftPanel() {
         print_profile: $('shellPrintProfile') ? $('shellPrintProfile').value : 'custom',
         plug_overmold_recess: $('shellPlugOvermold') ? $('shellPlugOvermold').checked : true,
         header_top_cutouts: $('shellHeaderCutouts') ? $('shellHeaderCutouts').checked : true,
+        acrylic_faceplate: $('shellAcrylicFaceplate') ? $('shellAcrylicFaceplate').checked : false,
+        cable_tie_anchors: $('shellCableTies') ? $('shellCableTies').checked : false,
         vent_grille: false,
         vent_grille_pro: ventMode !== 'off',
         vent_pattern: ventMode === 'hex' ? 'hex' : 'louver',
@@ -1858,6 +1970,402 @@ export function bootJigCraftPanel() {
         applyShellResult(await requestBridge('/api/gen-form', 'POST', body));
       }
     }));
+
+    /* Wish Studio (Offline-First Dual-Mode Gallery + Grill-Me + Incremental Patch) */
+    const WISH_STYLE_ICONS = {
+      desk_console: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l2-11h12l2 11H4z"/><rect x="7.5" y="9" width="9" height="5" rx="1"/><path d="M7 20h10"/></svg>',
+      geek_sandwich: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="15" width="18" height="4" rx="1"/></svg>',
+      rm_armor: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z"/><path d="M8 11h8M12 7v8"/></svg>',
+      handheld_tool: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="4"/><circle cx="12" cy="14" r="2"/><path d="M9 7h6"/></svg>',
+      home_minimal: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="3"/><circle cx="8.5" cy="12" r="1.3"/><circle cx="15.5" cy="12" r="1.3"/></svg>',
+      cute_desk: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10l2-5 4 3h2l4-3 2 5v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4v-6z"/><circle cx="9.5" cy="13.5" r="1"/><circle cx="14.5" cy="13.5" r="1"/></svg>',
+    };
+
+    const WISH_ACTION_LABELS = {
+      avoid: '包进去',
+      ignore: '忽略',
+      top_cutout: '顶开窗',
+      side_slot: '侧口',
+      button: '按键',
+      display: '屏幕',
+      rotary: '旋钮',
+      auto: '自动',
+    };
+
+    function syncWishStateToExpertForm(ws) {
+      if (!ws) return;
+      const rec = ws.recipe || {};
+      if ($('shellStyle')) $('shellStyle').value = ws.form_style || 'custom';
+      if ($('shellFastener')) {
+        const hwMap = { no_tool_snap: 'snap_fit', m3_screw: 'm3_screw', m2_insert: 'm2_insert', pin: 'pin' };
+        $('shellFastener').value = hwMap[ws.hardware_kit] || 'm3_screw';
+      }
+      if ($('shellWall')) $('shellWall').value = String(ws.wall_thickness_mm ?? 2.2);
+      if ($('shellClearance')) $('shellClearance').value = String(ws.clearance_mm ?? 0.6);
+      if ($('shellHeaderCutouts')) $('shellHeaderCutouts').checked = Boolean(ws.header_top_cutouts);
+      if ($('shellAcrylicFaceplate')) $('shellAcrylicFaceplate').checked = Boolean(ws.acrylic_faceplate || ws.form_style === 'sandwich');
+      if ($('shellCableTies')) $('shellCableTies').checked = Boolean(ws.cable_tie_anchors);
+      if ($('shellVentMode')) $('shellVentMode').value = ws.vent_mode || 'off';
+      if ($('shellLedMode')) $('shellLedMode').value = ws.led_mode || 'window';
+      if ($('recShape')) $('recShape').value = rec.body_shape || 'rounded_rect';
+      if ($('recRadius')) $('recRadius').value = String(rec.corner_radius_mm ?? 5.0);
+      if ($('recSlope')) $('recSlope').value = String(rec.slope_deg ?? 0);
+      if ($('recMount')) $('recMount').value = rec.mount_feature || 'none';
+      if ($('recOrnament')) $('recOrnament').value = rec.ornament || 'none';
+      if ($('recEngrave')) $('recEngrave').value = rec.top_engrave_text || '';
+      syncCustomRecipeVisibility();
+    }
+
+    function setShellMode(mode, persist = true) {
+      const next = mode === 'expert' ? 'expert' : 'wish';
+      state.shellMode = next;
+      document.querySelectorAll('[data-shell-mode]').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.shellMode === next));
+      });
+      if ($('wishModeBody')) $('wishModeBody').hidden = next !== 'wish';
+      if ($('wishFooter')) $('wishFooter').hidden = next !== 'wish';
+      if ($('expertModeBody')) $('expertModeBody').hidden = next !== 'expert';
+      if ($('expertFooter')) $('expertFooter').hidden = next !== 'expert';
+      if (next === 'expert' && state.wishState) {
+        syncWishStateToExpertForm(state.wishState);
+      }
+      if (persist) savePrefs({ shellMode: next });
+    }
+
+    document.querySelectorAll('[data-shell-mode]').forEach(btn => {
+      btn.addEventListener('click', () => setShellMode(btn.dataset.shellMode));
+    });
+
+    function renderWishCapsules() {
+      const row = $('wishCapsulesRow');
+      if (!row) return;
+      row.innerHTML = '';
+      for (const cap of state.wishCapsules || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wish-capsule-btn';
+        btn.textContent = cap.label || cap.id;
+        btn.addEventListener('click', () => runWishGenerate({ capsule_id: cap.id }));
+        row.appendChild(btn);
+      }
+    }
+
+    function renderWishGallery() {
+      const grid = $('wishGalleryGrid');
+      const toggleBtn = $('btnToggleGallery');
+      if (!grid) return;
+      const hasGenerated = Boolean(state.wishState && (state.wishQuestions || []).length > 0);
+      if (toggleBtn) {
+        toggleBtn.hidden = !hasGenerated;
+        toggleBtn.textContent = state.wishGalleryCollapsed ? '换样式' : '收起';
+      }
+      grid.hidden = Boolean(hasGenerated && state.wishGalleryCollapsed);
+      grid.innerHTML = '';
+      for (const card of state.wishGallery || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wish-style-card';
+        btn.setAttribute('role', 'listitem');
+        const activeId = state.wishState && state.wishState.style_id;
+        if (activeId === card.id) btn.classList.add('is-active');
+        const iconSvg = WISH_STYLE_ICONS[card.id] || WISH_STYLE_ICONS.desk_console;
+        const recHtml = card.recommended
+          ? `<div class="wish-rec-row"><span class="wish-rec-pill">最配当前板</span><span class="wish-rec-reason">${escapeHtml(card.match_reason || '')}</span></div>`
+          : '';
+        btn.innerHTML = `
+          <div class="wish-style-head">
+            <span class="wish-style-icon" style="color:${escapeHtml(card.accent || 'var(--accent)')};">${iconSvg}</span>
+            <span class="wish-style-tag">${escapeHtml(card.tag || '')}</span>
+          </div>
+          <div class="wish-style-title">${escapeHtml(card.title || card.id)}</div>
+          <div class="wish-style-sub">${escapeHtml(card.subtitle || '')}</div>
+          ${recHtml}
+        `;
+        btn.addEventListener('click', () => runWishGenerate({
+          style_id: card.id,
+          resetState: true,
+          preferredPreset: card.preset_hint || 'desk_mini_tv',
+        }));
+        grid.appendChild(btn);
+      }
+    }
+
+    function openShellComponentQuickMenu(designator) {
+      const entry = activeViewers.get('shellStage');
+      if (entry && typeof entry.showPickCardForTarget === 'function') {
+        const ok = entry.showPickCardForTarget(designator);
+        if (ok) {
+          setStatus(`已在 3D 视口选中 ${designator}，可直接点击浮窗按钮修改策略。`, 'ok');
+          return;
+        }
+      }
+      setStatus(`请先生成 3D 外壳，再点击器件 ${designator}。`, 'warn');
+    }
+
+    function renderWishGrill() {
+      const sec = $('wishGrillSection');
+      const qList = $('wishQuestionsList');
+      const detWrap = $('wishDetectedWrap');
+      const detList = $('wishDetectedList');
+      if (!sec || !qList) return;
+      const qs = state.wishQuestions || [];
+      sec.hidden = qs.length === 0;
+      if (qs.length === 0) return;
+
+      const det = state.wishDetectedComponents || [];
+      if (detWrap && detList) {
+        detWrap.hidden = det.length === 0;
+        detList.innerHTML = '';
+        for (const comp of det.slice(0, 12)) {
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.className = 'wish-comp-pill mono' + (comp.override_active ? ' is-overridden' : '');
+          const actLabel = WISH_ACTION_LABELS[comp.current_action] || comp.current_action || '避让';
+          pill.title = `${comp.name || comp.designator} · ${comp.height_mm}mm（点击高亮并改策略）`;
+          pill.innerHTML = `<span>${escapeHtml(comp.designator)}</span><span class="wish-comp-act">${escapeHtml(actLabel)}</span>`;
+          pill.addEventListener('click', () => openShellComponentQuickMenu(comp.designator));
+          detList.appendChild(pill);
+        }
+      }
+
+      qList.innerHTML = '';
+      for (const q of qs) {
+        const details = document.createElement('details');
+        details.className = 'wish-q-card';
+        details.dataset.qid = q.id;
+        details.open = state.wishOpenQuestions.has(q.id);
+        details.addEventListener('toggle', () => {
+          if (details.open) state.wishOpenQuestions.add(q.id);
+          else state.wishOpenQuestions.delete(q.id);
+        });
+        const curOpt = (q.options || []).find(o => o.id === q.current_value);
+        const curBadge = curOpt ? (curOpt.badge || curOpt.label.slice(0, 8)) : (q.current_value || '待选');
+        const summary = document.createElement('summary');
+        summary.innerHTML = `
+          <span class="wish-q-title-wrap">
+            <span class="wish-q-step">${escapeHtml(q.step || '')}</span>
+            <span>${escapeHtml(q.title || '')}</span>
+          </span>
+          <span class="wish-q-cur">${escapeHtml(curBadge)}</span>
+        `;
+        details.appendChild(summary);
+        if (q.subtitle) {
+          const sub = document.createElement('div');
+          sub.className = 'wish-q-sub';
+          sub.textContent = q.subtitle;
+          details.appendChild(sub);
+        }
+        const optWrap = document.createElement('div');
+        optWrap.className = 'wish-opt-list';
+        for (const opt of q.options || []) {
+          const ob = document.createElement('button');
+          ob.type = 'button';
+          ob.className = 'wish-opt-btn' + (opt.id === q.current_value ? ' is-selected' : '');
+          ob.innerHTML = `
+            <div class="wish-opt-top">
+              <span>${escapeHtml(opt.label || '')}</span>
+              ${opt.badge ? `<span class="wish-opt-badge">${escapeHtml(opt.badge)}</span>` : ''}
+            </div>
+            ${opt.desc ? `<div class="wish-opt-desc">${escapeHtml(opt.desc)}</div>` : ''}
+          `;
+          ob.addEventListener('click', () => runWishGenerate({
+            patch: opt.patch,
+            question_id: q.id,
+            option_id: opt.id,
+          }));
+          optWrap.appendChild(ob);
+        }
+        details.appendChild(optWrap);
+        qList.appendChild(details);
+      }
+    }
+
+    function renderWishPrintGuide() {
+      const card = $('wishPrintGuideCard');
+      const noteEl = $('wishChangesNote');
+      const headEl = $('wishGuideHeadline');
+      const ulEl = $('wishGuideBullets');
+      if (!card || !headEl || !ulEl) return;
+      const g = state.wishPrintGuide;
+      card.hidden = !g;
+      if (!g) return;
+      if (noteEl) {
+        const ch = state.wishChanges || [];
+        noteEl.hidden = ch.length === 0;
+        noteEl.textContent = ch.length ? `已应用：${ch.join(' · ')}` : '';
+      }
+      headEl.textContent = g.headline || '打印与装配指引';
+      ulEl.innerHTML = '';
+      for (const line of g.bullets || []) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        ulEl.appendChild(li);
+      }
+    }
+
+    async function ensureWishSnapshot(preferredPresetId) {
+      if (getEda()) {
+        return await collectSnapshot({ include3DObj: 'auto' });
+      }
+      if (state.standaloneSnapshot) {
+        return state.standaloneSnapshot;
+      }
+      const targetPreset = preferredPresetId || ($('demoPresetSelect') ? $('demoPresetSelect').value : 'desk_mini_tv') || 'desk_mini_tv';
+      const data = await requestBridge(`/api/demo-board?preset=${encodeURIComponent(targetPreset)}`, 'GET');
+      state.standaloneSnapshot = data.dut_ir;
+      if ($('demoPresetSelect')) $('demoPresetSelect').value = targetPreset;
+      updateTelemetry(data.board);
+      return state.standaloneSnapshot;
+    }
+
+    async function loadWishGallery(snapshotOverride = null) {
+      try {
+        const body = snapshotOverride ? { snapshot: snapshotOverride } : {};
+        const data = await requestBridge('/api/wish/gallery', 'POST', body);
+        state.wishGallery = data.gallery || [];
+        state.wishCapsules = data.quick_capsules || [];
+        renderWishGallery();
+        renderWishCapsules();
+      } catch (err) {
+        setStatus(`加载参考样式画廊失败: ${err && err.message ? err.message : String(err)}`, 'warn');
+      }
+    }
+
+    async function runWishGenerate(opts = {}) {
+      if (state.wishBusy) return;
+      state.wishBusy = true;
+      const undoBtn = $('btnWishUndo');
+      const promptBtn = $('btnWishApplyPrompt');
+      if (promptBtn) promptBtn.disabled = true;
+      try {
+        const prevStateSnap = state.wishState ? JSON.parse(JSON.stringify(state.wishState)) : null;
+        if (!state.shellViewerBundle) {
+          setStageLoading($('shellStage'));
+        }
+        setStatus(opts.resetState ? '正在按参考样式生成 3D 外壳预览...' : '正在按新需求增量重编译 3D 外壳...');
+        const snapshot = await ensureWishSnapshot(opts.preferredPreset);
+        const body = {
+          snapshot,
+          deep_mode: Boolean(state.wishDeepMode),
+        };
+        if (opts.resetState) {
+          body.style_id = opts.style_id || 'desk_console';
+          if (opts.prompt) body.prompt = opts.prompt;
+        } else {
+          body.state = opts.overrideState || state.wishState;
+          if (!body.state) body.style_id = 'desk_console';
+          if (opts.patch) body.patch = opts.patch;
+          if (opts.prompt) body.prompt = opts.prompt;
+          if (opts.capsule_id) body.capsule_id = opts.capsule_id;
+          if (opts.question_id) body.question_id = opts.question_id;
+          if (opts.option_id) body.option_id = opts.option_id;
+          if (opts.component_action) body.component_action = opts.component_action;
+        }
+        const data = await requestBridge('/api/wish/generate', 'POST', body);
+        if (!opts.isUndo && prevStateSnap) {
+          state.wishUndoStack.push(prevStateSnap);
+          if (state.wishUndoStack.length > 15) state.wishUndoStack.shift();
+        }
+        if (undoBtn) undoBtn.disabled = state.wishUndoStack.length === 0;
+        state.wishState = data.state || null;
+        state.wishQuestions = data.questions || [];
+        state.wishDetectedComponents = data.detected_components || [];
+        state.wishPrintGuide = data.print_guide || null;
+        state.wishChanges = data.changes || [];
+        if (data.quick_capsules) {
+          state.wishCapsules = data.quick_capsules;
+          renderWishCapsules();
+        }
+        if (opts.resetState) {
+          state.wishGalleryCollapsed = true;
+        }
+        applyShellResult(data);
+        renderWishGallery();
+        renderWishGrill();
+        renderWishPrintGuide();
+        if (opts.clearPrompt && $('wishPromptInput')) {
+          $('wishPromptInput').value = '';
+        }
+      } catch (err) {
+        setStatus(`许愿生成失败: ${err && err.message ? err.message : String(err)}`, 'err');
+      } finally {
+        state.wishBusy = false;
+        if (promptBtn) promptBtn.disabled = false;
+        if (undoBtn) undoBtn.disabled = state.wishUndoStack.length === 0;
+      }
+    }
+
+    async function handleShellComponentAction(actionObj) {
+      if (!actionObj || !actionObj.designator) return;
+      if (state.shellMode === 'wish' || state.wishState) {
+        await runWishGenerate({ component_action: actionObj });
+        return;
+      }
+      const next = (state.componentOverrides || []).filter(o => o.designator !== actionObj.designator);
+      next.push({
+        designator: actionObj.designator,
+        height_mm: actionObj.height_mm,
+        keepout_action: (actionObj.action === 'top_cutout' || actionObj.action === 'side_slot') ? actionObj.action : 'avoid',
+        semantic_override: ['ignore', 'display', 'button', 'rotary', 'auto'].includes(actionObj.action) ? actionObj.action : 'auto',
+      });
+      state.componentOverrides = next;
+      setStatus(`已记录 ${actionObj.designator} 策略 (${actionObj.action})，点击「生成外壳与 3D 预览」生效。`, 'ok');
+    }
+
+    if ($('btnToggleGallery')) {
+      $('btnToggleGallery').addEventListener('click', () => {
+        state.wishGalleryCollapsed = !state.wishGalleryCollapsed;
+        renderWishGallery();
+      });
+    }
+    if ($('wishDeepModeToggle')) {
+      $('wishDeepModeToggle').addEventListener('change', async () => {
+        state.wishDeepMode = Boolean($('wishDeepModeToggle').checked);
+        if (state.wishDeepMode) {
+          ['q_faceplate_finish', 'q_strain_and_cooling', 'q_detail_polish'].forEach(id => state.wishOpenQuestions.add(id));
+        }
+        if (!state.wishState) return;
+        try {
+          const snapshot = await ensureWishSnapshot();
+          const data = await requestBridge('/api/wish/grill', 'POST', {
+            snapshot,
+            state: state.wishState,
+            deep_mode: state.wishDeepMode,
+          });
+          state.wishQuestions = data.questions || [];
+          state.wishDetectedComponents = data.detected_components || [];
+          renderWishGrill();
+        } catch (err) {
+          setStatus(`切换深挖模式失败: ${err && err.message ? err.message : String(err)}`, 'warn');
+        }
+      });
+    }
+    if ($('btnWishApplyPrompt')) {
+      $('btnWishApplyPrompt').addEventListener('click', () => {
+        const text = $('wishPromptInput') ? $('wishPromptInput').value.trim() : '';
+        if (!text) {
+          setStatus('请先输入一句微调需求，例如：改25度斜面、加磁吸、刻字 TV', 'warn');
+          return;
+        }
+        runWishGenerate({ prompt: text, clearPrompt: true, resetState: !state.wishState });
+      });
+    }
+    if ($('wishPromptInput')) {
+      $('wishPromptInput').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          const text = $('wishPromptInput').value.trim();
+          if (text) runWishGenerate({ prompt: text, clearPrompt: true, resetState: !state.wishState });
+        }
+      });
+    }
+    if ($('btnWishUndo')) {
+      $('btnWishUndo').addEventListener('click', () => {
+        if (!state.wishUndoStack.length) return;
+        const prev = state.wishUndoStack.pop();
+        runWishGenerate({ overrideState: prev, isUndo: true });
+      });
+    }
 
     $('btnRunNativeShell').addEventListener('click', () => runWithBusy($('btnRunNativeShell'), '编译 .epcb2...', async () => {
       setStatus('正在生成嘉立创EDA原生 .epcb2 3D 外壳并校验...');
@@ -2159,12 +2667,23 @@ export function bootJigCraftPanel() {
       });
     }
     async function loadDemoPreset(presetId) {
-      const pid = presetId || ($('demoPresetSelect') ? $('demoPresetSelect').value : 'demo_single');
+      const pid = presetId || ($('demoPresetSelect') ? $('demoPresetSelect').value : 'desk_mini_tv');
       const data = await requestBridge(`/api/demo-board?preset=${encodeURIComponent(pid)}`, 'GET');
       state.standaloneSnapshot = data.dut_ir;
+      state.wishState = null;
+      state.wishUndoStack = [];
+      state.wishQuestions = [];
+      state.wishDetectedComponents = [];
+      state.wishPrintGuide = null;
+      state.wishChanges = [];
+      state.wishGalleryCollapsed = false;
+      if ($('btnWishUndo')) $('btnWishUndo').disabled = true;
       updateTelemetry(data.board);
+      renderWishGrill();
+      renderWishPrintGuide();
+      await loadWishGallery(state.standaloneSnapshot);
       const bName = (data.board && data.board.project_name) || pid;
-      setStatus(`已载入预设板卡 (${bName})，全部模块均可直接体验。`, 'ok');
+      setStatus(`已载入预设板卡 (${bName})，已按板卡器件重新排序推荐样式。`, 'ok');
     }
     if ($('btnLoadDemoBoard')) {
       $('btnLoadDemoBoard').addEventListener('click', () => runWithBusy($('btnLoadDemoBoard'), '加载中...', async () => {
@@ -2188,8 +2707,18 @@ export function bootJigCraftPanel() {
         try {
           const parsed = JSON.parse(await file.text());
           state.standaloneSnapshot = parsed;
+          state.wishState = null;
+          state.wishUndoStack = [];
+          state.wishQuestions = [];
+          state.wishDetectedComponents = [];
+          state.wishPrintGuide = null;
+          state.wishChanges = [];
+          state.wishGalleryCollapsed = false;
           const res = await requestBridge('/api/inspect', 'POST', { snapshot: parsed });
           updateTelemetry(res.board);
+          renderWishGrill();
+          renderWishPrintGuide();
+          await loadWishGallery(parsed);
           setStatus(`已导入板卡快照: ${res.project_name || file.name}`, 'ok');
         } catch (err) {
           setStatus(`导入快照失败: ${err && err.message ? err.message : String(err)}`, 'err');
@@ -2279,6 +2808,10 @@ export function bootJigCraftPanel() {
       applyTheme,
       syncCustomRecipeVisibility,
       switchAiMode,
+      setShellMode,
+      loadWishGallery,
+      runWishGenerate,
+      openShellComponentQuickMenu,
     });
 
     async function fetchRemoteUiHtml() {

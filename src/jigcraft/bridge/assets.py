@@ -21,7 +21,7 @@ from jigcraft.ir.models import (
 )
 
 _ALLOWED_UI_ASSETS = frozenset({"panel.css", "panel.bundle.js", "viewer3d.bundle.js"})
-_ARTIFACT_EXTS = {".stl", ".step", ".stp", ".epcb2", ".svg", ".png", ".json", ".py", ".html", ".3mf", ".csv", ".md", ".zip"}
+_ARTIFACT_EXTS = {".stl", ".step", ".stp", ".epcb2", ".svg", ".png", ".dxf", ".json", ".py", ".html", ".3mf", ".csv", ".md", ".zip"}
 _INTERNAL_ARTIFACT_NAMES = frozenset({"outer_master.stl", "pcb_colored.glb", "form_result.json", "draft_report.json"})
 
 
@@ -122,6 +122,8 @@ def _file_kind(suffix: str) -> str:
         return "mesh"
     if s == ".epcb2":
         return "epcb2"
+    if s == ".dxf":
+        return "dxf"
     if s in {".svg", ".png"}:
         return "preview"
     if s == ".html":
@@ -137,13 +139,15 @@ def _artifact_sort_key(p: Path) -> tuple[int, str]:
         return (0, name)
     if p.suffix.lower() in {".step", ".stp", ".epcb2"}:
         return (1, name)
-    if name in {"bottom_shell.stl", "top_shell.stl"}:
+    if name in {"faceplate.dxf", "faceplate.svg"}:
         return (2, name)
-    if p.suffix.lower() == ".svg":
+    if name in {"bottom_shell.stl", "top_shell.stl"}:
         return (3, name)
-    if name in {"mechanical_bom.md", "mechanical_bom.csv"}:
+    if p.suffix.lower() == ".svg":
         return (4, name)
-    return (5, name)
+    if name in {"mechanical_bom.md", "mechanical_bom.csv"}:
+        return (5, name)
+    return (6, name)
 
 
 def _collect_artifact_files(out_dir: Path, limit: int = 24) -> list[dict[str, Any]]:

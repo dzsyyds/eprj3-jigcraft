@@ -78,6 +78,27 @@ PLUG_OVERMOLD_SPECS: dict[str, PlugOvermoldSpec] = {
         recess_depth_mm=1.5,
         label="2.54mm 排针插头",
     ),
+    "xt30": PlugOvermoldSpec(
+        kind="xt30",
+        width_mm=11.4,
+        height_mm=6.4,
+        recess_depth_mm=2.2,
+        label="XT30 电源插头",
+    ),
+    "xt60": PlugOvermoldSpec(
+        kind="xt60",
+        width_mm=16.8,
+        height_mm=9.2,
+        recess_depth_mm=2.5,
+        label="XT60 大电流插头",
+    ),
+    "gh125": PlugOvermoldSpec(
+        kind="gh125",
+        width_mm=9.5,
+        height_mm=5.4,
+        recess_depth_mm=1.8,
+        label="GH1.25/CAN 锁扣插头",
+    ),
 }
 
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -88,6 +109,9 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("hdmi", re.compile(r"HDMI", re.I)),
     ("rj45", re.compile(r"RJ45|ETHERNET|HR911105", re.I)),
     ("audio_35", re.compile(r"PJ[-_ ]?320|AUDIO[-_ ]?3\.?5|PHONE[-_ ]?JACK|TRRS", re.I)),
+    ("xt60", re.compile(r"XT[-_ ]?60", re.I)),
+    ("xt30", re.compile(r"XT[-_ ]?30", re.I)),
+    ("gh125", re.compile(r"GH[-_ ]?1\.?25|JST[-_ ]?GH|MX[-_ ]?1\.?25|SH[-_ ]?1\.?0|CAN[-_ ]?BUS", re.I)),
     ("header_254", re.compile(r"HDR|HEADER|PIN[-_ ]?HDR|2\.54|SWD|JTAG", re.I)),
 ]
 

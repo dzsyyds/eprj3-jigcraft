@@ -20,6 +20,7 @@ from jigcraft.eda.dut_audit import classify_connector, infer_connector_outward_n
 from jigcraft.ir.models import DutIR
 
 _LED_RE = re.compile(r"LED|WS2812|SK6812|RGB|APA102", re.I)
+_ROTARY_RE = re.compile(r"EC11|EC12|ROTARY|ENCODER|POT|RV09|KNOB", re.I)
 _BUTTON_RE = re.compile(r"\b(SW|KEY|BTN|BUTTON|TACT|BOOT|RST|RESET)\b|TACT|SWITCH", re.I)
 _DISPLAY_RE = re.compile(r"OLED|LCD|TFT|DISP|SCREEN|SSD1306|ST7789", re.I)
 
@@ -62,11 +63,11 @@ class LedFeature(BaseModel):
 
 
 class SemanticFeature(BaseModel):
-    """语义机电开窗/按键特征（显示屏视窗、轻触按键悬臂柱等）。"""
+    """语义机电开窗/按键特征（显示屏视窗、轻触按键悬臂柱、旋钮轴孔等）。"""
 
     designator: str
-    kind: Literal["display", "button", "vent_grille"]
-    action: Literal["window", "cantilever_key", "slot_array"]
+    kind: Literal["display", "button", "rotary", "vent_grille"]
+    action: Literal["window", "cantilever_key", "shaft_hole", "slot_array"]
     x_mm: float
     y_mm: float
     width_mm: float
@@ -125,7 +126,7 @@ class MoldBuildResult(BaseModel):
 class FormShellParams(BaseModel):
     """异形外壳与翻模模具生成参数配置。"""
 
-    style: Literal["robot", "handheld", "puck", "custom", "open_frame"] = "robot"
+    style: Literal["robot", "handheld", "puck", "custom", "open_frame", "sandwich"] = "robot"
     custom_recipe: CustomShellRecipe | None = None
     mesh_path: str | None = None
     mesh_up_axis: Literal["z", "y"] = "z"
@@ -156,6 +157,10 @@ class FormShellParams(BaseModel):
     plug_overmold_recess: bool = True
     header_top_cutouts: bool = True
     header_cutout_margin_mm: float = 0.9
+    acrylic_faceplate: bool = False
+    faceplate_thickness_mm: float = 2.0
+    faceplate_tolerance_mm: float = 0.25
+    cable_tie_anchors: bool = False
     # v0.8.0 产线级结构特征（全部默认关闭，按需显式开启）
     vent_grille_pro: bool = False
     vent_pattern: Literal["louver", "hex"] = "louver"
@@ -218,6 +223,9 @@ class FormShellResult(BaseModel):
     print_profile_meta: dict = Field(default_factory=dict)
     overmold_ports: list[dict] = Field(default_factory=list)
     header_cutouts: list[dict] = Field(default_factory=list)
+    faceplate_dxf: str | None = None
+    faceplate_svg: str | None = None
+    faceplate_meta: dict = Field(default_factory=dict)
 
 
 def manifold_boolean(
@@ -370,7 +378,7 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
     port_issues: list[str] = []
 
     for comp in dut_ir.components:
-        if comp.side == "top":
+        if comp.side == "top" and comp.semantic_override != "ignore":
             text = f"{comp.footprint} {comp.name}".strip()
             if _LED_RE.search(text) or comp.designator.upper().startswith("LED"):
                 leds.append(
@@ -478,7 +486,7 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
     port_designators = {p.designator for p in ports}
     semantic_features: list[SemanticFeature] = []
     for comp in dut_ir.components:
-        if comp.side != "top" or comp.designator in port_designators:
+        if comp.side != "top" or comp.designator in port_designators or comp.semantic_override == "ignore":
             continue
         text = f"{comp.designator} {comp.footprint} {comp.name}".strip()
         if comp.bbox_mm is not None:
@@ -490,7 +498,8 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
         else:
             sw, sh = 6.0, 6.0
             sx, sy = float(comp.x_mm), float(comp.y_mm)
-        if _DISPLAY_RE.search(text):
+        sem_ov = comp.semantic_override
+        if sem_ov == "display" or (sem_ov == "auto" and _DISPLAY_RE.search(text)):
             semantic_features.append(
                 SemanticFeature(
                     designator=comp.designator or f"DISP{len(semantic_features) + 1}",
@@ -503,7 +512,20 @@ def extract_pcb_features(dut_ir: DutIR) -> PcbFeatureSummary:
                     z_top_mm=round(pcb_t + float(comp.height_mm), 4),
                 )
             )
-        elif _BUTTON_RE.search(text):
+        elif sem_ov == "rotary" or (sem_ov == "auto" and _ROTARY_RE.search(text)):
+            semantic_features.append(
+                SemanticFeature(
+                    designator=comp.designator or f"ENC{len(semantic_features) + 1}",
+                    kind="rotary",
+                    action="shaft_hole",
+                    x_mm=round(sx, 4),
+                    y_mm=round(sy, 4),
+                    width_mm=round(max(7.6, min(sw, 14.0)), 3),
+                    height_mm=round(max(7.6, min(sh, 14.0)), 3),
+                    z_top_mm=round(pcb_t + float(comp.height_mm), 4),
+                )
+            )
+        elif sem_ov == "button" or (sem_ov == "auto" and _BUTTON_RE.search(text)):
             semantic_features.append(
                 SemanticFeature(
                     designator=comp.designator or f"BTN{len(semantic_features) + 1}",

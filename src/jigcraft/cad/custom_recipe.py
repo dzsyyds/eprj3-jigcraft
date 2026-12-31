@@ -18,7 +18,15 @@ from pydantic import BaseModel, Field
 from jigcraft.net_guard import MAX_JSON_RESPONSE_BYTES, safe_urlopen
 
 BodyShape = Literal["rounded_rect", "capsule", "octagon", "circle", "sloped_console"]
-MountFeature = Literal["none", "wall_ears", "lanyard_loop", "desk_feet"]
+MountFeature = Literal[
+    "none",
+    "wall_ears",
+    "lanyard_loop",
+    "desk_feet",
+    "magnet_recess",
+    "extrusion_2020",
+    "carbon_tube",
+]
 OrnamentKind = Literal["none", "robot_ears", "cat_ears", "handheld_grips", "ribbed_sides"]
 FastenerKind = Literal["pin", "m2_insert", "m3_screw", "snap_fit"]
 
@@ -55,6 +63,9 @@ class CustomShellRecipe(BaseModel):
     oring_seal_groove: bool = False
     oring_cs_mm: float = Field(default=1.5, ge=0.8, le=3.0)
     oring_compression_pct: float = Field(default=20.0, ge=10.0, le=35.0)
+    carbon_tube_dia_mm: float = Field(default=16.0, ge=10.0, le=30.0)
+    acrylic_faceplate: bool = False
+    cable_tie_anchors: bool = False
 
 
 class RecipeParseResult(BaseModel):
@@ -93,6 +104,9 @@ def _parse_by_rules(prompt: str) -> RecipeParseResult:
     ornament: OrnamentKind = "none"
     top_engrave_text = ""
     top_cutouts: list[TopCutoutSpec] = []
+    carbon_tube_dia_mm: float = 16.0
+    acrylic_faceplate: bool = False
+    cable_tie_anchors: bool = False
     fastener_type: FastenerKind | None = None
     vent_grille: bool | None = None
     generate_mold: bool | None = None
@@ -128,7 +142,25 @@ def _parse_by_rules(prompt: str) -> RecipeParseResult:
         notes.append("圆角: 2.0mm")
 
     # 3. 挂载附件
-    if any(k in low for k in ("壁挂", "挂墙", "挂耳", "安装耳", "耳片", "wall")):
+    if any(k in low for k in ("碳管", "抱箍", "carbon tube", "tube clamp")):
+        mount_feature = "carbon_tube"
+        m_dia = re.search(r"[øØdD]?\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)?\s*(?:碳管|抱箍)?", text)
+        m_tube = re.search(r"(?:碳管|抱箍|carbon\s*tube)\D{0,6}(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:mm|毫米)\s*(?:碳管|抱箍)", text, re.I)
+        if m_tube:
+            raw_d = float(m_tube.group(1) or m_tube.group(2))
+            carbon_tube_dia_mm = max(10.0, min(30.0, raw_d))
+        elif m_dia and "度" not in m_dia.group(0):
+            cand = float(m_dia.group(1))
+            if 10.0 <= cand <= 30.0:
+                carbon_tube_dia_mm = cand
+        notes.append(f"挂载: 碳管抱箍 Ø{carbon_tube_dia_mm:.0f}mm")
+    elif any(k in low for k in ("2020", "铝型材", "型材", "extrusion")):
+        mount_feature = "extrusion_2020"
+        notes.append("挂载: 2020 铝型材卡耳")
+    elif any(k in low for k in ("磁吸", "磁铁", "magnet")):
+        mount_feature = "magnet_recess"
+        notes.append("挂载: 底面磁铁沉孔 (Ø8×2mm)")
+    elif any(k in low for k in ("壁挂", "挂墙", "挂耳", "安装耳", "耳片", "wall")):
         mount_feature = "wall_ears"
         notes.append("挂载: 左右壁挂耳")
     elif any(k in low for k in ("挂绳", "钥匙扣", "吊坠", "lanyard", "keychain")):
@@ -137,6 +169,14 @@ def _parse_by_rules(prompt: str) -> RecipeParseResult:
     elif any(k in low for k in ("脚垫", "支脚", "底脚", "桌面脚", "feet", "stand")):
         mount_feature = "desk_feet"
         notes.append("挂载: 四角脚垫")
+
+    # 3.5 亚克力面板与线束扎带防拉脱
+    if any(k in low for k in ("亚克力", "面板", "faceplate", "acrylic")):
+        acrylic_faceplate = True
+        notes.append("面板: 嵌入式亚克力面板 + DXF/SVG")
+    if any(k in low for k in ("扎带", "防拉脱", "防脱", "strain relief", "zip tie", "cable tie")):
+        cable_tie_anchors = True
+        notes.append("线束: 接口扎带防拉脱锚点")
 
     # 4. 装饰积木
     if any(k in low for k in ("猫耳", "猫咪", "cat")):
@@ -202,6 +242,9 @@ def _parse_by_rules(prompt: str) -> RecipeParseResult:
         ornament=ornament,
         top_engrave_text=top_engrave_text,
         top_cutouts=top_cutouts,
+        carbon_tube_dia_mm=carbon_tube_dia_mm,
+        acrylic_faceplate=acrylic_faceplate,
+        cable_tie_anchors=cable_tie_anchors,
     )
     return RecipeParseResult(
         recipe=recipe,
@@ -224,7 +267,8 @@ def _try_parse_by_llm(prompt: str) -> RecipeParseResult | None:
         "Convert a user PCB enclosure description into strict JSON matching: "
         '{"recipe":{"body_shape":"rounded_rect|capsule|octagon|circle|sloped_console",'
         '"corner_radius_mm":5.0,"extra_margin_mm":0.0,"slope_deg":0.0,'
-        '"mount_feature":"none|wall_ears|lanyard_loop|desk_feet",'
+        '"mount_feature":"none|wall_ears|lanyard_loop|desk_feet|magnet_recess|extrusion_2020|carbon_tube",'
+        '"carbon_tube_dia_mm":16.0,"acrylic_faceplate":false,"cable_tie_anchors":false,'
         '"ornament":"none|robot_ears|cat_ears|handheld_grips|ribbed_sides",'
         '"top_engrave_text":"","top_cutouts":[{"shape":"rect|circle","offset_x_mm":0,"offset_y_mm":0,"width_mm":20,"height_mm":12}]},'
         '"fastener_type":null,"vent_grille":null,"generate_mold":null,"matched_notes":[]}'

@@ -639,7 +639,20 @@
       standaloneSnapshot: null,
       lightboxZoomActual: false,
       obj3DCache: new Obj3DLruCache(8),
-      last3DModelStatus: null
+      last3DModelStatus: null,
+      shellMode: "wish",
+      wishGallery: [],
+      wishCapsules: [],
+      wishState: null,
+      wishQuestions: [],
+      wishDetectedComponents: [],
+      wishPrintGuide: null,
+      wishChanges: [],
+      wishDeepMode: false,
+      wishGalleryCollapsed: false,
+      wishOpenQuestions: /* @__PURE__ */ new Set(["q_mount", "q_components"]),
+      wishUndoStack: [],
+      wishBusy: false
     };
     const state = window.state;
     const activeViewers = /* @__PURE__ */ new Map();
@@ -1299,8 +1312,9 @@
         if (prefs.activeTab && (TAB_GROUP_MAP[prefs.activeTab] || $(`pane-${prefs.activeTab}`))) {
           activateTab(prefs.activeTab || "shell", false);
         } else {
-          activateTab("audit", false);
+          activateTab("shell", false);
         }
+        setShellMode(prefs.shellMode === "expert" ? "expert" : "wish", false);
       } catch {
       }
     }
@@ -1315,10 +1329,11 @@
       const online = await checkBridge();
       if (!online) return;
       if (isStandalone) {
+        await loadWishGallery(state.standaloneSnapshot || null);
         if (state.standaloneSnapshot) {
           setStatus("\u72EC\u7ACB\u9884\u89C8\u6A21\u5F0F\uFF1A\u5DF2\u8F7D\u5165\u677F\u5361\u6570\u636E\uFF0C\u5168\u90E8\u6A21\u5757\u5747\u53EF\u76F4\u63A5\u8FD0\u884C\u3002", "ok");
         } else {
-          setStatus("\u72EC\u7ACB\u9884\u89C8\u6A21\u5F0F\uFF1A\u70B9\u51FB\u9876\u90E8\u300C\u8F7D\u5165\u6F14\u793A\u677F\u300D\u6216\u300C\u5BFC\u5165\u5FEB\u7167\u300D\uFF0C\u5373\u53EF\u4F53\u9A8C\u5168\u90E8\u6A21\u5757\u3002");
+          setStatus("\u72EC\u7ACB\u9884\u89C8\u6A21\u5F0F\uFF1A\u70B9\u9009\u5DE6\u4FA7\u4EFB\u610F\u6837\u5F0F\u5361\u5373\u53EF\u81EA\u52A8\u52A0\u8F7D\u6F14\u793A\u677F\u5E76\u751F\u6210 3D \u9884\u89C8\u3002");
         }
         return;
       }
@@ -1326,8 +1341,10 @@
         const snapshot = await collectSnapshot();
         const data = await requestBridge("/api/inspect", "POST", { snapshot });
         updateTelemetry(data.board);
+        await loadWishGallery(snapshot);
         setStatus(`\u5DF2\u540C\u6B65\u5DE5\u7A0B\u9065\u6D4B: ${data.project_name}`, "ok");
       } catch (err) {
+        await loadWishGallery(null);
         setStatus(err && err.message ? err.message : String(err));
       }
     }
@@ -1492,12 +1509,15 @@
     function disposeStageViewer(stageEl) {
       if (!stageEl || !stageEl.id) return;
       const prev = activeViewers.get(stageEl.id);
+      if (prev && typeof prev.cleanup === "function") {
+        prev.cleanup();
+      }
       if (prev && prev.ctrl && typeof prev.ctrl.dispose === "function") {
         prev.ctrl.dispose();
       }
       activeViewers.delete(stageEl.id);
     }
-    async function mountViewerBundle(stageEl, zoomBtn, bundle, title, fallbackImg, initialViewState = null) {
+    async function mountViewerBundle(stageEl, zoomBtn, bundle, title, fallbackImg, initialViewState = null, viewerOpts = {}) {
       if (!stageEl) return null;
       disposeStageViewer(stageEl);
       if (!bundle || !bundle.token || !bundle.parts || bundle.parts.length === 0) {
@@ -1569,43 +1589,98 @@
         measureHud.hidden = true;
         const clearMeasureBtn = row1.querySelector('[data-v3d="clearMeasure"]');
         const curTheme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+        const onComponentAction = viewerOpts && typeof viewerOpts.onComponentAction === "function" ? viewerOpts.onComponentAction : null;
+        const QUICK_ACTIONS = [
+          { action: "avoid", label: "\u5305\u8FDB\u53BB" },
+          { action: "ignore", label: "\u5FFD\u7565" },
+          { action: "top_cutout", label: "\u9876\u5F00\u7A97" },
+          { action: "side_slot", label: "\u4FA7\u5F00\u53E3" },
+          { action: "button", label: "\u6309\u538B\u952E\u5E3D" },
+          { action: "display", label: "\u5C4F\u5E55\u7A97" },
+          { action: "rotary", label: "\u65CB\u94AE\u5B54" },
+          { action: "auto", label: "\u6062\u590D\u81EA\u52A8" }
+        ];
+        const hidePickCard = (clearSelection = true) => {
+          pickCard.hidden = true;
+          if (clearSelection && typeof ctrl.selectComponent === "function") {
+            ctrl.selectComponent(null);
+          }
+        };
+        const renderPickCard = (t) => {
+          if (!t) {
+            pickCard.hidden = true;
+            return;
+          }
+          const actionGridHtml = onComponentAction ? `
+              <div class="viewer3d-pick-actions" role="menu" aria-label="\u5668\u4EF6\u5916\u58F3\u5904\u7406\u7B56\u7565">
+                ${QUICK_ACTIONS.map((a) => `<button type="button" role="menuitem" class="viewer3d-pick-act" data-pick-action="${a.action}">${a.label}</button>`).join("")}
+              </div>
+              <div class="viewer3d-pick-hrow">
+                <span>\u9AD8\u5EA6</span>
+                <input type="number" step="0.5" min="0.2" max="80" value="${Number(t.height_mm || 2).toFixed(1)}" data-pick-height="1" aria-label="\u5668\u4EF6\u9AD8\u5EA6\u6BEB\u7C73" />
+                <span>mm</span>
+                <button type="button" class="btn sm" data-pick-apply-h="1" style="height:22px;padding:0 6px;font-size:10.5px;">\u6539\u9AD8\u5EA6</button>
+              </div>
+            ` : "";
+          pickCard.innerHTML = `
+            <div class="viewer3d-pick-head">
+              <span>${escapeHtml(t.designator || "\u5668\u4EF6")}${t.board_id ? " \xB7 " + escapeHtml(t.board_id) : ""}</span>
+              <button type="button" class="btn sm" data-pick-close="1" style="height:20px;padding:0 5px;font-size:10.5px;">\xD7</button>
+            </div>
+            <div class="viewer3d-pick-meta">${escapeHtml(t.name || "")} ${t.footprint ? "(" + escapeHtml(t.footprint) + ")" : ""}</div>
+            <div class="viewer3d-pick-meta mono">\u9AD8\u5EA6 ${Number(t.height_mm || 0).toFixed(2)} mm \xB7 ${escapeHtml(t.height_source || "unknown")}</div>
+            ${actionGridHtml}
+            <button type="button" class="btn sm primary" data-pick-locate="1" style="margin-top:3px;">\u5728\u5609\u7ACB\u521BEDA\u5B9A\u4F4D</button>
+          `;
+          pickCard.hidden = false;
+          const cBtn = pickCard.querySelector("[data-pick-close]");
+          if (cBtn) cBtn.onclick = () => hidePickCard(true);
+          if (onComponentAction) {
+            pickCard.querySelectorAll("[data-pick-action]").forEach((aBtn) => {
+              aBtn.onclick = async () => {
+                const act = aBtn.dataset.pickAction;
+                pickCard.hidden = true;
+                await onComponentAction({ designator: t.designator, action: act });
+              };
+            });
+            const applyHBtn = pickCard.querySelector("[data-pick-apply-h]");
+            const hInput = pickCard.querySelector("[data-pick-height]");
+            if (applyHBtn && hInput) {
+              applyHBtn.onclick = async () => {
+                const hVal = Number(hInput.value);
+                if (!Number.isFinite(hVal) || hVal < 0.2 || hVal > 80) {
+                  setStatus("\u5668\u4EF6\u9AD8\u5EA6\u987B\u5728 0.2\u201380 mm \u4E4B\u95F4", "warn");
+                  return;
+                }
+                pickCard.hidden = true;
+                await onComponentAction({ designator: t.designator, action: "auto", height_mm: hVal });
+              };
+            }
+          }
+          const lBtn = pickCard.querySelector("[data-pick-locate]");
+          if (lBtn) lBtn.onclick = async () => {
+            const api = getEda();
+            if (api && t.designator && api.pcb_SelectControl && typeof api.pcb_SelectControl.doCrossProbeSelect === "function") {
+              try {
+                await api.pcb_SelectControl.doCrossProbeSelect([t.designator], [], [], true, true);
+                setStatus(`\u5DF2\u5728\u5609\u7ACB\u521BEDA\u753B\u5E03\u5B9A\u4F4D ${t.designator}`, "ok");
+              } catch (e) {
+                setStatus(`\u753B\u5E03\u5B9A\u4F4D\u5931\u8D25: ${e && e.message ? e.message : String(e)}`, "warn");
+              }
+            } else {
+              setStatus(`\u72EC\u7ACB\u9884\u89C8\u6A21\u5F0F\uFF1A\u5DF2\u9009\u4E2D ${t.designator}\uFF08\u5728\u5609\u7ACB\u521BEDA\u5185\u53EF\u4E00\u952E\u4EA4\u53C9\u5B9A\u4F4D\uFF09`, "warn");
+            }
+          };
+        };
+        const onPickKeydown = (ev) => {
+          if (ev.key === "Escape" && !pickCard.hidden) {
+            hidePickCard(true);
+          }
+        };
+        document.addEventListener("keydown", onPickKeydown);
         const ctrl = lib.createViewer(host, {
           theme: curTheme,
-          onPick: (t) => {
-            if (!t) {
-              pickCard.hidden = true;
-              return;
-            }
-            pickCard.innerHTML = `
-              <div class="viewer3d-pick-head">
-                <span>${escapeHtml(t.designator || "\u5668\u4EF6")}${t.board_id ? " \xB7 " + escapeHtml(t.board_id) : ""}</span>
-                <button type="button" class="btn sm" data-pick-close="1" style="height:20px;padding:0 5px;font-size:10.5px;">\xD7</button>
-              </div>
-              <div class="viewer3d-pick-meta">${escapeHtml(t.name || "")} ${t.footprint ? "(" + escapeHtml(t.footprint) + ")" : ""}</div>
-              <div class="viewer3d-pick-meta mono">\u9AD8\u5EA6 ${Number(t.height_mm || 0).toFixed(2)} mm \xB7 ${escapeHtml(t.height_source || "unknown")}</div>
-              <button type="button" class="btn sm primary" data-pick-locate="1" style="margin-top:2px;">\u5728\u5609\u7ACB\u521BEDA\u5B9A\u4F4D</button>
-            `;
-            pickCard.hidden = false;
-            const cBtn = pickCard.querySelector("[data-pick-close]");
-            if (cBtn) cBtn.onclick = () => {
-              pickCard.hidden = true;
-              if (typeof ctrl.selectComponent === "function") ctrl.selectComponent(null);
-            };
-            const lBtn = pickCard.querySelector("[data-pick-locate]");
-            if (lBtn) lBtn.onclick = async () => {
-              const api = getEda();
-              if (api && t.designator && api.pcb_SelectControl && typeof api.pcb_SelectControl.doCrossProbeSelect === "function") {
-                try {
-                  await api.pcb_SelectControl.doCrossProbeSelect([t.designator], [], [], true, true);
-                  setStatus(`\u5DF2\u5728\u5609\u7ACB\u521BEDA\u753B\u5E03\u5B9A\u4F4D ${t.designator}`, "ok");
-                } catch (e) {
-                  setStatus(`\u753B\u5E03\u5B9A\u4F4D\u5931\u8D25: ${e && e.message ? e.message : String(e)}`, "warn");
-                }
-              } else {
-                setStatus(`\u72EC\u7ACB\u9884\u89C8\u6A21\u5F0F\uFF1A\u5DF2\u9009\u4E2D ${t.designator}\uFF08\u5728\u5609\u7ACB\u521BEDA\u5185\u53EF\u4E00\u952E\u4EA4\u53C9\u5B9A\u4F4D\uFF09`, "warn");
-              }
-            };
-          },
+          onPick: (t) => renderPickCard(t),
           onMeasure: (m) => {
             if (!m) {
               measureHud.hidden = true;
@@ -1716,7 +1791,18 @@
             chipByKey.forEach((chip, key) => chip.setAttribute("aria-pressed", String(!hiddenSet.has(key))));
           }
         }
-        const handle = { ctrl, bundle, explodeEl, explodeVal, clipAxisEl, clipPosEl, wireBtn };
+        const showPickCardForTarget = (designator) => {
+          const targets = Array.isArray(bundle.pick_targets) ? bundle.pick_targets : [];
+          const found = targets.find((item) => String(item.designator || "").toUpperCase() === String(designator || "").toUpperCase());
+          if (!found) return false;
+          if (typeof ctrl.selectComponent === "function") ctrl.selectComponent(found.designator);
+          renderPickCard(found);
+          return true;
+        };
+        const cleanup = () => {
+          document.removeEventListener("keydown", onPickKeydown);
+        };
+        const handle = { ctrl, bundle, explodeEl, explodeVal, clipAxisEl, clipPosEl, wireBtn, showPickCardForTarget, cleanup };
         if (stageEl.id) activeViewers.set(stageEl.id, handle);
         if (zoomBtn) {
           zoomBtn.disabled = false;
@@ -1922,7 +2008,15 @@
         state.shellView = btn.dataset.shellView;
         document.querySelectorAll("[data-shell-view]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
         if (state.shellView === "3d") {
-          mountViewerBundle($("shellStage"), $("btnZoomShell"), state.shellViewerBundle, "\u5F02\u5F62\u5916\u58F3 3D \u4EA4\u4E92\u9884\u89C8", state.shellAssets.preview);
+          mountViewerBundle(
+            $("shellStage"),
+            $("btnZoomShell"),
+            state.shellViewerBundle,
+            "\u5F02\u5F62\u5916\u58F3 3D \u4EA4\u4E92\u9884\u89C8",
+            state.shellAssets.preview,
+            null,
+            { onComponentAction: handleShellComponentAction }
+          );
         } else {
           const src = state.shellAssets[state.shellView];
           const title = state.shellView === "preview" ? "\u5916\u58F3\u4E0E\u88C5\u914D 4 \u89C6\u56FE\u9884\u89C8" : "\u62D4\u6A21\u89D2\u4E0E\u5012\u6263\u70ED\u529B\u56FE";
@@ -2372,7 +2466,15 @@
       if (state.shellViewerBundle) {
         state.shellView = "3d";
         document.querySelectorAll("[data-shell-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.shellView === "3d")));
-        mountViewerBundle($("shellStage"), $("btnZoomShell"), state.shellViewerBundle, "\u5F02\u5F62\u5916\u58F3 3D \u4EA4\u4E92\u9884\u89C8", state.shellAssets.preview);
+        mountViewerBundle(
+          $("shellStage"),
+          $("btnZoomShell"),
+          state.shellViewerBundle,
+          "\u5F02\u5F62\u5916\u58F3 3D \u4EA4\u4E92\u9884\u89C8",
+          state.shellAssets.preview,
+          null,
+          { onComponentAction: handleShellComponentAction }
+        );
       } else if (state.shellAssets.draft) {
         renderStageImage($("shellStage"), $("btnZoomShell"), state.shellAssets.draft, "\u62D4\u6A21\u89D2\u4E0E\u5012\u6263\u70ED\u529B\u56FE");
       }
@@ -2384,7 +2486,8 @@
       $("kpiShellUndercut").textContent = dr.undercut_area_ratio != null ? `${(Number(dr.undercut_area_ratio) * 100).toFixed(2)}%` : "--";
       $("kpiShellParting").textContent = dr.recommended_parting_z_mm != null ? `${Number(dr.recommended_parting_z_mm).toFixed(2)} mm` : "--";
       setDeliverables(data.output_dir, data.files);
-      setStatus(`\u5916\u58F3\u751F\u6210\u5B8C\u6210: ${data.ok ? "PASS" : "FAIL"} | \u5E72\u6D89 ${Number(data.interference_mm3 ?? 0).toFixed(4)} mm\xB3`, data.ok ? "ok" : "err");
+      const fpNote = data.faceplate_dxf ? " \xB7 \u5DF2\u540C\u6B65\u5BFC\u51FA faceplate.dxf" : "";
+      setStatus(`\u5916\u58F3\u751F\u6210\u5B8C\u6210: ${data.ok ? "PASS" : "FAIL"} | \u5E72\u6D89 ${Number(data.interference_mm3 ?? 0).toFixed(4)} mm\xB3${fpNote}`, data.ok ? "ok" : "err");
     }
     $("btnRunShell").addEventListener("click", () => runWithBusy($("btnRunShell"), "\u7F16\u8BD1\u5916\u58F3\u4E2D...", async () => {
       setStatus("\u6B63\u5728\u7F16\u8BD1\u53C2\u6570\u5316\u5F02\u5F62\u5916\u58F3\u4E0E\u62D4\u6A21\u89D2\u5206\u6790...");
@@ -2403,6 +2506,8 @@
         print_profile: $("shellPrintProfile") ? $("shellPrintProfile").value : "custom",
         plug_overmold_recess: $("shellPlugOvermold") ? $("shellPlugOvermold").checked : true,
         header_top_cutouts: $("shellHeaderCutouts") ? $("shellHeaderCutouts").checked : true,
+        acrylic_faceplate: $("shellAcrylicFaceplate") ? $("shellAcrylicFaceplate").checked : false,
+        cable_tie_anchors: $("shellCableTies") ? $("shellCableTies").checked : false,
         vent_grille: false,
         vent_grille_pro: ventMode !== "off",
         vent_pattern: ventMode === "hex" ? "hex" : "louver",
@@ -2430,6 +2535,382 @@
         applyShellResult(await requestBridge("/api/gen-form", "POST", body));
       }
     }));
+    const WISH_STYLE_ICONS = {
+      desk_console: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l2-11h12l2 11H4z"/><rect x="7.5" y="9" width="9" height="5" rx="1"/><path d="M7 20h10"/></svg>',
+      geek_sandwich: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="15" width="18" height="4" rx="1"/></svg>',
+      rm_armor: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-4z"/><path d="M8 11h8M12 7v8"/></svg>',
+      handheld_tool: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="4"/><circle cx="12" cy="14" r="2"/><path d="M9 7h6"/></svg>',
+      home_minimal: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="3"/><circle cx="8.5" cy="12" r="1.3"/><circle cx="15.5" cy="12" r="1.3"/></svg>',
+      cute_desk: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10l2-5 4 3h2l4-3 2 5v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4v-6z"/><circle cx="9.5" cy="13.5" r="1"/><circle cx="14.5" cy="13.5" r="1"/></svg>'
+    };
+    const WISH_ACTION_LABELS = {
+      avoid: "\u5305\u8FDB\u53BB",
+      ignore: "\u5FFD\u7565",
+      top_cutout: "\u9876\u5F00\u7A97",
+      side_slot: "\u4FA7\u53E3",
+      button: "\u6309\u952E",
+      display: "\u5C4F\u5E55",
+      rotary: "\u65CB\u94AE",
+      auto: "\u81EA\u52A8"
+    };
+    function syncWishStateToExpertForm(ws) {
+      if (!ws) return;
+      const rec = ws.recipe || {};
+      if ($("shellStyle")) $("shellStyle").value = ws.form_style || "custom";
+      if ($("shellFastener")) {
+        const hwMap = { no_tool_snap: "snap_fit", m3_screw: "m3_screw", m2_insert: "m2_insert", pin: "pin" };
+        $("shellFastener").value = hwMap[ws.hardware_kit] || "m3_screw";
+      }
+      if ($("shellWall")) $("shellWall").value = String(ws.wall_thickness_mm ?? 2.2);
+      if ($("shellClearance")) $("shellClearance").value = String(ws.clearance_mm ?? 0.6);
+      if ($("shellHeaderCutouts")) $("shellHeaderCutouts").checked = Boolean(ws.header_top_cutouts);
+      if ($("shellAcrylicFaceplate")) $("shellAcrylicFaceplate").checked = Boolean(ws.acrylic_faceplate || ws.form_style === "sandwich");
+      if ($("shellCableTies")) $("shellCableTies").checked = Boolean(ws.cable_tie_anchors);
+      if ($("shellVentMode")) $("shellVentMode").value = ws.vent_mode || "off";
+      if ($("shellLedMode")) $("shellLedMode").value = ws.led_mode || "window";
+      if ($("recShape")) $("recShape").value = rec.body_shape || "rounded_rect";
+      if ($("recRadius")) $("recRadius").value = String(rec.corner_radius_mm ?? 5);
+      if ($("recSlope")) $("recSlope").value = String(rec.slope_deg ?? 0);
+      if ($("recMount")) $("recMount").value = rec.mount_feature || "none";
+      if ($("recOrnament")) $("recOrnament").value = rec.ornament || "none";
+      if ($("recEngrave")) $("recEngrave").value = rec.top_engrave_text || "";
+      syncCustomRecipeVisibility();
+    }
+    function setShellMode(mode, persist = true) {
+      const next = mode === "expert" ? "expert" : "wish";
+      state.shellMode = next;
+      document.querySelectorAll("[data-shell-mode]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.shellMode === next));
+      });
+      if ($("wishModeBody")) $("wishModeBody").hidden = next !== "wish";
+      if ($("wishFooter")) $("wishFooter").hidden = next !== "wish";
+      if ($("expertModeBody")) $("expertModeBody").hidden = next !== "expert";
+      if ($("expertFooter")) $("expertFooter").hidden = next !== "expert";
+      if (next === "expert" && state.wishState) {
+        syncWishStateToExpertForm(state.wishState);
+      }
+      if (persist) savePrefs({ shellMode: next });
+    }
+    document.querySelectorAll("[data-shell-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => setShellMode(btn.dataset.shellMode));
+    });
+    function renderWishCapsules() {
+      const row = $("wishCapsulesRow");
+      if (!row) return;
+      row.innerHTML = "";
+      for (const cap of state.wishCapsules || []) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "wish-capsule-btn";
+        btn.textContent = cap.label || cap.id;
+        btn.addEventListener("click", () => runWishGenerate({ capsule_id: cap.id }));
+        row.appendChild(btn);
+      }
+    }
+    function renderWishGallery() {
+      const grid = $("wishGalleryGrid");
+      const toggleBtn = $("btnToggleGallery");
+      if (!grid) return;
+      const hasGenerated = Boolean(state.wishState && (state.wishQuestions || []).length > 0);
+      if (toggleBtn) {
+        toggleBtn.hidden = !hasGenerated;
+        toggleBtn.textContent = state.wishGalleryCollapsed ? "\u6362\u6837\u5F0F" : "\u6536\u8D77";
+      }
+      grid.hidden = Boolean(hasGenerated && state.wishGalleryCollapsed);
+      grid.innerHTML = "";
+      for (const card of state.wishGallery || []) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "wish-style-card";
+        btn.setAttribute("role", "listitem");
+        const activeId = state.wishState && state.wishState.style_id;
+        if (activeId === card.id) btn.classList.add("is-active");
+        const iconSvg = WISH_STYLE_ICONS[card.id] || WISH_STYLE_ICONS.desk_console;
+        const recHtml = card.recommended ? `<div class="wish-rec-row"><span class="wish-rec-pill">\u6700\u914D\u5F53\u524D\u677F</span><span class="wish-rec-reason">${escapeHtml(card.match_reason || "")}</span></div>` : "";
+        btn.innerHTML = `
+          <div class="wish-style-head">
+            <span class="wish-style-icon" style="color:${escapeHtml(card.accent || "var(--accent)")};">${iconSvg}</span>
+            <span class="wish-style-tag">${escapeHtml(card.tag || "")}</span>
+          </div>
+          <div class="wish-style-title">${escapeHtml(card.title || card.id)}</div>
+          <div class="wish-style-sub">${escapeHtml(card.subtitle || "")}</div>
+          ${recHtml}
+        `;
+        btn.addEventListener("click", () => runWishGenerate({
+          style_id: card.id,
+          resetState: true,
+          preferredPreset: card.preset_hint || "desk_mini_tv"
+        }));
+        grid.appendChild(btn);
+      }
+    }
+    function openShellComponentQuickMenu(designator) {
+      const entry = activeViewers.get("shellStage");
+      if (entry && typeof entry.showPickCardForTarget === "function") {
+        const ok = entry.showPickCardForTarget(designator);
+        if (ok) {
+          setStatus(`\u5DF2\u5728 3D \u89C6\u53E3\u9009\u4E2D ${designator}\uFF0C\u53EF\u76F4\u63A5\u70B9\u51FB\u6D6E\u7A97\u6309\u94AE\u4FEE\u6539\u7B56\u7565\u3002`, "ok");
+          return;
+        }
+      }
+      setStatus(`\u8BF7\u5148\u751F\u6210 3D \u5916\u58F3\uFF0C\u518D\u70B9\u51FB\u5668\u4EF6 ${designator}\u3002`, "warn");
+    }
+    function renderWishGrill() {
+      const sec = $("wishGrillSection");
+      const qList = $("wishQuestionsList");
+      const detWrap = $("wishDetectedWrap");
+      const detList = $("wishDetectedList");
+      if (!sec || !qList) return;
+      const qs = state.wishQuestions || [];
+      sec.hidden = qs.length === 0;
+      if (qs.length === 0) return;
+      const det = state.wishDetectedComponents || [];
+      if (detWrap && detList) {
+        detWrap.hidden = det.length === 0;
+        detList.innerHTML = "";
+        for (const comp of det.slice(0, 12)) {
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "wish-comp-pill mono" + (comp.override_active ? " is-overridden" : "");
+          const actLabel = WISH_ACTION_LABELS[comp.current_action] || comp.current_action || "\u907F\u8BA9";
+          pill.title = `${comp.name || comp.designator} \xB7 ${comp.height_mm}mm\uFF08\u70B9\u51FB\u9AD8\u4EAE\u5E76\u6539\u7B56\u7565\uFF09`;
+          pill.innerHTML = `<span>${escapeHtml(comp.designator)}</span><span class="wish-comp-act">${escapeHtml(actLabel)}</span>`;
+          pill.addEventListener("click", () => openShellComponentQuickMenu(comp.designator));
+          detList.appendChild(pill);
+        }
+      }
+      qList.innerHTML = "";
+      for (const q of qs) {
+        const details = document.createElement("details");
+        details.className = "wish-q-card";
+        details.dataset.qid = q.id;
+        details.open = state.wishOpenQuestions.has(q.id);
+        details.addEventListener("toggle", () => {
+          if (details.open) state.wishOpenQuestions.add(q.id);
+          else state.wishOpenQuestions.delete(q.id);
+        });
+        const curOpt = (q.options || []).find((o) => o.id === q.current_value);
+        const curBadge = curOpt ? curOpt.badge || curOpt.label.slice(0, 8) : q.current_value || "\u5F85\u9009";
+        const summary = document.createElement("summary");
+        summary.innerHTML = `
+          <span class="wish-q-title-wrap">
+            <span class="wish-q-step">${escapeHtml(q.step || "")}</span>
+            <span>${escapeHtml(q.title || "")}</span>
+          </span>
+          <span class="wish-q-cur">${escapeHtml(curBadge)}</span>
+        `;
+        details.appendChild(summary);
+        if (q.subtitle) {
+          const sub = document.createElement("div");
+          sub.className = "wish-q-sub";
+          sub.textContent = q.subtitle;
+          details.appendChild(sub);
+        }
+        const optWrap = document.createElement("div");
+        optWrap.className = "wish-opt-list";
+        for (const opt of q.options || []) {
+          const ob = document.createElement("button");
+          ob.type = "button";
+          ob.className = "wish-opt-btn" + (opt.id === q.current_value ? " is-selected" : "");
+          ob.innerHTML = `
+            <div class="wish-opt-top">
+              <span>${escapeHtml(opt.label || "")}</span>
+              ${opt.badge ? `<span class="wish-opt-badge">${escapeHtml(opt.badge)}</span>` : ""}
+            </div>
+            ${opt.desc ? `<div class="wish-opt-desc">${escapeHtml(opt.desc)}</div>` : ""}
+          `;
+          ob.addEventListener("click", () => runWishGenerate({
+            patch: opt.patch,
+            question_id: q.id,
+            option_id: opt.id
+          }));
+          optWrap.appendChild(ob);
+        }
+        details.appendChild(optWrap);
+        qList.appendChild(details);
+      }
+    }
+    function renderWishPrintGuide() {
+      const card = $("wishPrintGuideCard");
+      const noteEl = $("wishChangesNote");
+      const headEl = $("wishGuideHeadline");
+      const ulEl = $("wishGuideBullets");
+      if (!card || !headEl || !ulEl) return;
+      const g = state.wishPrintGuide;
+      card.hidden = !g;
+      if (!g) return;
+      if (noteEl) {
+        const ch = state.wishChanges || [];
+        noteEl.hidden = ch.length === 0;
+        noteEl.textContent = ch.length ? `\u5DF2\u5E94\u7528\uFF1A${ch.join(" \xB7 ")}` : "";
+      }
+      headEl.textContent = g.headline || "\u6253\u5370\u4E0E\u88C5\u914D\u6307\u5F15";
+      ulEl.innerHTML = "";
+      for (const line of g.bullets || []) {
+        const li = document.createElement("li");
+        li.textContent = line;
+        ulEl.appendChild(li);
+      }
+    }
+    async function ensureWishSnapshot(preferredPresetId) {
+      if (getEda()) {
+        return await collectSnapshot({ include3DObj: "auto" });
+      }
+      if (state.standaloneSnapshot) {
+        return state.standaloneSnapshot;
+      }
+      const targetPreset = preferredPresetId || ($("demoPresetSelect") ? $("demoPresetSelect").value : "desk_mini_tv") || "desk_mini_tv";
+      const data = await requestBridge(`/api/demo-board?preset=${encodeURIComponent(targetPreset)}`, "GET");
+      state.standaloneSnapshot = data.dut_ir;
+      if ($("demoPresetSelect")) $("demoPresetSelect").value = targetPreset;
+      updateTelemetry(data.board);
+      return state.standaloneSnapshot;
+    }
+    async function loadWishGallery(snapshotOverride = null) {
+      try {
+        const body = snapshotOverride ? { snapshot: snapshotOverride } : {};
+        const data = await requestBridge("/api/wish/gallery", "POST", body);
+        state.wishGallery = data.gallery || [];
+        state.wishCapsules = data.quick_capsules || [];
+        renderWishGallery();
+        renderWishCapsules();
+      } catch (err) {
+        setStatus(`\u52A0\u8F7D\u53C2\u8003\u6837\u5F0F\u753B\u5ECA\u5931\u8D25: ${err && err.message ? err.message : String(err)}`, "warn");
+      }
+    }
+    async function runWishGenerate(opts = {}) {
+      if (state.wishBusy) return;
+      state.wishBusy = true;
+      const undoBtn = $("btnWishUndo");
+      const promptBtn = $("btnWishApplyPrompt");
+      if (promptBtn) promptBtn.disabled = true;
+      try {
+        const prevStateSnap = state.wishState ? JSON.parse(JSON.stringify(state.wishState)) : null;
+        if (!state.shellViewerBundle) {
+          setStageLoading($("shellStage"));
+        }
+        setStatus(opts.resetState ? "\u6B63\u5728\u6309\u53C2\u8003\u6837\u5F0F\u751F\u6210 3D \u5916\u58F3\u9884\u89C8..." : "\u6B63\u5728\u6309\u65B0\u9700\u6C42\u589E\u91CF\u91CD\u7F16\u8BD1 3D \u5916\u58F3...");
+        const snapshot = await ensureWishSnapshot(opts.preferredPreset);
+        const body = {
+          snapshot,
+          deep_mode: Boolean(state.wishDeepMode)
+        };
+        if (opts.resetState) {
+          body.style_id = opts.style_id || "desk_console";
+          if (opts.prompt) body.prompt = opts.prompt;
+        } else {
+          body.state = opts.overrideState || state.wishState;
+          if (!body.state) body.style_id = "desk_console";
+          if (opts.patch) body.patch = opts.patch;
+          if (opts.prompt) body.prompt = opts.prompt;
+          if (opts.capsule_id) body.capsule_id = opts.capsule_id;
+          if (opts.question_id) body.question_id = opts.question_id;
+          if (opts.option_id) body.option_id = opts.option_id;
+          if (opts.component_action) body.component_action = opts.component_action;
+        }
+        const data = await requestBridge("/api/wish/generate", "POST", body);
+        if (!opts.isUndo && prevStateSnap) {
+          state.wishUndoStack.push(prevStateSnap);
+          if (state.wishUndoStack.length > 15) state.wishUndoStack.shift();
+        }
+        if (undoBtn) undoBtn.disabled = state.wishUndoStack.length === 0;
+        state.wishState = data.state || null;
+        state.wishQuestions = data.questions || [];
+        state.wishDetectedComponents = data.detected_components || [];
+        state.wishPrintGuide = data.print_guide || null;
+        state.wishChanges = data.changes || [];
+        if (data.quick_capsules) {
+          state.wishCapsules = data.quick_capsules;
+          renderWishCapsules();
+        }
+        if (opts.resetState) {
+          state.wishGalleryCollapsed = true;
+        }
+        applyShellResult(data);
+        renderWishGallery();
+        renderWishGrill();
+        renderWishPrintGuide();
+        if (opts.clearPrompt && $("wishPromptInput")) {
+          $("wishPromptInput").value = "";
+        }
+      } catch (err) {
+        setStatus(`\u8BB8\u613F\u751F\u6210\u5931\u8D25: ${err && err.message ? err.message : String(err)}`, "err");
+      } finally {
+        state.wishBusy = false;
+        if (promptBtn) promptBtn.disabled = false;
+        if (undoBtn) undoBtn.disabled = state.wishUndoStack.length === 0;
+      }
+    }
+    async function handleShellComponentAction(actionObj) {
+      if (!actionObj || !actionObj.designator) return;
+      if (state.shellMode === "wish" || state.wishState) {
+        await runWishGenerate({ component_action: actionObj });
+        return;
+      }
+      const next = (state.componentOverrides || []).filter((o) => o.designator !== actionObj.designator);
+      next.push({
+        designator: actionObj.designator,
+        height_mm: actionObj.height_mm,
+        keepout_action: actionObj.action === "top_cutout" || actionObj.action === "side_slot" ? actionObj.action : "avoid",
+        semantic_override: ["ignore", "display", "button", "rotary", "auto"].includes(actionObj.action) ? actionObj.action : "auto"
+      });
+      state.componentOverrides = next;
+      setStatus(`\u5DF2\u8BB0\u5F55 ${actionObj.designator} \u7B56\u7565 (${actionObj.action})\uFF0C\u70B9\u51FB\u300C\u751F\u6210\u5916\u58F3\u4E0E 3D \u9884\u89C8\u300D\u751F\u6548\u3002`, "ok");
+    }
+    if ($("btnToggleGallery")) {
+      $("btnToggleGallery").addEventListener("click", () => {
+        state.wishGalleryCollapsed = !state.wishGalleryCollapsed;
+        renderWishGallery();
+      });
+    }
+    if ($("wishDeepModeToggle")) {
+      $("wishDeepModeToggle").addEventListener("change", async () => {
+        state.wishDeepMode = Boolean($("wishDeepModeToggle").checked);
+        if (state.wishDeepMode) {
+          ["q_faceplate_finish", "q_strain_and_cooling", "q_detail_polish"].forEach((id) => state.wishOpenQuestions.add(id));
+        }
+        if (!state.wishState) return;
+        try {
+          const snapshot = await ensureWishSnapshot();
+          const data = await requestBridge("/api/wish/grill", "POST", {
+            snapshot,
+            state: state.wishState,
+            deep_mode: state.wishDeepMode
+          });
+          state.wishQuestions = data.questions || [];
+          state.wishDetectedComponents = data.detected_components || [];
+          renderWishGrill();
+        } catch (err) {
+          setStatus(`\u5207\u6362\u6DF1\u6316\u6A21\u5F0F\u5931\u8D25: ${err && err.message ? err.message : String(err)}`, "warn");
+        }
+      });
+    }
+    if ($("btnWishApplyPrompt")) {
+      $("btnWishApplyPrompt").addEventListener("click", () => {
+        const text = $("wishPromptInput") ? $("wishPromptInput").value.trim() : "";
+        if (!text) {
+          setStatus("\u8BF7\u5148\u8F93\u5165\u4E00\u53E5\u5FAE\u8C03\u9700\u6C42\uFF0C\u4F8B\u5982\uFF1A\u653925\u5EA6\u659C\u9762\u3001\u52A0\u78C1\u5438\u3001\u523B\u5B57 TV", "warn");
+          return;
+        }
+        runWishGenerate({ prompt: text, clearPrompt: true, resetState: !state.wishState });
+      });
+    }
+    if ($("wishPromptInput")) {
+      $("wishPromptInput").addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          const text = $("wishPromptInput").value.trim();
+          if (text) runWishGenerate({ prompt: text, clearPrompt: true, resetState: !state.wishState });
+        }
+      });
+    }
+    if ($("btnWishUndo")) {
+      $("btnWishUndo").addEventListener("click", () => {
+        if (!state.wishUndoStack.length) return;
+        const prev = state.wishUndoStack.pop();
+        runWishGenerate({ overrideState: prev, isUndo: true });
+      });
+    }
     $("btnRunNativeShell").addEventListener("click", () => runWithBusy($("btnRunNativeShell"), "\u7F16\u8BD1 .epcb2...", async () => {
       setStatus("\u6B63\u5728\u751F\u6210\u5609\u7ACB\u521BEDA\u539F\u751F .epcb2 3D \u5916\u58F3\u5E76\u6821\u9A8C...");
       const snapshot = await collectSnapshot();
@@ -2734,12 +3215,23 @@
       });
     }
     async function loadDemoPreset(presetId) {
-      const pid = presetId || ($("demoPresetSelect") ? $("demoPresetSelect").value : "demo_single");
+      const pid = presetId || ($("demoPresetSelect") ? $("demoPresetSelect").value : "desk_mini_tv");
       const data = await requestBridge(`/api/demo-board?preset=${encodeURIComponent(pid)}`, "GET");
       state.standaloneSnapshot = data.dut_ir;
+      state.wishState = null;
+      state.wishUndoStack = [];
+      state.wishQuestions = [];
+      state.wishDetectedComponents = [];
+      state.wishPrintGuide = null;
+      state.wishChanges = [];
+      state.wishGalleryCollapsed = false;
+      if ($("btnWishUndo")) $("btnWishUndo").disabled = true;
       updateTelemetry(data.board);
+      renderWishGrill();
+      renderWishPrintGuide();
+      await loadWishGallery(state.standaloneSnapshot);
       const bName = data.board && data.board.project_name || pid;
-      setStatus(`\u5DF2\u8F7D\u5165\u9884\u8BBE\u677F\u5361 (${bName})\uFF0C\u5168\u90E8\u6A21\u5757\u5747\u53EF\u76F4\u63A5\u4F53\u9A8C\u3002`, "ok");
+      setStatus(`\u5DF2\u8F7D\u5165\u9884\u8BBE\u677F\u5361 (${bName})\uFF0C\u5DF2\u6309\u677F\u5361\u5668\u4EF6\u91CD\u65B0\u6392\u5E8F\u63A8\u8350\u6837\u5F0F\u3002`, "ok");
     }
     if ($("btnLoadDemoBoard")) {
       $("btnLoadDemoBoard").addEventListener("click", () => runWithBusy($("btnLoadDemoBoard"), "\u52A0\u8F7D\u4E2D...", async () => {
@@ -2763,8 +3255,18 @@
         try {
           const parsed = JSON.parse(await file.text());
           state.standaloneSnapshot = parsed;
+          state.wishState = null;
+          state.wishUndoStack = [];
+          state.wishQuestions = [];
+          state.wishDetectedComponents = [];
+          state.wishPrintGuide = null;
+          state.wishChanges = [];
+          state.wishGalleryCollapsed = false;
           const res = await requestBridge("/api/inspect", "POST", { snapshot: parsed });
           updateTelemetry(res.board);
+          renderWishGrill();
+          renderWishPrintGuide();
+          await loadWishGallery(parsed);
           setStatus(`\u5DF2\u5BFC\u5165\u677F\u5361\u5FEB\u7167: ${res.project_name || file.name}`, "ok");
         } catch (err) {
           setStatus(`\u5BFC\u5165\u5FEB\u7167\u5931\u8D25: ${err && err.message ? err.message : String(err)}`, "err");
@@ -2848,7 +3350,11 @@
       setStatus,
       applyTheme,
       syncCustomRecipeVisibility,
-      switchAiMode
+      switchAiMode,
+      setShellMode,
+      loadWishGallery,
+      runWishGenerate,
+      openShellComponentQuickMenu
     });
     async function fetchRemoteUiHtml() {
       const api = getEda();

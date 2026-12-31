@@ -75,7 +75,10 @@
       </div>
       <div class="topbar-actions">
         <select id="demoPresetSelect" class="preset-select" hidden title="选择内置开源开发板预设">
-          <option value="demo_single" selected>演示主板 (60×40)</option>
+          <option value="desk_mini_tv" selected>桌面小电视 (OLED+按键)</option>
+          <option value="rotary_macropad">旋钮宏键盘 (EC11+轴体)</option>
+          <option value="rm_power_hub">RM 分电板 (XT60+CAN)</option>
+          <option value="demo_single">演示主板 (60×40)</option>
           <option value="esp32_devkit">ESP32-S3 DevKitC</option>
           <option value="stm32_bluepill">STM32F103 BluePill</option>
           <option value="rp2040_pico">RP2040 Pico</option>
@@ -153,6 +156,10 @@
           </div>
           <span class="tools-hint" id="toolsMaintHint" hidden>扩展工程工具</span>
           <div class="workspace-bar-actions">
+            <div class="seg" id="shellModeSeg" role="group" aria-label="外壳设计模式" data-ctx-tab="shell">
+              <button type="button" data-shell-mode="wish" aria-pressed="true">许愿设计</button>
+              <button type="button" data-shell-mode="expert" aria-pressed="false">专家直调</button>
+            </div>
             <label class="toggle-chip" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-secondary);cursor:pointer;white-space:nowrap;margin-right:4px;" title="导出嘉立创EDA真实 3D 器件模型用于彩色视口与精确层高；同板自动缓存，关闭或离线时自动使用分色包络">
               <input type="checkbox" id="chkReal3dModels" checked style="margin:0;accent-color:var(--accent);" />
               <span>真实 3D 器件</span>
@@ -395,9 +402,55 @@
         <!-- 4. Enclosure, Mold & Native .epcb2 -->
         <section role="tabpanel" class="tabpanel" id="pane-shell" aria-labelledby="tab-enclosure">
           <div class="tabpanel-inner">
-            <div class="split">
+            <div class="split wish-split">
               <div class="surface param-panel">
-                <div class="param-scroll">
+                <!-- A. Wish Studio Mode (default) -->
+                <div class="param-scroll wish-scroll" id="wishModeBody">
+                  <div class="wish-section" id="wishGallerySection">
+                    <div class="wish-sec-head">
+                      <span class="wish-sec-title">1. 选一个接近的外观参考</span>
+                      <button type="button" class="btn sm" id="btnToggleGallery" hidden>换样式</button>
+                    </div>
+                    <div class="wish-gallery-grid" id="wishGalleryGrid" role="list" aria-label="参考外观样式画廊"></div>
+                  </div>
+
+                  <div class="wish-section" id="wishGrillSection" hidden>
+                    <div class="wish-sec-head">
+                      <span class="wish-sec-title">2. 按你的板子微调细节</span>
+                      <label class="wish-deep-toggle" id="wishDeepModeLabel" title="开启后额外追问前面板材质、防拉脱散热与轮廓手感">
+                        <input type="checkbox" id="wishDeepModeToggle" />
+                        <span>地狱深挖 (7题)</span>
+                      </label>
+                    </div>
+                    <div class="wish-detected-wrap" id="wishDetectedWrap" hidden>
+                      <div class="wish-detected-label">识别到的关键器件（点选可改策略或在右侧 3D 中点击）</div>
+                      <div class="wish-comp-pills" id="wishDetectedList"></div>
+                    </div>
+                    <div class="wish-q-list" id="wishQuestionsList"></div>
+                  </div>
+
+                  <div class="wish-guide-card" id="wishPrintGuideCard" hidden>
+                    <div class="wish-changes-note" id="wishChangesNote" hidden></div>
+                    <div class="wish-guide-head">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+                      </svg>
+                      <strong id="wishGuideHeadline">打印与装配指引</strong>
+                    </div>
+                    <ul class="wish-guide-bullets" id="wishGuideBullets"></ul>
+                  </div>
+                </div>
+                <div class="param-footer wish-footer" id="wishFooter">
+                  <div class="wish-capsules-row" id="wishCapsulesRow" role="group" aria-label="快捷微调胶囊"></div>
+                  <div class="wish-input-row">
+                    <input type="text" id="wishPromptInput" placeholder="一句话继续微调：如 改25度斜面、加磁吸、刻字 TV" />
+                    <button type="button" class="btn sm primary" id="btnWishApplyPrompt">微调</button>
+                    <button type="button" class="btn sm" id="btnWishUndo" disabled title="撤回到上一版外观">撤回</button>
+                  </div>
+                </div>
+
+                <!-- B. Expert Mode (existing slimmed parameter panel) -->
+                <div class="param-scroll" id="expertModeBody" hidden>
                   <div class="recipe-bar">
                     <input type="text" id="recipePrompt" placeholder="一句话定制：如 八角形桌面盒，20度斜面，刻字 LED" />
                     <button type="button" class="btn sm" id="btnParseRecipe">解析填表</button>
@@ -407,6 +460,7 @@
                     <label class="field">外观风格
                       <select id="shellStyle">
                         <option value="custom" selected>自由定制</option>
+                        <option value="sandwich">极客三明治中框 (上下亚克力)</option>
                         <option value="robot">机器人</option>
                         <option value="handheld">掌机</option>
                         <option value="puck">圆饼</option>
@@ -437,6 +491,8 @@
                     </label>
                     <label class="check full" style="grid-column:1 / -1;"><input type="checkbox" id="shellPlugOvermold" checked />插头包胶阶梯凹槽避让 (USB-C / Micro-USB / DC5521 / HDMI)</label>
                     <label class="check full" id="shellHeaderCutoutsRow" style="grid-column:1 / -1;"><input type="checkbox" id="shellHeaderCutouts" checked />立式排针/排母/直插插座顶盖自动开窗 (含杜邦/PH 插拔余量)</label>
+                    <label class="check full" style="grid-column:1 / -1;"><input type="checkbox" id="shellAcrylicFaceplate" />前嵌 2mm 亚克力面板（同步导出 1:1 DXF/SVG）</label>
+                    <label class="check full" style="grid-column:1 / -1;"><input type="checkbox" id="shellCableTies" />接口旁加扎带防拉脱锚点</label>
                   </div>
                   <details id="customRecipeBox" class="adv-group custom-section">
                     <summary>外观积木细节（真 CAD STEP）</summary>
@@ -456,6 +512,9 @@
                           <option value="wall_ears">左右壁挂耳</option>
                           <option value="lanyard_loop">挂绳孔耳</option>
                           <option value="desk_feet">四角脚垫</option>
+                          <option value="magnet_recess">磁吸沉孔 (4×Ø8mm)</option>
+                          <option value="extrusion_2020">2020 铝型材卡耳</option>
+                          <option value="carbon_tube">Ø16mm 碳管抱箍</option>
                         </select>
                       </label>
                       <label class="field">装饰积木
@@ -562,7 +621,7 @@
                     <div id="nativeShellBanner" class="result-banner" hidden></div>
                   </details>
                 </div>
-                <div class="param-footer">
+                <div class="param-footer" id="expertFooter" hidden>
                   <button type="button" class="btn primary full" id="btnRunShell">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                     <span>生成外壳与 3D 预览</span>
@@ -581,7 +640,7 @@
                 <div class="stage" id="shellStage">
                   <div class="empty">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg>
-                    <p>生成后可旋转、剖切、爆炸检视 3D 外壳与真实器件装配。</p>
+                    <p>点选左侧样式卡即可在 3 秒内预览 3D 外壳；生成后可直接点击 3D 中的器件改开窗策略。</p>
                   </div>
                 </div>
                 <div class="kpis compact">

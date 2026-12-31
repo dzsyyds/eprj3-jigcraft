@@ -302,6 +302,8 @@ def apply_component_overrides(
             comp.through_protrusion_mm = round(max(0.0, float(ov.through_protrusion_mm)), 3)
             comp.through_protrusion_source = "user_override"
         comp.keepout_action = ov.keepout_action
+        if ov.semantic_override != "auto":
+            comp.semantic_override = ov.semantic_override
         updated += 1
     return updated
 

@@ -35,6 +35,16 @@ from jigcraft.bridge.viewer_store import (
 )
 from jigcraft.cad.builder_b123d import JigParams
 from jigcraft.cad.custom_recipe import parse_prompt_to_recipe
+from jigcraft.cad.wish_studio import (
+    QUICK_CAPSULES,
+    WishDesignState,
+    apply_wish_patch,
+    build_grill_questions,
+    build_print_guide,
+    compile_wish_to_form_params,
+    create_initial_state,
+    list_style_gallery,
+)
 from jigcraft.cad.multiboard import (
     MultiBoardShellParams,
     check_stackup_clearance,
@@ -762,6 +772,16 @@ def _handle_no_snapshot_misc_post(handler: Any, data: dict[str, Any]) -> bool:
             return True
         handler._send_json(200, res)
         return True
+    if handler.path == "/api/wish/gallery" and isinstance(data, dict) and not data.get("snapshot") and "outline" not in data:
+        handler._send_json(
+            200,
+            {
+                "ok": True,
+                "gallery": list_style_gallery(None),
+                "quick_capsules": QUICK_CAPSULES,
+            },
+        )
+        return True
     if handler.path == "/api/parse-recipe":
         prompt = str(data.get("prompt", "")) if isinstance(data, dict) else ""
         try:
@@ -781,6 +801,157 @@ def _handle_no_snapshot_misc_post(handler: Any, data: dict[str, Any]) -> bool:
                 "matched_notes": parsed.matched_notes,
             },
         )
+        return True
+    return False
+
+
+def _parse_wish_state(data: dict[str, Any], dut: DutIR) -> WishDesignState:
+    raw_state = data.get("state")
+    if isinstance(raw_state, dict) and raw_state:
+        return WishDesignState.model_validate(raw_state)
+    return create_initial_state(
+        style_id=str(data.get("style_id") or "").strip(),
+        dut_ir=dut,
+        prompt=str(data.get("prompt") or ""),
+    )
+
+
+def _handle_wish_post(handler: Any, data: dict[str, Any], dut: DutIR, board: dict[str, Any]) -> bool:
+    if handler.path == "/api/wish/gallery":
+        handler._send_json(
+            200,
+            {
+                "ok": True,
+                "board": board,
+                "gallery": list_style_gallery(dut),
+                "quick_capsules": QUICK_CAPSULES,
+            },
+        )
+        return True
+    if handler.path == "/api/wish/grill":
+        try:
+            state = _parse_wish_state(data, dut)
+        except Exception as exc:
+            handler._send_json(400, {"ok": False, "error": f"invalid wish state: {exc}"})
+            return True
+        deep_mode = bool(data.get("deep_mode", False))
+        questions, detected = build_grill_questions(dut, state, deep_mode=deep_mode)
+        handler._send_json(
+            200,
+            {
+                "ok": True,
+                "board": board,
+                "state": state.model_dump(),
+                "questions": questions,
+                "detected_components": detected,
+                "quick_capsules": QUICK_CAPSULES,
+                "print_guide": build_print_guide(state),
+            },
+        )
+        return True
+    if handler.path == "/api/wish/patch":
+        try:
+            state = _parse_wish_state(data, dut)
+            next_state, changes = apply_wish_patch(
+                state,
+                patch=data.get("patch") if isinstance(data.get("patch"), dict) else None,
+                prompt=str(data.get("prompt") or ""),
+                capsule_id=str(data.get("capsule_id") or ""),
+                question_id=str(data.get("question_id") or ""),
+                option_id=str(data.get("option_id") or ""),
+                component_action=data.get("component_action")
+                if isinstance(data.get("component_action"), dict)
+                else None,
+            )
+        except Exception as exc:
+            handler._send_json(400, {"ok": False, "error": f"invalid wish patch: {exc}"})
+            return True
+        deep_mode = bool(data.get("deep_mode", False))
+        questions, detected = build_grill_questions(dut, next_state, deep_mode=deep_mode)
+        handler._send_json(
+            200,
+            {
+                "ok": True,
+                "board": board,
+                "state": next_state.model_dump(),
+                "changes": changes,
+                "questions": questions,
+                "detected_components": detected,
+                "quick_capsules": QUICK_CAPSULES,
+                "print_guide": build_print_guide(next_state),
+            },
+        )
+        return True
+    if handler.path == "/api/wish/generate":
+        try:
+            state = _parse_wish_state(data, dut)
+            changes: list[str] = []
+            if any(
+                data.get(k)
+                for k in ("patch", "prompt", "capsule_id", "component_action")
+            ):
+                state, changes = apply_wish_patch(
+                    state,
+                    patch=data.get("patch") if isinstance(data.get("patch"), dict) else None,
+                    prompt=str(data.get("prompt") or ""),
+                    capsule_id=str(data.get("capsule_id") or ""),
+                    question_id=str(data.get("question_id") or ""),
+                    option_id=str(data.get("option_id") or ""),
+                    component_action=data.get("component_action")
+                    if isinstance(data.get("component_action"), dict)
+                    else None,
+                )
+            params, patched_dut, print_guide = compile_wish_to_form_params(state, dut)
+        except Exception as exc:
+            handler._send_json(400, {"ok": False, "error": f"invalid wish generate payload: {exc}"})
+            return True
+
+        stem = _safe_stem(dut.project_name)
+        out_dir = handler._base_out_root() / stem / "wish_studio"
+        gen_data: dict[str, Any] = {
+            "snapshot": data.get("snapshot"),
+            "style": params.style,
+            "custom_recipe": params.custom_recipe.model_dump() if params.custom_recipe else None,
+            "wall_thickness_mm": params.wall_thickness_mm,
+            "clearance_mm": params.clearance_mm,
+            "led_windows": params.led_windows,
+            "led_light_tubes": params.led_light_tubes,
+            "vent_grille": False,
+            "vent_grille_pro": params.vent_grille_pro,
+            "vent_pattern": params.vent_pattern,
+            "fastener_type": params.fastener_type,
+            "print_profile": params.print_profile,
+            "header_top_cutouts": params.header_top_cutouts,
+            "acrylic_faceplate": params.acrylic_faceplate,
+            "cable_tie_anchors": params.cable_tie_anchors,
+            "draft_analysis": False,
+            "render_preview_png": False,
+            "render_exploded_png": False,
+            "optimize_print_orientation": False,
+        }
+        try:
+            gen_res = _exec_gen_form(patched_dut, board, gen_data, out_dir)
+        except _HttpError as exc:
+            handler._send_json(exc.status, {"ok": False, "error": exc.message})
+            return True
+        except Exception as exc:
+            handler._send_json(500, {"ok": False, "error": f"wish generate failed: {exc}"})
+            return True
+
+        deep_mode = bool(data.get("deep_mode", False))
+        questions, detected = build_grill_questions(dut, state, deep_mode=deep_mode)
+        gen_res.update(
+            {
+                "kind": "wish_generate",
+                "state": state.model_dump(),
+                "changes": changes,
+                "questions": questions,
+                "detected_components": detected,
+                "quick_capsules": QUICK_CAPSULES,
+                "print_guide": print_guide,
+            }
+        )
+        handler._send_json(200, gen_res)
         return True
     return False
 
@@ -814,6 +985,8 @@ def handle_post(handler: Any, data: dict[str, Any]) -> None:
         apply_component_overrides(dut, overrides)
     board = _dut_telemetry(dut)
 
+    if _handle_wish_post(handler, data, dut, board):
+        return
     if _handle_audit_post(handler, data, dut, board):
         return
     if _handle_enclosure_post(handler, data, dut, board):

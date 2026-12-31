@@ -72,6 +72,7 @@ class ComponentOverride(BaseModel):
     height_mm: float | None = Field(default=None, ge=0.1, le=120.0)
     through_protrusion_mm: float | None = Field(default=None, ge=0.0, le=30.0)
     keepout_action: Literal["avoid", "top_cutout", "side_slot", "no_snap"] = "avoid"
+    semantic_override: Literal["auto", "ignore", "display", "button", "rotary"] = "auto"
     supplier_id: str = ""
     footprint: str = ""
 
@@ -111,6 +112,7 @@ class ComponentRecord(BaseModel):
     ] = "none"
     model_3d_title: str = ""
     semantic_role: Literal["generic", "header", "shield", "fpc", "led", "power", "connector"] = "generic"
+    semantic_override: Literal["auto", "ignore", "display", "button", "rotary"] = "auto"
     keepout_action: Literal["avoid", "top_cutout", "side_slot", "no_snap"] = "avoid"
     has_3d_model: bool = False
     supplier_id: str = ""

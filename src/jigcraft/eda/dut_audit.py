@@ -20,12 +20,12 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from jigcraft.ir.models import ComponentRecord, DutIR, PadRecord
 
 _TOP_ENTRY_RE = re.compile(
-    r"B2B[-_]?PH[-_]?K[-_]?S|PH[-_]?K[-_]?S|PIN[-_]?HEADER|HEADER|HDR|XH[-_]|VH[-_]",
+    r"B2B[-_]?PH[-_]?K[-_]?S|PH[-_]?K[-_]?S|PIN[-_]?HEADER|HEADER|HDR|XH[-_]|VH[-_]|XT30U|XT60U|XT30[-_]?V|XT60[-_]?V",
     re.I,
 )
-_RIGHT_ANGLE_OVERRIDE_RE = re.compile(r"AW|RA|SIDE|HORIZONTAL|90D", re.I)
+_RIGHT_ANGLE_OVERRIDE_RE = re.compile(r"AW|RA|SIDE|HORIZONTAL|90D|PW", re.I)
 _SIDE_ENTRY_RE = re.compile(
-    r"TYPE[-_]?C|USB|MICRO[-_]?USB|MSK12C02|SLIDE|SW[-_]?SMD|B2B[-_]?PH[-_]?SM4|SM4[-_]?TB|SIDE|SWITCH",
+    r"TYPE[-_]?C|USB|MICRO[-_]?USB|MSK12C02|SLIDE|SW[-_]?SMD|B2B[-_]?PH[-_]?SM4|SM4[-_]?TB|SIDE|SWITCH|XT30|XT60|GH1\.25|MX1\.25|SH1\.0|JST[-_]?GH|JST[-_]?SH|CAN[-_]?BUS",
     re.I,
 )
 _SIDE_ENTRY_DES_RE = re.compile(r"^(?:USB|TYPE[-_]?C|USBC|MICRO[-_]?USB|HDMI)\d*$", re.I)

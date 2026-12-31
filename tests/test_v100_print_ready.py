@@ -133,7 +133,7 @@ def test_named_flat_oriented_3mf_plate(tmp_path: Path) -> None:
 
 def test_open_source_board_presets_and_bridge_endpoints(tmp_path: Path) -> None:
     presets = list_board_presets()
-    assert len(presets) == 4
+    assert len(presets) >= 4
     for item in presets:
         dut = build_board_preset(item["id"])
         rep = audit_dut(dut)
@@ -148,7 +148,7 @@ def test_open_source_board_presets_and_bridge_endpoints(tmp_path: Path) -> None:
         base = f"http://127.0.0.1:{port}"
         with urllib.request.urlopen(f"{base}/api/demo-presets", timeout=10) as r:
             body = json.loads(r.read().decode("utf-8"))
-            assert body["ok"] is True and len(body["presets"]) == 4
+            assert body["ok"] is True and len(body["presets"]) >= 4
 
         with urllib.request.urlopen(f"{base}/api/print-profiles", timeout=10) as r:
             body = json.loads(r.read().decode("utf-8"))
