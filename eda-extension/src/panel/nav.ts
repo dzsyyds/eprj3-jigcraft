@@ -5,7 +5,6 @@ export const TAB_GROUP_MAP: Record<string, NavGroup> = {
 	multiboard: 'enclosure',
 	audit: 'inspect',
 	'ai-mesh': 'tools',
-	'ai-codegen': 'tools',
 	ai: 'tools',
 	dxf: 'tools',
 	jig: 'tools',
@@ -21,13 +20,15 @@ export const GROUP_DEFAULT_TAB: Record<NavGroup, string> = {
 export function resolveTabTarget(
 	rawTab: unknown,
 	groupLastTab: Record<string, string> | undefined,
-	aiMode: string | undefined,
+	_aiMode?: string | undefined,
 ): { group: NavGroup; paneName: string; subKey: string; nextAiMode?: 'mesh' | 'codegen' } {
 	let target = String(rawTab || 'shell');
 	if (target === 'testing')
 		target = (groupLastTab && groupLastTab.tools && (groupLastTab.tools === 'jig' || groupLastTab.tools === 'panel')) ? groupLastTab.tools : 'jig';
 	if (target === 'enclosure' || target === 'inspect' || target === 'tools')
 		target = (groupLastTab && groupLastTab[target]) || GROUP_DEFAULT_TAB[target];
+	if (target === 'ai-codegen')
+		target = 'ai-mesh';
 	if (!TAB_GROUP_MAP[target])
 		target = 'shell';
 
@@ -35,21 +36,10 @@ export function resolveTabTarget(
 	let paneName = target;
 	let subKey = target;
 	let nextAiMode: 'mesh' | 'codegen' | undefined;
-	if (target === 'ai-mesh') {
+	if (target === 'ai-mesh' || target === 'ai') {
 		paneName = 'ai';
 		subKey = 'ai-mesh';
 		nextAiMode = 'mesh';
-	}
-	else if (target === 'ai-codegen') {
-		paneName = 'ai';
-		subKey = 'ai-codegen';
-		nextAiMode = 'codegen';
-	}
-	else if (target === 'ai') {
-		paneName = 'ai';
-		const isCg = aiMode === 'codegen';
-		subKey = isCg ? 'ai-codegen' : 'ai-mesh';
-		nextAiMode = isCg ? 'codegen' : 'mesh';
 	}
 	return { group, paneName, subKey, nextAiMode };
 }

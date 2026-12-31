@@ -217,10 +217,10 @@ def _render_draft_view(
 ) -> Image.Image:
     palette = np.array(
         [
-            [34, 197, 94],   # top safe: green
-            [56, 189, 248],  # bottom safe: cyan
-            [250, 204, 21],  # low/zero draft: amber
-            [239, 68, 68],   # undercut: red
+            [22, 163, 74],   # top safe: emerald green
+            [37, 99, 235],   # bottom safe: royal blue
+            [217, 119, 6],   # low/zero draft: amber
+            [220, 38, 38],   # undercut: crimson red
         ],
         dtype=np.float64,
     )
@@ -244,7 +244,7 @@ def _render_draft_view(
     light = np.array([0.32, -0.82, 0.48])
     light /= np.linalg.norm(light)
 
-    img = Image.new("RGB", (width, height), (15, 23, 42))
+    img = Image.new("RGB", (width, height), (247, 249, 252))
     draw = ImageDraw.Draw(img)
     cx_px, cy_px = width * 0.5, height * 0.52
     px_scale = min(width, height) * 0.72
@@ -253,7 +253,7 @@ def _render_draft_view(
         n = normals[idx]
         if n[1] > 0.25:
             continue
-        shade = max(0.32, min(1.0, float(abs(np.dot(n, -light)) * 0.65 + 0.35)))
+        shade = max(0.38, min(1.0, float(abs(np.dot(n, -light)) * 0.62 + 0.38)))
         rgb = np.clip(palette[face_cls[idx]] * shade, 0, 255).astype(int)
         t = tris[idx]
         pts = [(cx_px + float(t[k, 0]) * px_scale, cy_px - float(t[k, 2]) * px_scale) for k in range(3)]
@@ -265,12 +265,12 @@ def _render_draft_view(
     y0 = cy_px - float(p_line[0, 2]) * px_scale
     y1 = cy_px - float(p_line[1, 2]) * px_scale
     if 0 <= y0 <= height or 0 <= y1 <= height:
-        for sx in range(24, width - 24, 16):
+        for sx in range(20, width - 20, 16):
             t0 = sx / width
             t1 = min(1.0, (sx + 8) / width)
             draw.line(
                 [(sx, y0 + (y1 - y0) * t0), (sx + 8, y0 + (y1 - y0) * t1)],
-                fill=(226, 232, 240),
+                fill=(71, 85, 105),
                 width=1,
             )
 
@@ -282,15 +282,45 @@ def render_draft_heatmap_png(
     report: DraftAnalysisReport,
     out_png: str | Path,
 ) -> str:
-    """渲染 1280×560 深色主题拔模角与倒扣热力图（等轴测 + 正视图 + 指标图例面板）。"""
+    """渲染 1280×560 拔模角与倒扣热力图（Light Studio CAD 统一视觉主题）。"""
     out_path = Path(out_png)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     f_title, f_mono, f_sm = _load_fonts()
-    canvas = Image.new("RGB", (1280, 560), (11, 17, 32))
+    bg_canvas = (243, 245, 248)
+    card_bg = (255, 255, 255)
+    border_col = (212, 220, 230)
+    hairline = (236, 240, 246)
+    text_pri = (24, 34, 48)
+    text_sec = (78, 93, 114)
+    brand_blue = (29, 108, 224)
+
+    canvas = Image.new("RGB", (1280, 560), bg_canvas)
     draw = ImageDraw.Draw(canvas)
 
-    draw.text((24, 16), "Draft Angle & Undercut Heatmap (P1-1)", fill=(241, 245, 249), font=f_title)
+    # Top header bar
+    draw.rectangle([0, 0, 1280, 52], fill=card_bg)
+    draw.line([(0, 52), (1280, 52)], fill=border_col, width=1)
+    draw.rectangle([0, 0, 5, 52], fill=brand_blue)
+    draw.text((20, 14), "JigCraft 拔模角与倒扣分析", fill=text_pri, font=f_title)
+
+    sev_meta = {
+        "pass": ((233, 247, 238), (167, 221, 185), (21, 128, 61), "PASS · 可顺利脱模"),
+        "warning": ((254, 244, 230), (245, 207, 160), (180, 83, 9), "WARN · 局部低拔模"),
+        "high_risk": ((253, 236, 236), (242, 183, 183), (200, 30, 30), "RISK · 存在倒扣"),
+    }.get(report.severity, ((236, 240, 246), border_col, text_sec, report.severity.upper()))
+    p_bg, p_bd, p_fg, p_txt = sev_meta
+    pw = int(draw.textlength(p_txt, font=f_sm)) + 24
+    draw.rounded_rectangle([1280 - 20 - pw, 12, 1280 - 20, 40], radius=14, fill=p_bg, outline=p_bd, width=1)
+    draw.text((1280 - 20 - pw + 12, 18), p_txt, fill=p_fg, font=f_sm)
+
+    # Left & middle 3D viewport cards
+    c1 = (16, 66, 464, 544)
+    c2 = (478, 66, 926, 544)
+    for box, label in [(c1, "1. 等轴测拔模视图 (-32°)"), (c2, "2. 正视分型面视图 (虚线=分型 Z)")]:
+        draw.rounded_rectangle(list(box), radius=10, fill=card_bg, outline=border_col, width=1)
+        draw.text((box[0] + 14, box[1] + 10), label, fill=text_pri, font=f_sm)
+        draw.rounded_rectangle([box[0] + 10, box[1] + 34, box[2] - 10, box[3] - 10], radius=7, fill=(247, 249, 252), outline=(228, 234, 242), width=1)
 
     if len(mesh.faces) > 0:
         face_cls = _classify_faces(mesh, report.parting_z_mm, report.min_draft_deg)
@@ -304,55 +334,53 @@ def render_draft_heatmap_png(
         center = (mins + maxs) * 0.5
         span = float((maxs - mins).max())
 
-        iso = _render_draft_view(verts, faces, face_cls, report.parting_z_mm, center, span, -32.0, 22.0, 440, 470)
-        front = _render_draft_view(verts, faces, face_cls, report.parting_z_mm, center, span, 0.0, 4.0, 440, 470)
-        canvas.paste(iso, (20, 58))
-        canvas.paste(front, (476, 58))
-        draw.rectangle([20, 58, 460, 528], outline=(51, 65, 85), width=1)
-        draw.rectangle([476, 58, 916, 528], outline=(51, 65, 85), width=1)
-        draw.text((34, 68), "Isometric View (-32 deg)", fill=(148, 163, 184), font=f_sm)
-        draw.text((490, 68), "Front View (Parting Z dashed)", fill=(148, 163, 184), font=f_sm)
+        vw, vh = (c1[2] - c1[0]) - 22, (c1[3] - c1[1]) - 46
+        iso = _render_draft_view(verts, faces, face_cls, report.parting_z_mm, center, span, -32.0, 22.0, vw, vh)
+        front = _render_draft_view(verts, faces, face_cls, report.parting_z_mm, center, span, 0.0, 4.0, vw, vh)
+        canvas.paste(iso, (c1[0] + 11, c1[1] + 35))
+        canvas.paste(front, (c2[0] + 11, c2[1] + 35))
 
-    # 右侧指标与色阶图例面板
-    px0, py0, px1, py1 = 934, 58, 1260, 528
-    draw.rectangle([px0, py0, px1, py1], fill=(15, 23, 42), outline=(51, 65, 85), width=1)
-
-    sev_color = {
-        "pass": (34, 197, 94),
-        "warning": (250, 204, 21),
-        "high_risk": (239, 68, 68),
-    }.get(report.severity, (226, 232, 240))
+    # Right metrics & legend card
+    px0, py0, px1, py1 = 940, 66, 1264, 544
+    draw.rounded_rectangle([px0, py0, px1, py1], radius=10, fill=card_bg, outline=border_col, width=1)
+    draw.text((px0 + 16, py0 + 10), "3. 分析指标与图例", fill=text_pri, font=f_sm)
+    draw.line([(px0 + 12, py0 + 34), (px1 - 12, py0 + 34)], fill=border_col, width=1)
 
     metrics = [
-        (f"SEVERITY       : {report.severity.upper()}", sev_color),
-        (f"PARTING Z      : {report.parting_z_mm:.2f} mm", (226, 232, 240)),
-        (f"RECOMMENDED Z  : {report.recommended_parting_z_mm:.2f} mm", (56, 189, 248)),
-        (f"MIN DRAFT DEG  : {report.min_draft_deg:.1f} deg", (226, 232, 240)),
-        (f"UNDERCUT AREA  : {report.undercut_area_ratio * 100:.2f} %", sev_color),
-        (f"LOW DRAFT AREA : {report.low_draft_area_ratio * 100:.2f} %", (250, 204, 21)),
-        (f"TOP SAFE AREA  : {report.top_safe_area_ratio * 100:.2f} %", (34, 197, 94)),
-        (f"BOT SAFE AREA  : {report.bottom_safe_area_ratio * 100:.2f} %", (56, 189, 248)),
-        (f"REC. MOLD TYPE : {report.recommended_mold_type.upper()}", (192, 132, 252)),
+        ("风险等级", report.severity.upper(), p_fg),
+        ("当前分型 Z", f"{report.parting_z_mm:.2f} mm", text_pri),
+        ("推荐分型 Z", f"{report.recommended_parting_z_mm:.2f} mm", brand_blue),
+        ("最小拔模角", f"{report.min_draft_deg:.1f}°", text_pri),
+        ("倒扣面积比", f"{report.undercut_area_ratio * 100:.2f} %", p_fg),
+        ("低拔模面积比", f"{report.low_draft_area_ratio * 100:.2f} %", (180, 83, 9)),
+        ("上模安全面积", f"{report.top_safe_area_ratio * 100:.2f} %", (21, 128, 61)),
+        ("下模安全面积", f"{report.bottom_safe_area_ratio * 100:.2f} %", (37, 99, 235)),
+        ("推荐模具类型", report.recommended_mold_type.upper(), (109, 40, 217)),
     ]
-    y = py0 + 20
-    for text, col in metrics:
-        draw.text((px0 + 18, y), text, fill=col, font=f_mono)
-        y += 30
+    y = py0 + 44
+    row_h = 30
+    for idx, (k_txt, v_txt, col) in enumerate(metrics):
+        draw.text((px0 + 16, y + 4), k_txt, fill=text_sec, font=f_sm)
+        vw_txt = draw.textlength(v_txt, font=f_mono)
+        draw.text((px1 - 16 - vw_txt, y + 4), v_txt, fill=col, font=f_mono)
+        if idx < len(metrics) - 1:
+            draw.line([(px0 + 14, y + row_h), (px1 - 14, y + row_h)], fill=hairline, width=1)
+        y += row_h
 
-    draw.line([(px0 + 18, y + 6), (px1 - 18, y + 6)], fill=(51, 65, 85), width=1)
-    y += 22
-    draw.text((px0 + 18, y), "Color Legend", fill=(241, 245, 249), font=f_mono)
-    y += 28
+    draw.line([(px0 + 14, y + 8), (px1 - 14, y + 8)], fill=border_col, width=1)
+    y += 20
+    draw.text((px0 + 16, y), "色阶图例", fill=text_pri, font=f_sm)
+    y += 26
 
     legend = [
-        ((34, 197, 94), "Top Safe Draft (+Z pull)"),
-        ((56, 189, 248), "Bottom Safe Draft (-Z pull)"),
-        ((250, 204, 21), "Low / Zero Draft (< min deg)"),
-        ((239, 68, 68), "Undercut (Locked / Slider)"),
+        ((22, 163, 74), "上模安全拔模 (+Z 脱模)"),
+        ((37, 99, 235), "下模安全拔模 (-Z 脱模)"),
+        ((217, 119, 6), "低/零拔模 (< 最小拔模角)"),
+        ((220, 38, 38), "倒扣区域 (需滑块/软模)"),
     ]
     for col, label in legend:
-        draw.rectangle([px0 + 18, y + 2, px0 + 34, y + 16], fill=col)
-        draw.text((px0 + 44, y), label, fill=(203, 213, 225), font=f_sm)
+        draw.rounded_rectangle([px0 + 16, y + 2, px0 + 32, y + 16], radius=3, fill=col)
+        draw.text((px0 + 42, y), label, fill=text_sec, font=f_sm)
         y += 28
 
     canvas.save(str(out_path))

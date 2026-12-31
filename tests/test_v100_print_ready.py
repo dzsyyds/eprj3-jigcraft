@@ -223,3 +223,95 @@ def test_multiboard_print_plate_3mf_and_pick_targets(tmp_path: Path) -> None:
     assert vb is not None
     assert isinstance(vb.get("pick_targets"), list) and len(vb["pick_targets"]) >= 4
     assert all("board_id" in t and t["board_id"] for t in vb["pick_targets"])
+
+
+def test_header_role_detection_auto_cutouts_and_open_frame(tmp_path: Path) -> None:
+    from jigcraft.eda.extractor import classify_component_semantic_role, default_keepout_action_for_role
+
+    for fp in ("CONN-TH_B2B-PH-K-S", "PinHeader_1x15_P2.54mm", "FemaleHeader_2x8", "XH-2.54-4P", "排母 2x10"):
+        role = classify_component_semantic_role(fp, "", "J2")
+        assert role == "header", f"{fp} expected header, got {role}"
+        assert default_keepout_action_for_role(role) == "top_cutout"
+
+    ra_role = classify_component_semantic_role("HDR-1x4-RA", "", "J3")
+    assert ra_role != "header", f"right-angle header must not default to vertical top_cutout, got {ra_role}"
+
+    dut = build_board_preset("esp32_devkit").model_copy(deep=True)
+    for comp in dut.components:
+        if "HDR" in comp.footprint.upper() or comp.designator in {"J2", "J3"}:
+            comp.semantic_role = "header"
+            comp.keepout_action = "top_cutout"
+
+    res_cut = generate_form_enclosure(
+        dut,
+        tmp_path / "esp_cutout",
+        FormShellParams(style="robot", print_profile="fdm_04", header_top_cutouts=True),
+    )
+    assert res_cut.ok is True
+    assert res_cut.total_interference_volume_mm3 == 0.0
+    assert len(res_cut.header_cutouts) >= 1
+    assert all(p.is_watertight for p in res_cut.parts)
+
+    res_sealed = generate_form_enclosure(
+        dut,
+        tmp_path / "esp_sealed",
+        FormShellParams(style="robot", print_profile="fdm_04", header_top_cutouts=False),
+    )
+    assert res_sealed.ok is True
+    assert res_sealed.total_interference_volume_mm3 == 0.0
+    assert res_sealed.header_cutouts == []
+
+    res_open = generate_form_enclosure(
+        dut,
+        tmp_path / "esp_open_frame",
+        FormShellParams(style="open_frame", print_profile="fdm_04"),
+    )
+    assert res_open.ok is True
+    assert res_open.style_or_mesh == "open_frame"
+    assert res_open.total_interference_volume_mm3 == 0.0
+    assert all(p.is_watertight for p in res_open.parts)
+    assert res_open.print_plate_3mf and Path(res_open.print_plate_3mf).exists()
+
+
+def test_slim_fast_mode_skips_redundant_static_assets(tmp_path: Path) -> None:
+    from jigcraft.bridge.assets import _collect_artifact_files
+
+    dut = build_board_preset("demo_single")
+    out_dir = tmp_path / "slim_fast"
+    res = generate_form_enclosure(
+        dut,
+        out_dir,
+        FormShellParams(
+            style="custom",
+            draft_analysis=False,
+            render_preview_png=False,
+            render_exploded_png=False,
+            optimize_print_orientation=False,
+        ),
+    )
+    assert res.ok is True
+    assert res.preview_png is None
+    assert res.exploded_view_png is None
+    assert res.draft_heatmap_png is None
+    for skipped in (
+        "form_preview.png",
+        "exploded_view.png",
+        "draft_heatmap.png",
+        "top_shell_printable.stl",
+        "bottom_shell_printable.stl",
+    ):
+        assert not (out_dir / skipped).exists(), f"{skipped} should be skipped in fast mode"
+    for required in (
+        "print_plate.3mf",
+        "bottom_shell.stl",
+        "top_shell.stl",
+        "assembly.step",
+        "mechanical_bom.md",
+    ):
+        assert (out_dir / required).exists(), f"missing {required}"
+    collected_names = {item["name"].lower() for item in _collect_artifact_files(out_dir)}
+    assert "outer_master.stl" not in collected_names
+    assert "form_result.json" not in collected_names
+    assert "print_plate.3mf" in collected_names
+
+

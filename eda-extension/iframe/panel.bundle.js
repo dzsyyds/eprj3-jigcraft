@@ -233,7 +233,6 @@
     multiboard: "enclosure",
     audit: "inspect",
     "ai-mesh": "tools",
-    "ai-codegen": "tools",
     ai: "tools",
     dxf: "tools",
     jig: "tools",
@@ -244,31 +243,24 @@
     inspect: "audit",
     tools: "ai-mesh"
   };
-  function resolveTabTarget(rawTab, groupLastTab, aiMode) {
+  function resolveTabTarget(rawTab, groupLastTab, _aiMode) {
     let target = String(rawTab || "shell");
     if (target === "testing")
       target = groupLastTab && groupLastTab.tools && (groupLastTab.tools === "jig" || groupLastTab.tools === "panel") ? groupLastTab.tools : "jig";
     if (target === "enclosure" || target === "inspect" || target === "tools")
       target = groupLastTab && groupLastTab[target] || GROUP_DEFAULT_TAB[target];
+    if (target === "ai-codegen")
+      target = "ai-mesh";
     if (!TAB_GROUP_MAP2[target])
       target = "shell";
     const group = TAB_GROUP_MAP2[target];
     let paneName = target;
     let subKey = target;
     let nextAiMode;
-    if (target === "ai-mesh") {
+    if (target === "ai-mesh" || target === "ai") {
       paneName = "ai";
       subKey = "ai-mesh";
       nextAiMode = "mesh";
-    } else if (target === "ai-codegen") {
-      paneName = "ai";
-      subKey = "ai-codegen";
-      nextAiMode = "codegen";
-    } else if (target === "ai") {
-      paneName = "ai";
-      const isCg = aiMode === "codegen";
-      subKey = isCg ? "ai-codegen" : "ai-mesh";
-      nextAiMode = isCg ? "codegen" : "mesh";
     }
     return { group, paneName, subKey, nextAiMode };
   }
@@ -634,16 +626,13 @@
       aiUploadMeshName: "",
       aiUploadImgB64: "",
       aiUploadImgName: "",
-      dxfView: "cad",
+      dxfView: "3d",
       dxfAssets: { cad: "" },
       dxfViewerBundle: null,
       dxfUploadB64: "",
       dxfUploadName: "",
       dxfApplyArgs: null,
       aiMode: "mesh",
-      cgAttempts: [],
-      cgSelectedIdx: -1,
-      cgCodeView: "diff",
       lastOutputDir: "",
       lastCarrierPcbUuid: "",
       lastCarrierStem: "",
@@ -801,12 +790,16 @@
         }
       }, BRIDGE_RECONNECT_INTERVAL_MS);
     }
+    let lastBridgeOnline = false;
+    let lastBridgeError = "";
     async function checkBridge() {
       const dot = $("bridgeDot");
       const label = $("bridgeLabel");
       const offlineBanner = $("bridgeOfflineBanner");
       try {
         const h = await requestBridge("/health", "GET");
+        lastBridgeOnline = true;
+        lastBridgeError = "";
         dot.className = "dot online";
         label.textContent = `\u6865\u63A5\u5728\u7EBF v${h.version || "?"}`;
         if (offlineBanner) offlineBanner.hidden = true;
@@ -819,13 +812,32 @@
         } catch {
         }
         return true;
-      } catch {
+      } catch (err) {
+        lastBridgeOnline = false;
+        lastBridgeError = err && err.message ? err.message : String(err || "\u8FDE\u63A5\u5931\u8D25");
         dot.className = "dot offline";
         label.textContent = "\u6865\u63A5\u672A\u8FDE\u63A5";
         if (offlineBanner) offlineBanner.hidden = false;
         bridgeSeenOffline = true;
         scheduleOfflineHandshakePoll();
         return false;
+      }
+    }
+    async function manualReconnectBridge(triggerBtn) {
+      const run = async () => {
+        setStatus(`\u6B63\u5728\u8FDE\u63A5\u672C\u5730\u6865\u63A5 (${getBridgeBase()})...`);
+        await refreshTelemetry();
+        if (!lastBridgeOnline) {
+          const now = /* @__PURE__ */ new Date();
+          const hhmmss = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+          const reason = lastBridgeError || "\u65E0\u54CD\u5E94";
+          setStatus(`[${hhmmss}] \u91CD\u8FDE\u5931\u8D25\uFF08${reason}\uFF09\u3002\u8BF7\u786E\u8BA4\u5DF2\u8FD0\u884C jigcraft serve \u4E14\u6269\u5C55\u7BA1\u7406\u5668\u5DF2\u52FE\u9009\u300C\u5141\u8BB8\u5916\u90E8\u4EA4\u4E92\u300D\u3002`, "err");
+        }
+      };
+      if (triggerBtn && typeof runWithBusy === "function") {
+        await runWithBusy(triggerBtn, "\u91CD\u8FDE\u4E2D...", run);
+      } else {
+        await run();
       }
     }
     function stopActiveJobWatch() {
@@ -1947,205 +1959,12 @@
       $("aiMeshPathField").hidden = p !== "file";
       $("aiEndpointField").hidden = p !== "hunyuan_http";
     });
-    function switchAiMode(mode, syncHeader = true) {
-      state.aiMode = mode === "codegen" ? "codegen" : "mesh";
-      document.querySelectorAll("[data-ai-mode]").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b.dataset.aiMode === state.aiMode));
-      });
-      const isCg = state.aiMode === "codegen";
-      const subKey = isCg ? "ai-codegen" : "ai-mesh";
-      $("aiMeshControls").hidden = isCg;
-      $("aiMeshKpis").hidden = isCg;
-      $("aiCodegenControls").hidden = !isCg;
-      $("cgInspector").hidden = !isCg;
-      if (syncHeader && state.activeTab && (state.activeTab === "ai-mesh" || state.activeTab === "ai-codegen" || state.activeTab === "ai")) {
-        state.activeTab = subKey;
-        if (state.groupLastTab) state.groupLastTab.enclosure = subKey;
-        subTabBtns.forEach((sb) => {
-          if (sb.dataset.subGroup === "enclosure") {
-            sb.setAttribute("aria-pressed", String(sb.dataset.subTab === subKey));
-          }
-        });
-      }
-      if (isCg && state.cgAttempts.length > 0 && state.cgSelectedIdx >= 0) {
-        renderCgAttempt(state.cgSelectedIdx);
-      } else if (!isCg) {
-        $("cgClashBadge").hidden = true;
+    function switchAiMode(_mode, syncHeader = true) {
+      state.aiMode = "mesh";
+      if (syncHeader && state.activeTab && (state.activeTab === "ai-mesh" || state.activeTab === "ai")) {
+        state.activeTab = "ai-mesh";
       }
     }
-    document.querySelectorAll("[data-ai-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => switchAiMode(btn.dataset.aiMode));
-    });
-    document.querySelectorAll("[data-cg-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        $("cgPrompt").value = btn.dataset.cgPreset || "";
-      });
-    });
-    function renderCgCodeBox(att) {
-      const box = $("cgDiffBox");
-      box.innerHTML = "";
-      if (!att) {
-        box.innerHTML = '<div class="diff-line ctx">\u6682\u65E0\u4EE3\u7801\u8F93\u51FA\u3002</div>';
-        return;
-      }
-      if (state.cgCodeView === "diff" && Array.isArray(att.code_diff_lines) && att.code_diff_lines.length > 0) {
-        for (const ln of att.code_diff_lines) {
-          const div = document.createElement("div");
-          div.className = `diff-line ${ln.kind || "ctx"}`;
-          div.textContent = ln.text || "";
-          box.appendChild(div);
-        }
-        return;
-      }
-      const lines = String(att.code || "").split("\n");
-      for (let i = 0; i < lines.length; i += 1) {
-        const div = document.createElement("div");
-        div.className = "diff-line ctx";
-        div.textContent = `${String(i + 1).padStart(3, " ")}  ${lines[i]}`;
-        box.appendChild(div);
-      }
-    }
-    function renderCgAttempt(idx) {
-      const att = state.cgAttempts[idx];
-      if (!att) return;
-      state.cgSelectedIdx = idx;
-      document.querySelectorAll(".attempt-pill").forEach((p, i) => {
-        p.setAttribute("aria-pressed", String(i === idx));
-      });
-      const okEl = $("kpiCgOk");
-      okEl.textContent = att.ok ? "PASS" : (att.stage_failed || "FAIL").toUpperCase();
-      okEl.className = "kpi-val " + (att.ok ? "ok" : "err");
-      const brepEl = $("kpiCgBrep");
-      brepEl.textContent = `${att.brep_valid ? "\u6709\u6548" : "\u65E0\u6548"} / ${att.watertight ? "\u6C34\u5BC6" : "\u5F00\u5B54"}`;
-      brepEl.className = "kpi-val " + (att.brep_valid && att.watertight ? "ok" : "warn");
-      const iDelta = att.interference_delta_mm3 != null ? `${att.interference_delta_mm3 > 0 ? "+" : ""}${Number(att.interference_delta_mm3).toFixed(2)} mm\xB3` : "";
-      const iEl = $("kpiCgInterf");
-      iEl.innerHTML = `${Number(att.interference_mm3 || 0).toFixed(2)} mm\xB3` + (iDelta ? `<div class="kpi-sub ${att.interference_delta_mm3 <= 0 ? "ok" : "err"}">\u0394 ${escapeHtml(iDelta)}</div>` : "");
-      iEl.className = "kpi-val mono " + (Number(att.interference_mm3 || 0) > 0 ? "err" : "ok");
-      const vDelta = att.volume_delta_mm3 != null ? `${att.volume_delta_mm3 > 0 ? "+" : ""}${(Number(att.volume_delta_mm3) / 1e3).toFixed(2)} cm\xB3` : "";
-      $("kpiCgVol").innerHTML = `${(Number(att.total_volume_mm3 || 0) / 1e3).toFixed(2)} cm\xB3` + (vDelta ? `<div class="kpi-sub">\u0394 ${escapeHtml(vDelta)}</div>` : "");
-      $("cgClashBadge").hidden = !att.has_clash_overlay;
-      const list = $("cgDiagList");
-      list.innerHTML = "";
-      const clashes = Array.isArray(att.clashes) ? att.clashes : [];
-      const diags = Array.isArray(att.diagnostics) ? att.diagnostics : [];
-      if (clashes.length === 0 && diags.length === 0) {
-        const li = document.createElement("li");
-        li.className = "issue-item";
-        li.innerHTML = '<div class="issue-main"><span class="badge info">\u901A\u8FC7</span><span class="issue-text">B-Rep \u6709\u6548\u3001\u7F51\u683C\u6C34\u5BC6\u4E14\u4E0E\u771F\u5B9E PCB/\u5668\u4EF6\u96F6\u5E72\u6D89\u3002</span></div>';
-        list.appendChild(li);
-      } else if (clashes.length > 0) {
-        for (const c of clashes.slice(0, 8)) {
-          const li = document.createElement("li");
-          li.className = "issue-item";
-          const main = document.createElement("div");
-          main.className = "issue-main";
-          const badge = document.createElement("span");
-          badge.className = "badge error";
-          badge.textContent = "\u5E72\u6D89";
-          const txt = document.createElement("span");
-          txt.className = "issue-text";
-          txt.textContent = `${c.part} \xD7 ${c.target_designator}: ${Number(c.volume_mm3 || 0).toFixed(2)} mm\xB3 \xB7 ${c.suggestion || ""}`;
-          main.appendChild(badge);
-          main.appendChild(txt);
-          li.appendChild(main);
-          if (c.target_designator && c.target_designator !== "DUT_PCB") {
-            const loc = document.createElement("span");
-            loc.className = "issue-loc mono";
-            loc.textContent = "\u70B9\u51FB\u5B9A\u4F4D";
-            loc.addEventListener("click", () => locateDesignator(c.target_designator));
-            li.appendChild(loc);
-          }
-          list.appendChild(li);
-        }
-      } else {
-        for (const d of diags.slice(0, 6)) {
-          const li = document.createElement("li");
-          li.className = "issue-item";
-          const sev = att.ok ? "info" : "error";
-          li.innerHTML = `<div class="issue-main"><span class="badge ${sev}">${att.ok ? "\u63D0\u793A" : "\u62E6\u622A"}</span><span class="issue-text">${escapeHtml(d)}</span></div>`;
-          list.appendChild(li);
-        }
-      }
-      if (att.code) $("cgCodeEditor").value = att.code;
-      renderCgCodeBox(att);
-      state.aiAssets.preview = att.preview_png_b64 ? `data:image/png;base64,${att.preview_png_b64}` : "";
-      state.aiAssets.draft = att.draft_heatmap_b64 ? `data:image/png;base64,${att.draft_heatmap_b64}` : "";
-      state.aiViewerBundle = att.viewer_bundle || null;
-      if (state.aiView === "3d" && state.aiViewerBundle) {
-        mountViewerBundle($("aiStage"), $("btnZoomAi"), state.aiViewerBundle, `\u7B2C ${att.attempt_index} \u8F6E 3D \u4EA4\u4E92\u9884\u89C8`, state.aiAssets.preview);
-      } else if (state.aiAssets.preview) {
-        renderStageImage($("aiStage"), $("btnZoomAi"), state.aiAssets[state.aiView] || state.aiAssets.preview, `\u7B2C ${att.attempt_index} \u8F6E 4 \u89C6\u56FE\u9884\u89C8`);
-      } else if (state.aiViewerBundle) {
-        mountViewerBundle($("aiStage"), $("btnZoomAi"), state.aiViewerBundle, `\u7B2C ${att.attempt_index} \u8F6E 3D \u4EA4\u4E92\u9884\u89C8`, "");
-      }
-    }
-    function renderCgTabs(attempts) {
-      const wrap = $("cgAttemptTabs");
-      wrap.innerHTML = "";
-      attempts.forEach((att, idx) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "attempt-pill";
-        btn.setAttribute("aria-pressed", "false");
-        const label = att.ok ? `\u7B2C ${att.attempt_index} \u8F6E \xB7 PASS 0.00mm\xB3` : att.interference_mm3 > 0 ? `\u7B2C ${att.attempt_index} \u8F6E \xB7 \u5E72\u6D89 ${Number(att.interference_mm3).toFixed(1)}mm\xB3` : `\u7B2C ${att.attempt_index} \u8F6E \xB7 ${(att.stage_failed || "FAIL").toUpperCase()}`;
-        btn.innerHTML = `<span class="attempt-dot ${att.ok ? "ok" : "err"}"></span><span>${escapeHtml(label)}</span>`;
-        btn.addEventListener("click", () => renderCgAttempt(idx));
-        wrap.appendChild(btn);
-      });
-    }
-    document.querySelectorAll("[data-cg-code-view]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.cgCodeView = btn.dataset.cgCodeView || "diff";
-        document.querySelectorAll("[data-cg-code-view]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-        renderCgCodeBox(state.cgAttempts[state.cgSelectedIdx]);
-      });
-    });
-    function applyCodegenResult(data) {
-      updateTelemetry(data.board);
-      state.cgAttempts = Array.isArray(data.attempts) ? data.attempts : [];
-      renderCgTabs(state.cgAttempts);
-      if (state.cgAttempts.length > 0) {
-        const lastIdx = state.cgAttempts.length - 1;
-        state.cgCodeView = (state.cgAttempts[lastIdx].code_diff_lines || []).length > 0 ? "diff" : "full";
-        document.querySelectorAll("[data-cg-code-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cgCodeView === state.cgCodeView)));
-        renderCgAttempt(lastIdx);
-      }
-      setDeliverables(data.output_dir, data.files);
-      setStatus(
-        `\u4EE3\u7801\u6C99\u7BB1\u95ED\u73AF\u5B8C\u6210: ${data.ok ? "PASS" : "\u672A\u901A\u8FC7"}\uFF08\u5171 ${state.cgAttempts.length} \u8F6E \xB7 \u6765\u6E90 ${data.source || "sandbox"}\uFF09`,
-        data.ok ? "ok" : "err"
-      );
-    }
-    async function executeCodegen(mode) {
-      const isDirect = mode === "code";
-      setStatus(isDirect ? "\u6B63\u5728\u53D7\u9650\u6C99\u7BB1\u4E2D\u6267\u884C\u5F53\u524D build123d \u4EE3\u7801..." : "\u6B63\u5728\u751F\u6210 build123d \u4EE3\u7801\u5E76\u6267\u884C\u5E72\u6D89\u81EA\u6108\u95ED\u73AF...");
-      setStageLoading($("aiStage"));
-      const snapshot = await collectSnapshot({ include3DObj: "auto" });
-      const payload = {
-        snapshot,
-        mode,
-        prompt: $("cgPrompt").value,
-        code: isDirect ? $("cgCodeEditor").value : null,
-        graft_outer: $("cgGraftOuter").checked,
-        mold: $("cgMold").checked,
-        simulate_clash: !isDirect && $("cgSimClash").checked,
-        max_attempts: Number($("cgMaxAttempts").value || 3),
-        timeout_sec: Number($("cgTimeout").value || 30),
-        wall_thickness_mm: Number($("cgWall").value || 2.2),
-        fastener_type: $("cgFastener").value,
-        preset: $("cgPreset") ? $("cgPreset").value : "",
-        enable_vision_reflection: $("cgVisionReflect") ? $("cgVisionReflect").checked : false,
-        component_overrides: state.componentOverrides || []
-      };
-      if (!payload.simulate_clash && typeof runAsyncJob === "function") {
-        await runAsyncJob("ai_codegen", payload, applyCodegenResult);
-      } else {
-        applyCodegenResult(await requestBridge("/api/ai-codegen", "POST", payload));
-      }
-    }
-    $("btnRunCodegen").addEventListener("click", () => runWithBusy($("btnRunCodegen"), "\u81EA\u6108\u95ED\u73AF\u4E2D...", () => executeCodegen("prompt")));
-    $("btnRunCodeDirect").addEventListener("click", () => runWithBusy($("btnRunCodeDirect"), "\u6C99\u7BB1\u8FD0\u884C\u4E2D...", () => executeCodegen("code")));
     async function runWithBusy(btn, busyLabel, fn) {
       const origHtml = btn.innerHTML;
       btn.disabled = true;
@@ -2410,6 +2229,8 @@
     }));
     function syncCustomRecipeVisibility() {
       $("customRecipeBox").hidden = $("shellStyle").value !== "custom";
+      const hdrRow = $("shellHeaderCutoutsRow");
+      if (hdrRow) hdrRow.hidden = $("shellStyle").value === "open_frame";
       $("recCutoutFields").hidden = !$("recCutoutOn").checked;
     }
     $("shellStyle").addEventListener("change", syncCustomRecipeVisibility);
@@ -2464,7 +2285,7 @@
         $("recCutoutOn").checked = false;
       }
       if (data.fastener_type) $("shellFastener").value = data.fastener_type;
-      if (data.vent_grille === true) $("shellVent").checked = true;
+      if (data.vent_grille === true && $("shellVentMode")) $("shellVentMode").value = "louver";
       if (data.generate_mold === true) $("shellMold").checked = true;
       syncCustomRecipeVisibility();
       if ($("customRecipeBox")) $("customRecipeBox").open = true;
@@ -2545,18 +2366,15 @@
       updateTelemetry(data.board);
       state.shellAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : "";
       state.shellAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : "";
+      const draftBtn = document.querySelector('[data-shell-view="draft"]');
+      if (draftBtn) draftBtn.hidden = !state.shellAssets.draft;
       state.shellViewerBundle = data.viewer_bundle || null;
       if (state.shellViewerBundle) {
         state.shellView = "3d";
         document.querySelectorAll("[data-shell-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.shellView === "3d")));
         mountViewerBundle($("shellStage"), $("btnZoomShell"), state.shellViewerBundle, "\u5F02\u5F62\u5916\u58F3 3D \u4EA4\u4E92\u9884\u89C8", state.shellAssets.preview);
-      } else {
-        renderStageImage(
-          $("shellStage"),
-          $("btnZoomShell"),
-          state.shellAssets[state.shellView] || state.shellAssets.preview,
-          state.shellView === "draft" ? "\u62D4\u6A21\u89D2\u4E0E\u5012\u6263\u70ED\u529B\u56FE" : "\u5916\u58F3\u4E0E\u88C5\u914D 4 \u89C6\u56FE\u9884\u89C8"
-        );
+      } else if (state.shellAssets.draft) {
+        renderStageImage($("shellStage"), $("btnZoomShell"), state.shellAssets.draft, "\u62D4\u6A21\u89D2\u4E0E\u5012\u6263\u70ED\u529B\u56FE");
       }
       const okEl = $("kpiShellOk");
       okEl.textContent = data.ok ? "PASS" : "FAIL";
@@ -2573,6 +2391,9 @@
       setStageLoading($("shellStage"));
       const snapshot = await collectSnapshot({ include3DObj: "auto" });
       const style = $("shellStyle").value;
+      const ventMode = $("shellVentMode") ? $("shellVentMode").value : "off";
+      const ledMode = $("shellLedMode") ? $("shellLedMode").value : "window";
+      const wantMold = $("shellMold").checked;
       const body = {
         snapshot,
         style,
@@ -2581,18 +2402,23 @@
         clearance_mm: Number($("shellClearance").value || 0.6),
         print_profile: $("shellPrintProfile") ? $("shellPrintProfile").value : "custom",
         plug_overmold_recess: $("shellPlugOvermold") ? $("shellPlugOvermold").checked : true,
-        vent_grille: $("shellVent").checked,
-        led_windows: $("shellLed").checked,
+        header_top_cutouts: $("shellHeaderCutouts") ? $("shellHeaderCutouts").checked : true,
+        vent_grille: false,
+        vent_grille_pro: ventMode !== "off",
+        vent_pattern: ventMode === "hex" ? "hex" : "louver",
+        led_windows: ledMode !== "off",
+        led_light_tubes: ledMode === "tube",
         auto_parting_z: $("shellAutoParting").checked,
-        mold: $("shellMold").checked,
+        mold: wantMold,
         mold_mode: $("shellMoldMode").value,
         mold_type: $("shellMoldType").value,
-        vent_grille_pro: $("shellVentPro") ? $("shellVentPro").checked : false,
-        vent_pattern: $("shellVentPattern") ? $("shellVentPattern").value : "louver",
-        led_light_tubes: $("shellLedTubes") ? $("shellLedTubes").checked : false,
         battery_door: $("shellBatteryDoor") ? $("shellBatteryDoor").checked : false,
         oring_seal_groove: $("shellOringGroove") ? $("shellOringGroove").checked : false,
         top_engrave_text: $("recEngrave") ? $("recEngrave").value.trim() : "",
+        draft_analysis: wantMold,
+        render_preview_png: false,
+        render_exploded_png: false,
+        optimize_print_orientation: false,
         component_overrides: state.componentOverrides || []
       };
       if (style === "custom") {
@@ -2626,18 +2452,15 @@
       updateTelemetry(data.board);
       state.aiAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : "";
       state.aiAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : "";
+      const draftBtn = document.querySelector('[data-ai-view="draft"]');
+      if (draftBtn) draftBtn.hidden = !state.aiAssets.draft;
       state.aiViewerBundle = data.viewer_bundle || null;
       if (state.aiViewerBundle) {
         state.aiView = "3d";
         document.querySelectorAll("[data-ai-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.aiView === "3d")));
         mountViewerBundle($("aiStage"), $("btnZoomAi"), state.aiViewerBundle, "AI 3D \u5851\u58F3\u4EA4\u4E92\u9884\u89C8", state.aiAssets.preview);
-      } else {
-        renderStageImage(
-          $("aiStage"),
-          $("btnZoomAi"),
-          state.aiAssets[state.aiView] || state.aiAssets.preview,
-          state.aiView === "draft" ? "AI 3D \u5851\u58F3\u62D4\u6A21\u70ED\u529B\u56FE" : "AI 3D \u5851\u58F3 4 \u89C6\u56FE\u9884\u89C8"
-        );
+      } else if (state.aiAssets.draft) {
+        renderStageImage($("aiStage"), $("btnZoomAi"), state.aiAssets.draft, "AI 3D \u5851\u58F3\u62D4\u6A21\u70ED\u529B\u56FE");
       }
       $("kpiAiFaces").textContent = String(data.faces_raw ?? "--");
       const wtEl = $("kpiAiWatertight");
@@ -2665,6 +2488,10 @@
         wall_thickness_mm: Number($("aiWall").value || 2.2),
         auto_repair_mesh: $("aiRepair").checked,
         auto_parting_z: $("aiAutoParting").checked,
+        draft_analysis: false,
+        render_preview_png: false,
+        render_exploded_png: false,
+        optimize_print_orientation: false,
         export_step: $("aiHybridStep").checked,
         export_hybrid_step: $("aiHybridStep").checked,
         component_overrides: state.componentOverrides || []
@@ -2765,10 +2592,10 @@
       $("btnApplyDxfClone").disabled = !state.dxfApplyArgs;
       state.dxfAssets.cad = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : "";
       state.dxfViewerBundle = data.viewer_bundle || null;
-      if (state.dxfView === "3d" && state.dxfViewerBundle) {
+      if (state.dxfViewerBundle) {
         mountViewerBundle($("dxfStage"), $("btnZoomDxf"), state.dxfViewerBundle, "DXF \u6539\u7248 3D \u5939\u5177\u4EA4\u4E92\u9884\u89C8", state.dxfAssets.cad);
       } else if (state.dxfAssets.cad) {
-        renderStageImage($("dxfStage"), $("btnZoomDxf"), state.dxfAssets.cad, "DXF \u6539\u7248 4 \u89C6\u56FE\u9884\u89C8");
+        renderStageImage($("dxfStage"), $("btnZoomDxf"), state.dxfAssets.cad, "DXF \u6539\u7248\u9884\u89C8");
       }
       setDeliverables(data.output_dir, data.files);
     }
@@ -2872,7 +2699,7 @@
       banner.textContent = `\u5DF2\u5199\u5165\u514B\u9686\u677F ${args.pcbName} | DRC=${drcOk ? "0 \u8FDD\u89C4\u901A\u8FC7" : `${viols} \u9879\u8FDD\u89C4`}`;
       setStatus(`\u514B\u9686 PCB \u5DF2\u65B0\u5EFA: ${args.pcbName}`, drcOk ? "ok" : "err");
     }));
-    $("btnCheckBridge").addEventListener("click", refreshTelemetry);
+    $("btnCheckBridge").addEventListener("click", () => manualReconnectBridge($("btnCheckBridge")));
     $("btnRefreshBoard").addEventListener("click", refreshTelemetry);
     $("btnCopyDir").addEventListener("click", () => copyText(state.lastOutputDir, `\u5DF2\u590D\u5236\u8F93\u51FA\u76EE\u5F55: ${state.lastOutputDir}`));
     if ($("btnOpenDir")) {
@@ -2890,7 +2717,7 @@
       $("btnCopyServeCmd").addEventListener("click", () => copyText("jigcraft serve", "\u5DF2\u590D\u5236\u542F\u52A8\u547D\u4EE4: jigcraft serve"));
     }
     if ($("btnRetryBridge")) {
-      $("btnRetryBridge").addEventListener("click", refreshTelemetry);
+      $("btnRetryBridge").addEventListener("click", () => manualReconnectBridge($("btnRetryBridge")));
     }
     const PROFILE_DEFAULTS = {
       fdm_04: { wall: "2.4", clr: "0.6" },
@@ -3021,10 +2848,7 @@
       setStatus,
       applyTheme,
       syncCustomRecipeVisibility,
-      switchAiMode,
-      renderCgTabs,
-      renderCgAttempt,
-      renderCgCodeBox
+      switchAiMode
     });
     async function fetchRemoteUiHtml() {
       const api = getEda();
@@ -3262,9 +3086,8 @@
           switchAiMode("mesh");
           applyAiMeshResult(res);
         } else if (kind === "ai_codegen") {
-          activateTab("ai");
-          switchAiMode("codegen");
-          applyCodegenResult(res);
+          setStatus("\u8BE5\u5386\u53F2\u4EFB\u52A1\u4E3A\u65E7\u7248 AI \u4EE3\u7801\u4EFB\u52A1\uFF0C\u5DF2\u5728\u7CBE\u7B80\u9762\u677F\u4E2D\u9690\u85CF\uFF08\u53EF\u901A\u8FC7 CLI / API \u67E5\u770B\uFF09", "warn");
+          return;
         } else if (kind === "plan_jig") {
           activateTab("jig");
           applyJigResult(res);
@@ -3286,39 +3109,15 @@
           card.className = "history-card";
           card.title = j.status === "completed" ? "\u70B9\u51FB\u5C06\u6B64\u5386\u53F2\u4EFB\u52A1\u7ED3\u679C\u6062\u590D\u5230\u5DE5\u4F5C\u53F0" : "";
           const thumbHtml = j.has_thumb ? `<img class="history-thumb" src="${getBridgeBase()}/api/jobs/${encodeURIComponent(j.job_id)}/thumb" alt="\u7F29\u7565\u56FE" />` : `<div class="history-thumb"></div>`;
-          const resumeBtn = j.kind === "ai_codegen" && j.attempts_summary && j.attempts_summary.length > 0 ? `<button type="button" class="btn sm" data-resume-job="${escapeHtml(j.job_id)}" data-resume-att="${j.attempts_summary[j.attempts_summary.length - 1].attempt_index}">\u4ECE\u6B64\u8F6E\u5FAE\u8C03</button>` : "";
           card.innerHTML = `
             ${thumbHtml}
             <div style="min-width:0;">
               <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(j.project_name || j.kind)} \xB7 ${escapeHtml(j.status)}</div>
               <div style="font-size:11px;opacity:.75;">${escapeHtml(j.kind)} \xB7 ${(Number(j.elapsed_ms || 0) / 1e3).toFixed(1)}s</div>
-              <div style="display:flex;gap:6px;margin-top:4px;">${resumeBtn}</div>
             </div>
           `;
           if (j.status === "completed") {
             card.addEventListener("click", () => restoreHistoryJob(j.job_id));
-          }
-          const rBtn = card.querySelector("[data-resume-job]");
-          if (rBtn) {
-            rBtn.addEventListener("click", async (e) => {
-              e.stopPropagation();
-              try {
-                const snap = await collectSnapshot({ include3DObj: "auto" });
-                if (drawer) drawer.close();
-                if (openHistoryBtn) openHistoryBtn.setAttribute("aria-expanded", "false");
-                activateTab("ai");
-                switchAiMode("codegen");
-                setStageLoading($("aiStage"));
-                setStatus("\u6B63\u5728\u4ECE\u5386\u53F2\u8F6E\u6B21\u7EE7\u7EED\u5FAE\u8C03...");
-                await runAsyncJob("ai_codegen", {
-                  snapshot: snap,
-                  resume_from_job_id: rBtn.dataset.resumeJob,
-                  resume_attempt_index: Number(rBtn.dataset.resumeAtt || 1)
-                }, applyCodegenResult);
-              } catch (err) {
-                setStatus(`\u5FAE\u8C03\u542F\u52A8\u5931\u8D25: ${err && err.message ? err.message : String(err)}`, "err");
-              }
-            });
           }
           list.appendChild(card);
         }
@@ -3459,6 +3258,7 @@
         fastener_type: $("mbFastener") && $("mbFastener").value || "m2_insert",
         print_profile: $("mbPrintProfile") && $("mbPrintProfile").value || "custom",
         auto_fix_standoff: $("mbAutoFixStandoff") ? $("mbAutoFixStandoff").checked : false,
+        render_static_pngs: false,
         boards: mbState.boards.map((b, idx) => ({
           board_id: b.board_id || `board_${idx}`,
           label: b.label || b.board_id || `board_${idx}`,
@@ -3705,7 +3505,7 @@
       mbState.viewerBundle = data.viewer_bundle || null;
       mbState.bomRows = data.mechanical_bom_rows || res.mechanical_bom_rows || [];
       if (res.stackup_report) mbRenderReport(res.stackup_report, res.total_interference_volume_mm3);
-      mbState.view = mbState.viewerBundle ? "3d" : "exploded";
+      mbState.view = "3d";
       mbRefreshStage();
       setDeliverables(data.output_dir, data.files);
       setStatus(`\u591A\u677F\u5916\u58F3\u751F\u6210\u5B8C\u6210: ${data.ok ? "PASS" : "FAIL"} | \u5E72\u6D89 ${Number(res.total_interference_volume_mm3 || 0).toFixed(4)} mm\xB3`, data.ok ? "ok" : "err");

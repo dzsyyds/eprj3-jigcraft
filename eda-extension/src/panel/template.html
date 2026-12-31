@@ -147,7 +147,6 @@
             <button type="button" data-sub-group="enclosure" data-sub-tab="multiboard" aria-pressed="false">多板叠层</button>
             <button type="button" data-sub-group="inspect" data-sub-tab="audit" aria-pressed="false" hidden>机械审计与层高</button>
             <button type="button" data-sub-group="tools" data-sub-tab="ai-mesh" aria-pressed="false" hidden>AI 网格</button>
-            <button type="button" data-sub-group="tools" data-sub-tab="ai-codegen" aria-pressed="false" hidden>AI 代码</button>
             <button type="button" data-sub-group="tools" data-sub-tab="dxf" aria-pressed="false" hidden>DXF 同步</button>
             <button type="button" data-sub-group="tools" data-sub-tab="jig" aria-pressed="false" hidden>单板针床</button>
             <button type="button" data-sub-group="tools" data-sub-tab="panel" aria-pressed="false" hidden>多联拼板</button>
@@ -166,7 +165,6 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
               <span>运行机械审计</span>
             </button>
-            <span class="clash-tag" id="cgClashBadge" hidden>存在 3D 干涉红区</span>
             <div class="mb-toolbar" data-ctx-tab="multiboard" hidden>
               <button type="button" class="btn sm" id="btnMbAddCurrent">加入当前 PCB</button>
               <button type="button" class="btn sm" id="btnMbScanProject">扫描工程全部 PCB</button>
@@ -246,7 +244,6 @@
                       <select id="jig3dMode">
                         <option value="fast" selected>仅 2D SVG + 报告</option>
                         <option value="cad">含 3D 针床夹具</option>
-                        <option value="enc">含 3D 保护外壳</option>
                       </select>
                     </label>
                     <label class="field full">目标测试网络（逗号分隔，留空自动选择）
@@ -309,7 +306,6 @@
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="针床预览视图">
                     <button type="button" data-jig-view="svg" aria-pressed="true">2D 镜像 SVG</button>
-                    <button type="button" data-jig-view="cad" aria-pressed="false">4 视图 PNG</button>
                     <button type="button" data-jig-view="3d" aria-pressed="false">3D 交互</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomJig" disabled>放大查看</button>
@@ -414,6 +410,7 @@
                         <option value="robot">机器人</option>
                         <option value="handheld">掌机</option>
                         <option value="puck">圆饼</option>
+                        <option value="open_frame">开发板开放护框 (露排针/免顶盖)</option>
                       </select>
                     </label>
                     <label class="field">紧固结构
@@ -439,6 +436,7 @@
                       <input type="number" id="shellClearance" min="0.2" max="4.0" step="0.1" value="0.6" />
                     </label>
                     <label class="check full" style="grid-column:1 / -1;"><input type="checkbox" id="shellPlugOvermold" checked />插头包胶阶梯凹槽避让 (USB-C / Micro-USB / DC5521 / HDMI)</label>
+                    <label class="check full" id="shellHeaderCutoutsRow" style="grid-column:1 / -1;"><input type="checkbox" id="shellHeaderCutouts" checked />立式排针/排母/直插插座顶盖自动开窗 (含杜邦/PH 插拔余量)</label>
                   </div>
                   <details id="customRecipeBox" class="adv-group custom-section">
                     <summary>外观积木细节（真 CAD STEP）</summary>
@@ -506,14 +504,30 @@
 
                   <details class="adv-group">
                     <summary>散热、翻模与产线结构</summary>
-                    <div class="checks row" style="margin-top:2px;">
-                      <label class="check"><input type="checkbox" id="shellVent" />基础散热栅格</label>
-                      <label class="check"><input type="checkbox" id="shellLed" checked />LED 导光窗</label>
-                      <label class="check"><input type="checkbox" id="shellAutoParting" checked />自动分型 Z</label>
+                    <div class="form-grid" style="margin-top:2px;">
+                      <label class="field">散热格栅
+                        <select id="shellVentMode">
+                          <option value="off" selected>关闭</option>
+                          <option value="louver">百叶条槽 (产线级)</option>
+                          <option value="hex">蜂窝六角 (产线级)</option>
+                        </select>
+                      </label>
+                      <label class="field">LED 导光
+                        <select id="shellLedMode">
+                          <option value="window" selected>仅开导光窗</option>
+                          <option value="tube">开窗 + 导光柱遮光筒</option>
+                          <option value="off">关闭</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="checks" style="margin-top:8px;">
+                      <label class="check"><input type="checkbox" id="shellBatteryDoor" />可拆滑轨电池仓盖</label>
+                      <label class="check"><input type="checkbox" id="shellOringGroove" />ISO 3601 O-Ring 密封槽 (1.5mm/20%)</label>
                     </div>
                     <div class="field-group" style="margin-top:8px;padding-top:8px;">
-                      <div class="checks" style="margin-top:0;margin-bottom:6px;">
+                      <div class="checks row" style="margin-top:0;margin-bottom:6px;">
                         <label class="check"><input type="checkbox" id="shellMold" />同时生成两片式模具</label>
+                        <label class="check"><input type="checkbox" id="shellAutoParting" checked />自动分型 Z</label>
                       </div>
                       <div class="form-grid">
                         <label class="field">模具结构
@@ -529,20 +543,6 @@
                           </select>
                         </label>
                       </div>
-                    </div>
-                    <div class="checks" style="margin-top:8px;">
-                      <label class="check"><input type="checkbox" id="shellVentPro" />产线级散热格栅阵列</label>
-                      <label class="check"><input type="checkbox" id="shellLedTubes" />LED 导光柱遮光筒</label>
-                      <label class="check"><input type="checkbox" id="shellBatteryDoor" />可拆滑轨电池仓盖</label>
-                      <label class="check"><input type="checkbox" id="shellOringGroove" />ISO 3601 O-Ring 密封槽 (1.5mm/20%)</label>
-                    </div>
-                    <div class="form-grid" style="margin-top:6px;">
-                      <label class="field full">散热格栅样式
-                        <select id="shellVentPattern">
-                          <option value="louver" selected>百叶条槽 (louver)</option>
-                          <option value="hex">蜂窝六角 (hex)</option>
-                        </select>
-                      </label>
                     </div>
                   </details>
 
@@ -574,15 +574,14 @@
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="外壳预览图层">
                     <button type="button" data-shell-view="3d" aria-pressed="true">3D 交互</button>
-                    <button type="button" data-shell-view="preview" aria-pressed="false">4 视图装配</button>
-                    <button type="button" data-shell-view="draft" aria-pressed="false">拔模热力图</button>
+                    <button type="button" data-shell-view="draft" aria-pressed="false" hidden>拔模热力图</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomShell" disabled>放大查看</button>
                 </div>
                 <div class="stage" id="shellStage">
                   <div class="empty">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg>
-                    <p>生成后可旋转检视 3D 外壳、4 视图装配与拔模倒扣热力图。</p>
+                    <p>生成后可旋转、剖切、爆炸检视 3D 外壳与真实器件装配。</p>
                   </div>
                 </div>
                 <div class="kpis compact">
@@ -683,90 +682,18 @@
                 </div>
               </div>
 
-              <div class="surface param-panel" id="aiCodegenControls" hidden>
-                <div class="param-scroll">
-                  <div class="form-grid">
-                    <label class="field full">自然语言需求描述
-                      <textarea id="cgPrompt">八角工业盒，带顶部视窗</textarea>
-                    </label>
-                  </div>
-                  <div class="preset-row">
-                    <button type="button" class="preset-chip" data-cg-preset="八角工业盒，带顶部视窗">八角工业盒</button>
-                    <button type="button" class="preset-chip" data-cg-preset="圆角猫耳桌面盒，带顶部 18x12 视窗">猫耳圆角盒</button>
-                    <button type="button" class="preset-chip" data-cg-preset="机器人双耳胶囊壳，带顶部视窗">机器人胶囊壳</button>
-                  </div>
-                  <div class="form-grid" style="margin-top:8px;">
-                    <label class="field full">免 Key 参数化积木预设
-                      <select id="cgPreset">
-                        <option value="" selected>自由描述（自动匹配/LLM）</option>
-                        <option value="handheld_console">掌机人体工学壳 (Handheld)</option>
-                        <option value="sloped_bench_meter">斜面桌面仪表 (Sloped Console)</option>
-                        <option value="pebble_wearable">圆润鹅卵石 (Pebble)</option>
-                        <option value="din_industrial_box">工业导轨方盒 (Industrial Box)</option>
-                        <option value="wall_sensor_pod">挂耳传感器盒 (Wall Sensor)</option>
-                        <option value="mecha_ribbed_case">机甲防滑风 (Mecha Ribbed)</option>
-                      </select>
-                    </label>
-                    <label class="field">壁厚 (mm)
-                      <input type="number" id="cgWall" min="1.6" max="6.0" step="0.2" value="2.2" />
-                    </label>
-                    <label class="field">紧固结构
-                      <select id="cgFastener">
-                        <option value="pin" selected>定位孔 (pin)</option>
-                        <option value="m2_insert">M2 热熔螺母</option>
-                        <option value="m3_screw">M3 沉头螺钉</option>
-                        <option value="snap_fit">悬臂卡扣</option>
-                      </select>
-                    </label>
-                  </div>
-                  <div class="checks">
-                    <label class="check"><input type="checkbox" id="cgGraftOuter" />外廓嫁接模式（全套工程掏腔/接口/紧固）</label>
-                    <label class="check"><input type="checkbox" id="cgSimClash" checked />演示首轮干涉红区与自动自愈</label>
-                  </div>
-                  <details class="adv-group">
-                    <summary>自愈轮次与高级选项</summary>
-                    <div class="form-grid">
-                      <label class="field">最大自愈轮次
-                        <input type="number" id="cgMaxAttempts" min="1" max="5" value="3" />
-                      </label>
-                      <label class="field">单轮超时 (s)
-                        <input type="number" id="cgTimeout" min="5" max="60" value="30" />
-                      </label>
-                    </div>
-                    <div class="checks">
-                      <label class="check"><input type="checkbox" id="cgMold" />嫁接模式同时生成两片式翻模</label>
-                      <label class="check"><input type="checkbox" id="cgVisionReflect" />启用多视角视觉反思（需视觉模型 Key）</label>
-                    </div>
-                  </details>
-                  <details class="adv-group">
-                    <summary>build123d 沙箱源码编辑器</summary>
-                    <textarea class="code-editor" id="cgCodeEditor" spellcheck="false" placeholder="点击「生成并执行自愈闭环」自动生成源码，或直接粘贴仅导入 build123d/math 的脚本"></textarea>
-                    <div class="btn-row" style="margin-top:8px;">
-                      <button type="button" class="btn sm full" id="btnRunCodeDirect">运行当前编辑器代码</button>
-                    </div>
-                  </details>
-                </div>
-                <div class="param-footer">
-                  <button type="button" class="btn primary full" id="btnRunCodegen">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                    <span>生成并执行自愈闭环</span>
-                  </button>
-                </div>
-              </div>
-
               <div class="surface stage-panel">
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="AI 外壳预览图层">
                     <button type="button" data-ai-view="3d" aria-pressed="true">3D 交互</button>
-                    <button type="button" data-ai-view="preview" aria-pressed="false">4 视图装配</button>
-                    <button type="button" data-ai-view="draft" aria-pressed="false">拔模热力图</button>
+                    <button type="button" data-ai-view="draft" aria-pressed="false" hidden>拔模热力图</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomAi" disabled>放大查看</button>
                 </div>
                 <div class="stage" id="aiStage">
                   <div class="empty">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg>
-                    <p>可使用内置 Colab T4 样本或切换「AI 代码」体验干涉红区与自动修复闭环。</p>
+                    <p>上传外部 3D 模型（.glb / .stl / .obj / .3mf）或使用内置样本，一键掏空分壳并在 3D 视口中检视。</p>
                   </div>
                 </div>
 
@@ -775,28 +702,6 @@
                   <div class="kpi"><span class="kpi-label">水密性</span><span class="kpi-val" id="kpiAiWatertight">--</span></div>
                   <div class="kpi"><span class="kpi-label">干涉</span><span class="kpi-val mono" id="kpiAiInterf">--</span></div>
                   <div class="kpi"><span class="kpi-label">倒扣</span><span class="kpi-val mono" id="kpiAiUndercut">--</span></div>
-                </div>
-
-                <div id="cgInspector" class="cg-panel-wrap" hidden>
-                  <div class="attempt-tabs" id="cgAttemptTabs" role="group" aria-label="自愈轮次切换" style="margin-top:0;"></div>
-                  <div class="kpis compact">
-                    <div class="kpi"><span class="kpi-label">门禁</span><span class="kpi-val" id="kpiCgOk">--</span></div>
-                    <div class="kpi"><span class="kpi-label">B-Rep/水密</span><span class="kpi-val" id="kpiCgBrep">--</span></div>
-                    <div class="kpi"><span class="kpi-label">干涉</span><span class="kpi-val mono" id="kpiCgInterf">--</span></div>
-                    <div class="kpi"><span class="kpi-label">体积</span><span class="kpi-val mono" id="kpiCgVol">--</span></div>
-                  </div>
-                  <details class="adv-group" style="margin-top:0;">
-                    <summary>诊断与代码 Diff</summary>
-                    <ul class="issue-list" id="cgDiagList" style="max-height:110px;overflow:auto;"></ul>
-                    <div class="cg-subhead">
-                      <span class="group-label" style="margin:0;">多轮代码差异与源码</span>
-                      <div class="seg" role="group" aria-label="代码视图">
-                        <button type="button" data-cg-code-view="diff" aria-pressed="true">对比 Diff</button>
-                        <button type="button" data-cg-code-view="full" aria-pressed="false">完整源码</button>
-                      </div>
-                    </div>
-                    <div class="diff-viewer" id="cgDiffBox"><div class="diff-line ctx">运行自愈闭环后，此处将显示每一轮的 Unified Diff 与体积/干涉 Δ。</div></div>
-                  </details>
                 </div>
               </div>
             </div>
@@ -869,8 +774,6 @@
                   <div class="seg" role="group" aria-label="多板预览模式">
                     <button type="button" data-mb-view="3d" aria-pressed="true">3D 交互</button>
                     <button type="button" data-mb-view="align2d" aria-pressed="false">2D 拖放对齐</button>
-                    <button type="button" data-mb-view="exploded" aria-pressed="false">分层爆炸图</button>
-                    <button type="button" data-mb-view="preview" aria-pressed="false">2x2 工程图</button>
                     <button type="button" data-mb-view="bom" aria-pressed="false">铜柱 BOM</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomMb" disabled>放大查看</button>
@@ -954,8 +857,7 @@
               <div class="surface stage-panel">
                 <div class="stage-toolbar">
                   <div class="seg" role="group" aria-label="DXF 改版预览">
-                    <button type="button" data-dxf-view="cad" aria-pressed="true">4 视图预览</button>
-                    <button type="button" data-dxf-view="3d" aria-pressed="false">3D 交互</button>
+                    <button type="button" data-dxf-view="3d" aria-pressed="true">3D 交互</button>
                   </div>
                   <button type="button" class="btn sm" id="btnZoomDxf" disabled>放大查看</button>
                 </div>

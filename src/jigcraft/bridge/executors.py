@@ -176,6 +176,9 @@ def _exec_gen_form(
             fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
             vent_grille=bool(data.get("vent_grille", False)),
             auto_parting_z=bool(data.get("auto_parting_z", False)),
+            draft_analysis=bool(data.get("draft_analysis", True)),
+            render_preview_png=bool(data.get("render_preview_png", True)),
+            render_exploded_png=bool(data.get("render_exploded_png", True)),
             export_hybrid_step=bool(data.get("export_hybrid_step", False)),
             vent_grille_pro=bool(data.get("vent_grille_pro", False)),
             vent_pattern=str(data.get("vent_pattern", "louver")).lower(),  # type: ignore[arg-type]
@@ -187,6 +190,8 @@ def _exec_gen_form(
             oring_compression_pct=float(data.get("oring_compression_pct", 20.0)),
             print_profile=str(data.get("print_profile", "custom")).lower(),  # type: ignore[arg-type]
             plug_overmold_recess=bool(data.get("plug_overmold_recess", True)),
+            header_top_cutouts=bool(data.get("header_top_cutouts", True)),
+            header_cutout_margin_mm=float(data.get("header_cutout_margin_mm", 0.9)),
         )
     except (ValidationError, ValueError, TypeError) as exc:
         raise _HttpError(400, f"invalid parameters: {exc}") from exc
@@ -233,6 +238,7 @@ def _exec_gen_form(
         "print_plate_3mf": res.print_plate_3mf,
         "print_profile_meta": res.print_profile_meta,
         "overmold_ports": res.overmold_ports,
+        "header_cutouts": res.header_cutouts,
         "viewer_bundle": viewer_bundle,
         "files": _collect_artifact_files(out_dir),
     }
@@ -319,6 +325,9 @@ def _exec_ai_shell(
             fastener_type=str(data.get("fastener_type", "pin")).lower(),  # type: ignore[arg-type]
             vent_grille=bool(data.get("vent_grille", False)),
             auto_parting_z=bool(data.get("auto_parting_z", True)),
+            draft_analysis=bool(data.get("draft_analysis", True)),
+            render_preview_png=bool(data.get("render_preview_png", True)),
+            render_exploded_png=bool(data.get("render_exploded_png", True)),
             export_hybrid_step=bool(data.get("export_hybrid_step", False)),
             allow_misaligned_ports=bool(data.get("allow_misaligned_ports", False)),
             optimize_print_orientation=bool(data.get("optimize_print_orientation", True)),

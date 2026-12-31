@@ -125,7 +125,7 @@ class MoldBuildResult(BaseModel):
 class FormShellParams(BaseModel):
     """异形外壳与翻模模具生成参数配置。"""
 
-    style: Literal["robot", "handheld", "puck", "custom"] = "robot"
+    style: Literal["robot", "handheld", "puck", "custom", "open_frame"] = "robot"
     custom_recipe: CustomShellRecipe | None = None
     mesh_path: str | None = None
     mesh_up_axis: Literal["z", "y"] = "z"
@@ -148,10 +148,14 @@ class FormShellParams(BaseModel):
     vent_grille: bool = False
     auto_parting_z: bool = False
     draft_analysis: bool = True
+    render_preview_png: bool = True
+    render_exploded_png: bool = True
     min_draft_deg: float = 2.0
     export_hybrid_step: bool = False
     print_profile: Literal["custom", "fdm_04", "jlc_sla", "sls_nylon"] = "custom"
     plug_overmold_recess: bool = True
+    header_top_cutouts: bool = True
+    header_cutout_margin_mm: float = 0.9
     # v0.8.0 产线级结构特征（全部默认关闭，按需显式开启）
     vent_grille_pro: bool = False
     vent_pattern: Literal["louver", "hex"] = "louver"
@@ -213,6 +217,7 @@ class FormShellResult(BaseModel):
     print_plate_3mf: str | None = None
     print_profile_meta: dict = Field(default_factory=dict)
     overmold_ports: list[dict] = Field(default_factory=list)
+    header_cutouts: list[dict] = Field(default_factory=list)
 
 
 def manifold_boolean(

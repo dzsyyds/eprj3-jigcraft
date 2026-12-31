@@ -399,8 +399,11 @@ def _project_mesh_panel(
     font: Any,
 ) -> None:
     x0, y0, x1, y1 = box
-    draw.rectangle([x0, y0, x1, y1], fill=(248, 250, 252), outline=(203, 213, 225), width=1)
-    draw.text((x0 + 10, y0 + 8), title, fill=(15, 23, 42), font=font)
+    # Light Studio CAD card & inner stage
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=10, fill=(255, 255, 255), outline=(212, 220, 230), width=1)
+    draw.text((x0 + 14, y0 + 10), title, fill=(24, 34, 48), font=font)
+    sx0, sy0, sx1, sy1 = x0 + 10, y0 + 36, x1 - 10, y1 - 10
+    draw.rounded_rectangle([sx0, sy0, sx1, sy1], radius=7, fill=(247, 249, 252), outline=(228, 234, 242), width=1)
 
     az = math.radians(azim_deg)
     el = math.radians(elev_deg)
@@ -426,31 +429,33 @@ def _project_mesh_panel(
 
     if not all_verts:
         return
+    # Bounding-box midpoint centering in projected 2D space (prevents vertex-count bias & clipping)
     stacked = np.vstack(all_verts)
-    center = stacked.mean(axis=0)
-    proj_x = (stacked - center) @ right
-    proj_y = (stacked - center) @ true_up
+    proj_x = stacked @ right
+    proj_y = stacked @ true_up
+    mid_x = 0.5 * (float(proj_x.min()) + float(proj_x.max()))
+    mid_y = 0.5 * (float(proj_y.min()) + float(proj_y.max()))
     span_x = max(1e-3, float(proj_x.max() - proj_x.min()))
     span_y = max(1e-3, float(proj_y.max() - proj_y.min()))
-    scale = min((x1 - x0 - 44) / span_x, (y1 - y0 - 80) / span_y)
-    cx_px = (x0 + x1) * 0.5
-    cy_px = (y0 + y1 + 34) * 0.5
+    inner_w = max(10, sx1 - sx0 - 16)
+    inner_h = max(10, sy1 - sy0 - 16)
+    scale = min((inner_w * 0.84) / span_x, (inner_h * 0.84) / span_y)
+    cx_px = (sx0 + sx1) * 0.5
+    cy_px = (sy0 + sy1) * 0.5
 
     tris_to_draw: list[tuple[float, list[tuple[float, float]], tuple[int, int, int]]] = []
     light = np.array([0.45, -0.35, 0.82], dtype=float)
     light /= np.linalg.norm(light)
     for m, v, base_rgb in transformed:
         faces = np.asarray(m.faces)
-        # Render all faces with backface culling? Wait: keep double-sided solid shading sorted back-to-front.
-        v_rel = v - center
-        px = cx_px + (v_rel @ right) * scale
-        py = cy_px - (v_rel @ true_up) * scale
-        pz = v_rel @ cam_dir
+        px = cx_px + (v @ right - mid_x) * scale
+        py = cy_px - (v @ true_up - mid_y) * scale
+        pz = v @ cam_dir
         v0, v1, v2 = v[faces[:, 0]], v[faces[:, 1]], v[faces[:, 2]]
         n = np.cross(v1 - v0, v2 - v0)
         n_len = np.linalg.norm(n, axis=1, keepdims=True)
         n_unit = np.divide(n, np.maximum(n_len, 1e-9))
-        shade = 0.48 + 0.52 * np.abs(n_unit @ light)
+        shade = 0.44 + 0.56 * np.abs(n_unit @ light)
         depth = (pz[faces[:, 0]] + pz[faces[:, 1]] + pz[faces[:, 2]]) / 3.0
         for i in range(len(faces)):
             f = faces[i]
@@ -474,17 +479,20 @@ def render_exploded_view_png(
     *,
     title: str = "JigCraft 装配爆炸图 (Exploded View)",
 ) -> str:
-    """渲染双视角（等轴测 + 侧视）Z 轴分层装配爆炸图。"""
+    """渲染双视角（等轴测 + 侧视）Z 轴分层装配爆炸图（Light Studio CAD 统一视觉主题）。"""
     w, h = 1120, 520
-    img = Image.new("RGB", (w, h), (255, 255, 255))
+    img = Image.new("RGB", (w, h), (243, 245, 248))
     draw = ImageDraw.Draw(img)
-    font_t = _load_cjk_font(16)
+    font_t = _load_cjk_font(17)
     font_b = _load_cjk_font(13)
-    draw.rectangle([0, 0, w, 40], fill=(15, 23, 42))
-    draw.text((16, 10), title, fill=(248, 250, 252), font=font_t)
 
-    _project_mesh_panel(draw, parts, (16, 54, 660, h - 16), elev_deg=26, azim_deg=-38, title="等轴测爆炸视图 (Isometric)", font=font_b)
-    _project_mesh_panel(draw, parts, (676, 54, w - 16, h - 16), elev_deg=6, azim_deg=0, title="侧视层叠间隙 (Side Elevation)", font=font_b)
+    draw.rectangle([0, 0, w, 52], fill=(255, 255, 255))
+    draw.line([(0, 52), (w, 52)], fill=(212, 220, 230), width=1)
+    draw.rectangle([0, 0, 5, 52], fill=(29, 108, 224))
+    draw.text((20, 14), title, fill=(24, 34, 48), font=font_t)
+
+    _project_mesh_panel(draw, parts, (16, 66, 660, h - 16), elev_deg=26, azim_deg=-38, title="1. 等轴测爆炸视图 (Isometric)", font=font_b)
+    _project_mesh_panel(draw, parts, (674, 66, w - 16, h - 16), elev_deg=6, azim_deg=0, title="2. 侧视层叠间隙 (Side Elevation)", font=font_b)
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -230,10 +230,21 @@ def extract_height_from_other_property(
 
     return height_mm, h_source, protrusion_mm, p_source
 
+_RIGHT_ANGLE_RE = re.compile(
+    r"(?:^|[^A-Z0-9])(RA|90D|R/A|BEND|HORIZONTAL|ANGLE)(?:[^A-Z0-9]|$)|卧贴|弯针|侧插",
+    re.I,
+)
 _ROLE_LED_RE = re.compile(r"\bLED\b|WS2812|NEOPIXEL|SK6812", re.I)
 _ROLE_FPC_RE = re.compile(r"FPC|FFC", re.I)
 _ROLE_SHIELD_RE = re.compile(r"SHIELD|RF[-_]?CAN|ESP32[-_]?WROOM", re.I)
-_ROLE_HEADER_RE = re.compile(r"HDR|HEADER|PIN[-_]?HEADER|PIN[-_]?2\.54|2\.54[-_]?1X|2\.54[-_]?2X", re.I)
+_ROLE_HEADER_RE = re.compile(
+    r"HDR|HEADER|PIN[-_]?HEADER|FEMALE[-_]?HEADER|SOCKET[-_]?HEADER|"
+    r"PIN[-_]?2\.54|2\.54[-_]?1X|2\.54[-_]?2X|1\.27[-_]?[12]X|2\.0[-_]?[12]X|"
+    r"B2B[-_]?PH[-_]?K[-_]?S|PH[-_]?2\.0|PH[-_]?[2-9]A|XH[-_]?2\.54|XH[-_]?[2-9]A|"
+    r"VH[-_]?3\.96|KF2510|KF301|JST[-_]?PH|JST[-_]?XH|SWD|ISP|JTAG|"
+    r"排针|排母|插针|插座",
+    re.I,
+)
 _ROLE_POWER_RE = re.compile(r"MCU|STM32|ESP32|RP2040|PMIC|LDO|DC[-_]?DC|BUCK|BOOST|MOSFET|REGULATOR|AMS1117|LM2596", re.I)
 _ROLE_CONN_RE = re.compile(r"TYPE[-_]?C|USB|HDMI|JST|PH2\.0|XH2\.54|BNC|JACK|CONN", re.I)
 
@@ -246,7 +257,7 @@ def classify_component_semantic_role(footprint: str, name: str = "", designator:
         return "fpc"
     if _ROLE_SHIELD_RE.search(probe):
         return "shield"
-    if _ROLE_HEADER_RE.search(probe):
+    if _ROLE_HEADER_RE.search(probe) and not _RIGHT_ANGLE_RE.search(probe):
         return "header"
     if _ROLE_LED_RE.search(probe) or re.match(r"^(?:LED|D)\d*$", des) and "DIODE" not in probe.upper() and "SOD" not in probe.upper() and "SMA" not in probe.upper():
         return "led"
@@ -260,6 +271,8 @@ def classify_component_semantic_role(footprint: str, name: str = "", designator:
 def default_keepout_action_for_role(role: str) -> str:
     if role == "fpc":
         return "side_slot"
+    if role == "header":
+        return "top_cutout"
     if role == "shield":
         return "no_snap"
     return "avoid"

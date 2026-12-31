@@ -62,17 +62,54 @@ __all__ = [
 ]
 
 
-def _load_fonts() -> tuple[Any, Any, Any, Any]:
-    try:
-        return (
-            ImageFont.truetype("C:/Windows/Fonts/msyhbd.ttc", 22),
-            ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 16),
-            ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 15),
-            ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 13),
-        )
-    except Exception:
-        f = ImageFont.load_default()
-        return f, f, f, f
+def _load_fonts() -> tuple[Any, Any, Any, Any, Any]:
+    """Load reliable CJK + monospace fonts with graceful fallback."""
+    def _pick(paths: list[str], size: int) -> Any:
+        for p in paths:
+            if Path(p).exists():
+                try:
+                    return ImageFont.truetype(p, size)
+                except Exception:
+                    pass
+        return ImageFont.load_default()
+
+    bold_cjk = [
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ]
+    reg_cjk = [
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ]
+    mono = [
+        "C:/Windows/Fonts/consola.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        *reg_cjk,
+    ]
+    return (
+        _pick(bold_cjk, 18),  # f_header
+        _pick(bold_cjk, 15),  # f_title
+        _pick(reg_cjk, 14),   # f_body
+        _pick(mono, 13),      # f_mono
+        _pick(reg_cjk, 12),   # f_sm
+    )
+
+
+def _fit_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -> str:
+    """Truncate text with ellipsis if rendered width exceeds max_width."""
+    if max_width <= 12:
+        return ""
+    if draw.textlength(text, font=font) <= max_width:
+        return text
+    out = text
+    while len(out) > 1 and draw.textlength(out + "…", font=font) > max_width:
+        out = out[:-1]
+    return out + "…"
 
 
 def _clean_pts(coords: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -646,6 +683,12 @@ def build_parametric_form_shell(
                                     Cylinder(radius=3.5, height=2.3, align=(Align.CENTER, Align.CENTER, Align.MIN))
                             outer_bp.part = outer_bp.part + ft.part
 
+            elif style == "open_frame":
+                max_port_top = max((p.z_top_mm for p in feat.ports), default=z_split + 2.0)
+                z_top = max(z_split + max(4.0, wall + 1.8), max_port_top + max(2.2, wall))
+                z_top_eff = z_top
+                outer_bp.part = _extrude_rect_rounded(cx, cy, body_w, body_h, 3.5, z_bot, z_top)
+
             else:  # puck
                 pcb_diag_r = math.hypot(feat.width_mm, feat.height_mm) * 0.5
                 rad = max(max(body_w, body_h) * 0.5 + 2.0, pcb_diag_r + max(wall + 4.8, 7.0))
@@ -781,6 +824,13 @@ def build_parametric_form_shell(
                 top_part = top_part - txt_bp.part
             except Exception:
                 pass
+    elif style == "open_frame":
+        # 开放式护框：整片顶面沿板框外沿全通开窗，形成完整单连通围框，板边排针/排母也绝不遮挡或被切碎
+        open_w = max(8.0, feat.width_mm + 2.0 * eff_pcb_fit)
+        open_h = max(8.0, feat.height_mm + 2.0 * eff_pcb_fit)
+        top_part = top_part - _extrude_rect_rounded(
+            cx, cy, open_w, open_h, 1.5, z_split - 0.3, max(z_top, z_top_eff) + 8.0
+        )
     else:  # puck
         ring_r_out = max(10.0, min(body_w, body_h) * 0.34)
         ring_r_in = max(6.0, ring_r_out - 2.2)
@@ -796,8 +846,8 @@ def build_parametric_form_shell(
                 )
         top_part = top_part - ring.part
 
-    # LED 导光通孔
-    if params.led_windows and feat.leds:
+    # LED 导光通孔（open_frame 顶面已全开，无需额外打孔）
+    if params.led_windows and feat.leds and style != "open_frame":
         led_cut_h = max(z_top, z_top_eff) - z_ceil + 25.0
         for led in feat.leds:
             with BuildPart() as lw:
@@ -809,8 +859,8 @@ def build_parametric_form_shell(
                     )
             top_part = top_part - lw.part
 
-    # 语义开窗与悬臂按压键帽（display 视窗 / button U 型悬臂槽 + 下伸按压柱）
-    if params.semantic_cutouts and feat.semantic_features:
+    # 语义开窗与悬臂按压键帽（display 视窗 / button U 型悬臂槽 + 下伸按压柱；open_frame 顶面全开跳过）
+    if params.semantic_cutouts and feat.semantic_features and style != "open_frame":
         top_cut_z_hi = max(z_top, z_top_eff) + 12.0
         obstacles: list[tuple[float, float, float, float]] = []
         if style == "custom":
@@ -838,8 +888,8 @@ def build_parametric_form_shell(
                 top_part, buttons, obstacles, z_ceil, top_cut_z_hi, params.clearance_mm
             )
 
-    # 顶部散热栅格（3 条平行圆角长槽）
-    if params.vent_grille:
+    # 顶部散热栅格（3 条平行圆角长槽；open_frame 顶面全开跳过）
+    if params.vent_grille and style != "open_frame":
         vent_len = min(14.0, max(6.0, feat.width_mm * 0.35))
         vx, vy = cx, cy
         if any(
@@ -852,18 +902,50 @@ def build_parametric_form_shell(
                 vx, vy + i * 3.6, vent_len, 1.6, 0.7, z_ceil - 0.3, max(z_top, z_top_eff) + 6.0
             )
 
-    # v0.8.0 语义级器件避让：top_cutout (如立式排针顶开窗)、side_slot (如 FPC 边沿扁平出线槽)
+    # v0.8.0 / v1.0 语义级器件避让：top_cutout (立式排针/排母/直插插座顶盖自动开窗，含杜邦/PH 插拔余量)、side_slot (FPC 边沿出线槽)
     d_min_x, d_min_y, d_max_x, d_max_y = feat.bbox_mm
+    port_des = {p.designator for p in feat.ports}
+    header_cutouts: list[dict[str, Any]] = []
+    header_margin = max(0.2, float(params.header_cutout_margin_mm))
+    min_bound_x = float(obbox.min.X) + 1.2
+    max_bound_x = float(obbox.max.X) - 1.2
+    min_bound_y = float(obbox.min.Y) + 1.2
+    max_bound_y = float(obbox.max.Y) - 1.2
     for comp in dut_ir.components:
         if comp.bbox_mm is None:
             continue
         bx0, by0, bx1, by1 = comp.bbox_mm
         ccx, ccy = (bx0 + bx1) * 0.5, (by0 + by1) * 0.5
         cw, ch = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
-        if comp.keepout_action == "top_cutout":
+        if (
+            style != "open_frame"
+            and comp.keepout_action == "top_cutout"
+            and comp.side == "top"
+            and comp.designator not in port_des
+            and (params.header_top_cutouts or comp.semantic_role != "header")
+        ):
+            cx0 = max(min_bound_x, bx0 - header_margin)
+            cy0 = max(min_bound_y, by0 - header_margin)
+            cx1 = min(max_bound_x, bx1 + header_margin)
+            cy1 = min(max_bound_y, by1 + header_margin)
+            cut_w = max(1.5, cx1 - cx0)
+            cut_h = max(1.5, cy1 - cy0)
+            cut_cx = (cx0 + cx1) * 0.5
+            cut_cy = (cy0 + cy1) * 0.5
+            cut_r = min(0.8, cut_w * 0.25, cut_h * 0.25)
             try:
-                top_part = top_part - _extrude_rect(
-                    ccx, ccy, cw + 1.0, ch + 1.0, z_ceil - 0.5, max(z_top, z_top_eff) + 6.0
+                top_part = top_part - _extrude_rect_rounded(
+                    cut_cx, cut_cy, cut_w, cut_h, cut_r, z_ceil - 0.5, max(z_top, z_top_eff) + 8.0
+                )
+                header_cutouts.append(
+                    {
+                        "designator": comp.designator,
+                        "footprint": comp.footprint,
+                        "x_mm": round(cut_cx, 2),
+                        "y_mm": round(cut_cy, 2),
+                        "width_mm": round(cut_w, 2),
+                        "height_mm": round(cut_h, 2),
+                    }
                 )
             except Exception:
                 pass
@@ -1151,6 +1233,7 @@ def build_parametric_form_shell(
         print_plate_3mf=plate_info["path"],
         print_profile_meta=p_settings,
         overmold_ports=overmold_ports,
+        header_cutouts=header_cutouts,
     )
 
 
@@ -1234,11 +1317,20 @@ def _render_meshes_into_box(
     yaw_deg: float,
     pitch_deg: float,
     max_tris_per_mesh: int = 35000,
+    stage_bg: tuple[int, int, int] = (247, 249, 252),
+    card_bg: tuple[int, int, int] = (255, 255, 255),
+    border_col: tuple[int, int, int] = (212, 220, 230),
 ) -> None:
-    """Painter 算法多三角网格着色渲染（支持背面剔除与 Lambert 光照）。"""
+    """Z-buffer 多三角网格着色渲染（Light Studio CAD 卡片容器 + 背面剔除 + Lambert 光照）。"""
     x0, y0, x1, y1 = box
-    bw, bh = x1 - x0, y1 - y0
-    draw.rounded_rectangle([x0, y0 + 28, x1, y1], radius=10, fill=(13, 21, 38), outline=(40, 53, 72), width=1)
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=10, fill=card_bg, outline=border_col, width=1)
+    sx0, sy0, sx1, sy1 = x0 + 10, y0 + 38, x1 - 10, y1 - 10
+    draw.rounded_rectangle([sx0, sy0, sx1, sy1], radius=7, fill=stage_bg, outline=(228, 234, 242), width=1)
+
+    rx0, ry0, rx1, ry1 = sx0 + 1, sy0 + 1, sx1 - 1, sy1 - 1
+    sbw, sbh = rx1 - rx0, ry1 - ry0
+    if sbw <= 4 or sbh <= 4:
+        return
 
     yaw = math.radians(yaw_deg)
     pitch = math.radians(pitch_deg)
@@ -1257,8 +1349,10 @@ def _render_meshes_into_box(
 
     # 先求整体居中与自适应缩放
     all_pts = []
-    prepared: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    prepared: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     for mesh, rgb, offset in mesh_specs:
+        if mesh is None or mesh.is_empty or len(mesh.faces) == 0:
+            continue
         m = mesh.copy()
         m.apply_translation(offset)
         faces = m.faces
@@ -1282,18 +1376,18 @@ def _render_meshes_into_box(
     stacked = np.vstack(all_pts)
     center = (stacked.min(axis=0) + stacked.max(axis=0)) * 0.5
     r_all = rot(stacked - center)
-    ux = max(1.0, float(r_all[:, 0].max() - r_all[:, 0].min()))
-    uz = max(1.0, float(r_all[:, 2].max() - r_all[:, 2].min()))
-    scale = min((bw * 0.80) / ux, ((bh - 40) * 0.80) / uz)
+    ux_span = max(1.0, float(r_all[:, 0].max() - r_all[:, 0].min()))
+    uz_span = max(1.0, float(r_all[:, 2].max() - r_all[:, 2].min()))
+    scale = min((sbw * 0.82) / ux_span, (sbh * 0.82) / uz_span)
 
-    cx_px = (x0 + x1) * 0.5
-    cy_px = (y0 + 28 + y1) * 0.5
+    cx_px = (rx0 + rx1) * 0.5
+    cy_px = (ry0 + ry1) * 0.5
     light = np.array([-0.38, -0.58, 0.72], dtype=np.float64)
     light /= np.linalg.norm(light)
 
     # 使用纯 NumPy 逐像素 Z-buffer 渲染，消除画家算法导致的三角面穿插伪影
-    cbuf = np.array(img.crop((x0, y0, x1, y1)), dtype=np.uint8)
-    zbuf = np.full((bh, bw), np.inf, dtype=np.float32)
+    cbuf = np.array(img.crop((rx0, ry0, rx1, ry1)), dtype=np.uint8)
+    zbuf = np.full((sbh, sbw), np.inf, dtype=np.float32)
 
     for tris, normals, base_rgb in prepared:
         flat = rot(tris.reshape(-1, 3) - center).reshape(-1, 3, 3)
@@ -1305,10 +1399,10 @@ def _render_meshes_into_box(
         flat = flat[vis_mask]
         rn = rn[vis_mask]
         ndotl = np.clip(np.abs(rn @ light), 0.15, 1.0)
-        amb = 0.34 + 0.66 * ndotl
+        amb = 0.40 + 0.60 * ndotl
 
-        ux = (cx_px - x0) + flat[:, :, 0] * scale
-        vy = (cy_px - y0) - flat[:, :, 2] * scale
+        ux = (cx_px - rx0) + flat[:, :, 0] * scale
+        vy = (cy_px - ry0) - flat[:, :, 2] * scale
         depths = flat[:, :, 1].astype(np.float32)
 
         cols = np.clip(
@@ -1324,9 +1418,9 @@ def _render_meshes_into_box(
             if abs(area) < 1e-6:
                 continue
             ix0 = max(0, int(math.floor(min(x_a, x_b, x_c))))
-            ix1 = min(bw, int(math.ceil(max(x_a, x_b, x_c))) + 1)
+            ix1 = min(sbw, int(math.ceil(max(x_a, x_b, x_c))) + 1)
             iy0 = max(0, int(math.floor(min(y_a, y_b, y_c))))
-            iy1 = min(bh, int(math.ceil(max(y_a, y_b, y_c))) + 1)
+            iy1 = min(sbh, int(math.ceil(max(y_a, y_b, y_c))) + 1)
             if ix0 >= ix1 or iy0 >= iy1:
                 continue
 
@@ -1348,7 +1442,7 @@ def _render_meshes_into_box(
                 z_sub[hit] = z_pix[hit]
                 cbuf[iy0:iy1, ix0:ix1][hit] = cols[i]
 
-    img.paste(Image.fromarray(cbuf), (x0, y0))
+    img.paste(Image.fromarray(cbuf), (rx0, ry0))
 
 
 def render_form_preview_png(
@@ -1356,113 +1450,246 @@ def render_form_preview_png(
     result: FormShellResult,
     out_png: str | Path,
 ) -> str:
-    """渲染 2x2 着色 3D 工程预览图（合盖视图 / 爆炸装配视图 / 模具或俯视图 / 门禁摘要）。"""
-    w, h = 1400, 960
-    img = Image.new("RGB", (w, h), (11, 17, 32))
+    """渲染 2x2 着色 3D 工程预览图（Light Studio CAD 统一视觉主题）。"""
+    # Unified Light Studio CAD palette
+    bg_canvas = (243, 245, 248)
+    card_bg = (255, 255, 255)
+    border_col = (212, 220, 230)
+    hairline = (236, 240, 246)
+    brand_blue = (29, 108, 224)
+    text_pri = (24, 34, 48)
+    text_sec = (78, 93, 114)
+    text_mut = (100, 116, 139)
+
+    col_bot = (71, 85, 105)     # 底壳 Deep Slate
+    col_top = (75, 131, 214)    # 上壳/护框 Studio Steel-Blue
+    col_pcb = (22, 163, 74)     # PCB Solder-Mask Emerald
+    col_cmp = (120, 113, 108)   # 普通器件 Matte Ceramic Graphite
+    col_hi = (234, 138, 28)     # 接口/排座/LED Signal Amber
+
+    style_zh_map = {
+        "robot": "机器人外壳",
+        "open_frame": "开发板开放护框",
+        "custom": "自由定制外壳",
+        "handheld": "掌机外壳",
+        "puck": "圆饼外壳",
+    }
+    style_zh = style_zh_map.get(result.style_or_mesh, result.style_or_mesh)
+    is_open_frame = result.style_or_mesh == "open_frame"
+
+    w, h = 1440, 960
+    img = Image.new("RGB", (w, h), bg_canvas)
     draw = ImageDraw.Draw(img)
-    f_title, f_body, f_mono, f_sm = _load_fonts()
+    f_header, f_title, f_body, f_mono, f_sm = _load_fonts()
 
-    draw.line([(w // 2, 0), (w // 2, h)], fill=(40, 53, 72), width=2)
-    draw.line([(0, h // 2), (w, h // 2)], fill=(40, 53, 72), width=2)
+    # Compute verification summary upfront for header pill and Panel 4
+    vchecks = (result.verification or {}).get("checks", [])
+    n_pass = sum(1 for c in vchecks if c.get("passed"))
+    n_warn = sum(1 for c in vchecks if not c.get("passed") and c.get("severity") == "warning")
+    n_err = sum(1 for c in vchecks if not c.get("passed") and c.get("severity") != "warning")
 
+    # Top Header Bar (0, 0, w, 60)
+    draw.rectangle([0, 0, w, 60], fill=card_bg)
+    draw.line([(0, 60), (w, 60)], fill=border_col, width=1)
+    draw.rectangle([0, 0, 5, 60], fill=brand_blue)
+
+    title_txt = "JigCraft 工程装配预览"
+    draw.text((22, 17), title_txt, fill=text_pri, font=f_header)
+    tw_main = draw.textlength(title_txt, font=f_header)
+    sub_txt = f"·  {dut_ir.project_name} ({dut_ir.outline.width_mm:.1f} × {dut_ir.outline.height_mm:.1f} mm)  ·  {style_zh}"
+    draw.text((22 + tw_main + 12, 20), _fit_text(draw, sub_txt, f_body, 560), fill=text_sec, font=f_body)
+
+    # Right side: status pill + 4 color legend swatches
+    if result.ok:
+        pill_bg, pill_bd, pill_fg = (233, 247, 238), (167, 221, 185), (21, 128, 61)
+        pill_txt = f"PASS · {n_pass}/{len(vchecks)}" if vchecks else "PASS"
+    else:
+        pill_bg, pill_bd, pill_fg = (253, 236, 236), (242, 183, 183), (200, 30, 30)
+        pill_txt = f"FAIL · {n_err} 错误" if n_err else "FAIL"
+    pw = int(draw.textlength(pill_txt, font=f_sm)) + 24
+    px1 = w - 20
+    px0 = px1 - pw
+    draw.rounded_rectangle([px0, 16, px1, 44], radius=14, fill=pill_bg, outline=pill_bd, width=1)
+    draw.text((px0 + 12, 22), pill_txt, fill=pill_fg, font=f_sm)
+
+    swatches = [
+        (col_bot, "底壳"),
+        (col_top, "护框" if is_open_frame else "上壳"),
+        (col_pcb, "PCB"),
+        (col_hi, "接口/排座"),
+    ]
+    sx_cur = px0 - 20
+    for sc, sl in reversed(swatches):
+        lw = int(draw.textlength(sl, font=f_sm))
+        lx = sx_cur - lw
+        draw.text((lx, 22), sl, fill=text_sec, font=f_sm)
+        draw.rounded_rectangle([lx - 18, 24, lx - 6, 36], radius=3, fill=sc, outline=(180, 190, 204), width=1)
+        sx_cur = lx - 32
+
+    # Load meshes & separate regular vs highlighted interface components
     bot_mesh = trimesh.load(result.bottom_shell_stl, force="mesh")
     top_mesh = trimesh.load(result.top_shell_stl, force="mesh")
     pcb_mesh = _build_dut_pcb_mesh(dut_ir)
     pcb_t = float(dut_ir.outline.thickness_mm)
-    comp_meshes = [
-        _build_component_mesh(c.bbox_mm, c.side, pcb_t, c.height_mm)
-        for c in dut_ir.components
-        if c.bbox_mm is not None
-    ]
-    comp_combined = trimesh.util.concatenate(comp_meshes) if comp_meshes else None
 
-    # Panel 1: 装配态 3/4 等轴测视图
-    p1 = (16, 12, w // 2 - 16, h // 2 - 12)
-    draw.text((p1[0] + 6, p1[1]), f"1. Assembled Shell ({result.mode}: {result.style_or_mesh})", fill=(56, 189, 248), font=f_title)
+    hi_designators: set[str] = (
+        {p.designator for p in result.ports}
+        | {l.designator for l in result.leds}
+        | {str(h.get("designator", "")) for h in result.header_cutouts}
+        | {c.designator for c in dut_ir.components if getattr(c, "keepout_action", "") == "top_cutout"}
+    )
+    comp_std_meshes = []
+    comp_hi_meshes = []
+    for c in dut_ir.components:
+        if c.bbox_mm is None:
+            continue
+        cm = _build_component_mesh(c.bbox_mm, c.side, pcb_t, c.height_mm)
+        if c.designator in hi_designators:
+            comp_hi_meshes.append(cm)
+        else:
+            comp_std_meshes.append(cm)
+    comp_std_combined = trimesh.util.concatenate(comp_std_meshes) if comp_std_meshes else None
+    comp_hi_combined = trimesh.util.concatenate(comp_hi_meshes) if comp_hi_meshes else None
+
+    def _assemble_specs(
+        bot_off: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        pcb_off: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        top_off: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> list[tuple[trimesh.Trimesh, tuple[int, int, int], tuple[float, float, float]]]:
+        specs: list[tuple[trimesh.Trimesh, tuple[int, int, int], tuple[float, float, float]]] = [
+            (bot_mesh, col_bot, bot_off),
+            (pcb_mesh, col_pcb, pcb_off),
+        ]
+        if comp_std_combined is not None:
+            specs.append((comp_std_combined, col_cmp, pcb_off))
+        if comp_hi_combined is not None:
+            specs.append((comp_hi_combined, col_hi, pcb_off))
+        specs.append((top_mesh, col_top, top_off))
+        return specs
+
+    # 2x2 Card Grid geometry
+    margin = 16
+    gap = 14
+    top_y = 74
+    cw = (w - 2 * margin - gap) // 2
+    ch = (h - top_y - margin - gap) // 2
+
+    p1 = (margin, top_y, margin + cw, top_y + ch)
+    p2 = (margin + cw + gap, top_y, w - margin, top_y + ch)
+    p3 = (margin, top_y + ch + gap, margin + cw, h - margin)
+    p4 = (margin + cw + gap, top_y + ch + gap, w - margin, h - margin)
+
+    # Panel 1: 整机装配视图
+    _render_meshes_into_box(img, draw, p1, _assemble_specs(), yaw_deg=35.0, pitch_deg=32.0)
+    draw.text((p1[0] + 14, p1[1] + 10), "1. 整机装配视图", fill=text_pri, font=f_title)
+
+    # Panel 2: 分层爆炸视图 (unified colors)
     _render_meshes_into_box(
         img,
         draw,
-        p1,
-        [(bot_mesh, (56, 189, 248), (0.0, 0.0, 0.0)), (top_mesh, (203, 213, 225), (0.0, 0.0, 0.0))],
-        yaw_deg=35.0,
-        pitch_deg=32.0,
+        p2,
+        _assemble_specs(bot_off=(0.0, 0.0, -14.0), pcb_off=(0.0, 0.0, 0.0), top_off=(0.0, 0.0, 16.0)),
+        yaw_deg=38.0,
+        pitch_deg=26.0,
     )
+    draw.text((p2[0] + 14, p2[1] + 10), "2. 分层爆炸视图", fill=text_pri, font=f_title)
 
-    # Panel 2: 爆炸视图（下壳 + DUT PCB & 器件 + 上壳）
-    p2 = (w // 2 + 16, 12, w - 16, h // 2 - 12)
-    draw.text((p2[0] + 6, p2[1]), "2. Exploded Fit View (Bottom + DUT PCB + Top)", fill=(52, 211, 153), font=f_title)
-    explode_specs: list[tuple[trimesh.Trimesh, tuple[int, int, int], tuple[float, float, float]]] = [
-        (bot_mesh, (56, 189, 248), (0.0, 0.0, -14.0)),
-        (pcb_mesh, (16, 185, 129), (0.0, 0.0, 0.0)),
-        (top_mesh, (245, 158, 11), (0.0, 0.0, 16.0)),
-    ]
-    if comp_combined is not None:
-        explode_specs.append((comp_combined, (251, 146, 60), (0.0, 0.0, 0.0)))
-    _render_meshes_into_box(img, draw, p2, explode_specs, yaw_deg=38.0, pitch_deg=26.0)
-
-    # Panel 3: 翻模模具开模视图 或 顶面特征俯视图
-    p3 = (16, h // 2 + 12, w // 2 - 16, h - 12)
+    # Panel 3: 上下文自适应（翻模分型 / 开放护框侧视露高 / 闭合外壳顶面开窗俯视）
     if result.mold is not None:
-        draw.text((p3[0] + 6, p3[1]), f"3. Two-Part Mold Split ({result.mold.target}, Sprue + Vents + Keys)", fill=(192, 132, 252), font=f_title)
         mb_mesh = trimesh.load(result.mold.mold_bottom_stl, force="mesh")
         mt_mesh = trimesh.load(result.mold.mold_top_stl, force="mesh")
         _render_meshes_into_box(
             img,
             draw,
             p3,
-            [(mb_mesh, (99, 102, 241), (0.0, 0.0, -6.0)), (mt_mesh, (232, 121, 249), (0.0, 0.0, 12.0))],
+            [(mb_mesh, col_bot, (0.0, 0.0, -6.0)), (mt_mesh, col_top, (0.0, 0.0, 12.0))],
             yaw_deg=35.0,
             pitch_deg=30.0,
         )
+        draw.text((p3[0] + 14, p3[1] + 10), "3. 两片式翻模分型视图", fill=text_pri, font=f_title)
+    elif is_open_frame:
+        _render_meshes_into_box(img, draw, p3, _assemble_specs(), yaw_deg=16.0, pitch_deg=11.0)
+        draw.text((p3[0] + 14, p3[1] + 10), "3. 侧视端口与排座露高视图", fill=text_pri, font=f_title)
     else:
-        draw.text((p3[0] + 6, p3[1]), "3. Top Orthographic Detail (Visor / LEDs / Cutouts)", fill=(192, 132, 252), font=f_title)
-        _render_meshes_into_box(
-            img,
-            draw,
-            p3,
-            [(bot_mesh, (56, 189, 248), (0.0, 0.0, 0.0)), (top_mesh, (226, 232, 240), (0.0, 0.0, 0.0))],
-            yaw_deg=0.0,
-            pitch_deg=86.0,
-        )
+        _render_meshes_into_box(img, draw, p3, _assemble_specs(), yaw_deg=0.0, pitch_deg=88.0)
+        draw.text((p3[0] + 14, p3[1] + 10), "3. 顶面开窗对位俯视图", fill=text_pri, font=f_title)
 
-    # Panel 4: 工程验收门禁与参数摘要
-    p4 = (w // 2 + 16, h // 2 + 12, w - 16, h - 12)
-    draw.text((p4[0] + 6, p4[1]), "4. Form & Mold Gate Verification", fill=(248, 250, 252), font=f_title)
-    draw.rounded_rectangle([p4[0], p4[1] + 28, p4[2], p4[3]], radius=10, fill=(17, 24, 39), outline=(40, 53, 72), width=1)
+    # Panel 4: 工程门禁与结构摘要 (2-column hairline key-value table)
+    draw.rounded_rectangle([p4[0], p4[1], p4[2], p4[3]], radius=10, fill=card_bg, outline=border_col, width=1)
+    draw.text((p4[0] + 14, p4[1] + 10), "4. 工程门禁与结构摘要", fill=text_pri, font=f_title)
+    draw.line([(p4[0] + 12, p4[1] + 38), (p4[2] - 12, p4[1] + 38)], fill=border_col, width=1)
 
-    lx = p4[0] + 24
-    ly = p4[1] + 48
-    step_y = 28
-    status_col = (16, 185, 129) if result.ok else (239, 68, 68)
-    lines: list[tuple[str, tuple[int, int, int]]] = [
-        (f"GATE STATUS    : {'PASS' if result.ok else 'FAIL'}", status_col),
-        (f"PROJECT        : {dut_ir.project_name} ({dut_ir.outline.width_mm:.1f} x {dut_ir.outline.height_mm:.1f} mm)", (241, 245, 249)),
-        (f"MODE / STYLE   : {result.mode} / {result.style_or_mesh} (scale={result.scale_factor:.3f}x)", (241, 245, 249)),
-        (f"OUTER EXTENTS  : {result.outer_extents_mm[0]:.1f} x {result.outer_extents_mm[1]:.1f} x {result.outer_extents_mm[2]:.1f} mm", (241, 245, 249)),
-        (f"PARTING Z      : {result.parting_z_mm:.2f} mm | PINS/HOLES: {len(result.alignment_pins_mm)}", (148, 163, 184)),
-        (f"INTERFERENCE   : {result.total_interference_volume_mm3:.4f} mm3 (target = 0.0000)", (16, 185, 129) if result.total_interference_volume_mm3 == 0.0 else (239, 68, 68)),
-        (f"PORT OPENINGS  : {', '.join(f'{p.designator}({p.edge})' for p in result.ports) or 'None'}", (56, 189, 248)),
-        (f"LED WINDOWS    : {', '.join(l.designator for l in result.leds) or 'None'}", (245, 158, 11)),
+    ok_fg = (21, 128, 61)
+    err_fg = (200, 30, 30)
+    warn_fg = (180, 83, 9)
+
+    ports_str = "、".join(f"{p.designator}({p.edge})" for p in result.ports) or "无"
+    headers_str = (
+        "全顶开放 (排针/排母免遮挡)"
+        if is_open_frame
+        else ("、".join(str(hc.get("designator", "")) for hc in result.header_cutouts if hc.get("designator")) or "无")
+    )
+    leds_str = (
+        "开放护框免开孔"
+        if is_open_frame
+        else ("、".join(l.designator for l in result.leds) or "无")
+    )
+
+    gate_summary = (
+        f"PASS · {n_pass}/{len(vchecks)} 项通过 ({n_warn} 告警)"
+        if (result.ok and vchecks)
+        else ("PASS" if result.ok else f"FAIL · {n_err} 项错误 ({n_warn} 告警)")
+    )
+    rows: list[tuple[str, str, tuple[int, int, int]]] = [
+        ("门禁结论", gate_summary, ok_fg if result.ok else (err_fg if n_err else warn_fg)),
+        ("外观模式", f"{result.mode} / {result.style_or_mesh} (缩放 {result.scale_factor:.3f}×)", text_pri),
+        ("外形尺寸", f"{result.outer_extents_mm[0]:.1f} × {result.outer_extents_mm[1]:.1f} × {result.outer_extents_mm[2]:.1f} mm", text_pri),
+        ("分型与定位", f"Z = {result.parting_z_mm:.2f} mm · 定位特征 {len(result.alignment_pins_mm)} 处", text_pri),
+        ("3D 干涉体积", f"{result.total_interference_volume_mm3:.4f} mm³ (目标 = 0.0000)", ok_fg if result.total_interference_volume_mm3 == 0.0 else err_fg),
+        ("侧边接口开孔", ports_str, brand_blue if result.ports else text_mut),
+        ("顶面排座开窗", headers_str, (109, 40, 217) if (is_open_frame or result.header_cutouts) else text_mut),
+        ("LED 导光窗", leds_str, (180, 83, 9) if (not is_open_frame and result.leds) else text_mut),
     ]
     for pq in result.parts:
-        lines.append(
-            (f"MESH [{pq.name:12s}] : watertight={pq.is_watertight}, vol={pq.volume_mm3:.1f} mm3, tris={pq.triangle_count}", (203, 213, 225))
+        if pq.name == "bottom_shell":
+            lbl = "底壳网格"
+        elif pq.name == "top_shell":
+            lbl = "护框网格" if is_open_frame else "上壳网格"
+        else:
+            lbl = pq.name
+        rows.append(
+            (
+                lbl,
+                f"水密={'是' if pq.is_watertight else '否'} · {pq.volume_mm3:,.1f} mm³ · {pq.triangle_count:,} tris",
+                text_sec if pq.is_watertight else err_fg,
+            )
         )
     if result.mold is not None:
-        lines.append(
-            (f"MOLD [{result.mold.target:6s}]      : bot_wt={result.mold.mold_bottom_watertight}, top_wt={result.mold.mold_top_watertight}, keys={len(result.mold.registration_keys_mm)}, vents={len(result.mold.vent_xys_mm)}", (192, 132, 252))
+        m_ok = result.mold.mold_bottom_watertight and result.mold.mold_top_watertight
+        rows.append(
+            (
+                "翻模模具",
+                f"目标={result.mold.target} · 下模水密={'是' if result.mold.mold_bottom_watertight else '否'} · 上模水密={'是' if result.mold.mold_top_watertight else '否'} · 定位键 {len(result.mold.registration_keys_mm)}",
+                ok_fg if m_ok else err_fg,
+            )
         )
 
-    if result.verification:
-        vchecks = result.verification.get("checks", [])
-        n_pass = sum(1 for c in vchecks if c.get("passed"))
-        n_warn = sum(1 for c in vchecks if not c.get("passed") and c.get("severity") == "warning")
-        n_err = sum(1 for c in vchecks if not c.get("passed") and c.get("severity") != "warning")
-        vcol = (16, 185, 129) if n_err == 0 else (239, 68, 68)
-        lines.append((f"INDEP VERIFY   : {n_pass}/{len(vchecks)} PASS ({n_warn} warn, {n_err} err)", vcol))
-
-    for idx, (txt, col) in enumerate(lines):
-        draw.text((lx, ly + idx * step_y), txt, fill=col, font=f_mono if idx < 8 else f_sm)
+    avail_h = (p4[3] - 12) - (p4[1] + 44)
+    row_h = min(33, max(24, avail_h // max(1, len(rows))))
+    key_x = p4[0] + 18
+    val_x = p4[0] + 148
+    val_max_w = (p4[2] - 18) - val_x
+    ry = p4[1] + 44
+    for idx, (k_txt, v_txt, v_col) in enumerate(rows):
+        if ry + row_h > p4[3] - 6:
+            break
+        ty = ry + (row_h - 16) // 2
+        draw.text((key_x, ty), k_txt, fill=text_sec, font=f_body)
+        use_font = f_mono if k_txt == "外形尺寸" else f_body
+        draw.text((val_x, ty), _fit_text(draw, v_txt, use_font, val_max_w), fill=v_col, font=use_font)
+        if idx < len(rows) - 1:
+            draw.line([(p4[0] + 14, ry + row_h), (p4[2] - 14, ry + row_h)], fill=hairline, width=1)
+        ry += row_h
 
     out_path = Path(out_png)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1602,32 +1829,65 @@ def generate_form_enclosure(
         and report.passed
     )
 
-    _tick("render", 85, "正在渲染预览图、装配爆炸图与机械 BOM…")
-    preview_path = render_form_preview_png(dut_ir, res, out_dir / "form_preview.png")
-    res.preview_png = preview_path
+    if p.render_preview_png:
+        _tick("render", 85, "正在渲染预览图、装配爆炸图与机械 BOM…")
+        res.preview_png = render_form_preview_png(dut_ir, res, out_dir / "form_preview.png")
+    else:
+        _tick("render", 85, "正在生成机械 BOM 与 3D 交付件…")
+        res.preview_png = None
 
-    # v0.8.0: 始终输出装配爆炸图与机械结构 BOM（Markdown + SA-04 公式中和 CSV）
+    # v0.8.0: 按需输出装配爆炸图，始终输出机械结构 BOM（Markdown + SA-04 公式中和 CSV）
     try:
-        from jigcraft.cad.interference import _build_dut_pcb_mesh
-        from jigcraft.cad.shell_features import generate_mechanical_bom, render_exploded_view_png
+        from jigcraft.cad.shell_features import generate_mechanical_bom
 
         bm_e = trimesh.load(res.bottom_shell_stl, force="mesh")
         tm_e = trimesh.load(res.top_shell_stl, force="mesh")
-        pcb_e = _build_dut_pcb_mesh(dut_ir)
-        exp_parts: list[tuple[str, trimesh.Trimesh, tuple[int, int, int], float]] = [
-            ("底壳 (Bottom)", bm_e, (71, 85, 105), -25.0),
-            ("PCB (DUT)", pcb_e, (16, 185, 129), 0.0),
-            ("顶盖 (Top)", tm_e, (59, 130, 246), 25.0),
-        ]
         bom_parts: list[tuple[str, trimesh.Trimesh]] = [
             ("bottom_shell", bm_e),
             ("top_shell", tm_e),
         ]
+        door_e = None
         if res.battery_door_stl and Path(res.battery_door_stl).exists():
             door_e = trimesh.load(res.battery_door_stl, force="mesh")
-            exp_parts.append(("电池仓盖", door_e, (245, 158, 11), -45.0))
             bom_parts.append(("battery_door", door_e))
-        res.exploded_view_png = render_exploded_view_png(exp_parts, out_dir / "exploded_view.png")
+
+        if p.render_exploded_png:
+            from jigcraft.cad.interference import _build_dut_pcb_mesh
+            from jigcraft.cad.shell_features import render_exploded_view_png
+
+            pcb_e = _build_dut_pcb_mesh(dut_ir)
+            pcb_t_e = float(dut_ir.outline.thickness_mm)
+            hi_des_e: set[str] = (
+                {pt.designator for pt in res.ports}
+                | {ld.designator for ld in res.leds}
+                | {str(hc.get("designator", "")) for hc in res.header_cutouts}
+                | {c.designator for c in dut_ir.components if getattr(c, "keepout_action", "") == "top_cutout"}
+            )
+            comp_std_e = [
+                _build_component_mesh(c.bbox_mm, c.side, pcb_t_e, c.height_mm)
+                for c in dut_ir.components
+                if c.bbox_mm is not None and c.designator not in hi_des_e
+            ]
+            comp_hi_e = [
+                _build_component_mesh(c.bbox_mm, c.side, pcb_t_e, c.height_mm)
+                for c in dut_ir.components
+                if c.bbox_mm is not None and c.designator in hi_des_e
+            ]
+            exp_parts: list[tuple[str, trimesh.Trimesh, tuple[int, int, int], float]] = [
+                ("底壳 (Bottom)", bm_e, (71, 85, 105), -25.0),
+                ("PCB (DUT)", pcb_e, (22, 163, 74), 0.0),
+            ]
+            if comp_std_e:
+                exp_parts.append(("器件 (Std)", trimesh.util.concatenate(comp_std_e), (120, 113, 108), 0.0))
+            if comp_hi_e:
+                exp_parts.append(("接口/排座", trimesh.util.concatenate(comp_hi_e), (234, 138, 28), 0.0))
+            exp_parts.append(("护框 (Frame)" if res.style_or_mesh == "open_frame" else "顶盖 (Top)", tm_e, (75, 131, 214), 25.0))
+            if door_e is not None:
+                exp_parts.append(("电池仓盖", door_e, (234, 138, 28), -45.0))
+            res.exploded_view_png = render_exploded_view_png(exp_parts, out_dir / "exploded_view.png")
+        else:
+            res.exploded_view_png = None
+
         md_p, csv_p, bom_rows = generate_mechanical_bom(
             dut_ir, p.fastener_type, res.feature_meta, bom_parts, out_dir
         )

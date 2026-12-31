@@ -90,6 +90,7 @@ class MultiBoardShellParams(BaseModel):
     oring_seal_groove: bool = False
     safety_margin_mm: float = Field(default=1.0, ge=0.2, le=10.0)
     auto_fix_standoff: bool = False
+    render_static_pngs: bool = True
     print_profile: Literal["custom", "fdm_04", "jlc_sla", "sls_nylon"] = "custom"
 
 
@@ -111,8 +112,8 @@ class MultiBoardShellResult(BaseModel):
     board_stl_paths: dict[str, str] = Field(default_factory=dict)
     board_glb_paths: dict[str, str] = Field(default_factory=dict)
     board_real_3d_flags: dict[str, bool] = Field(default_factory=dict)
-    preview_png: str
-    exploded_view_png: str
+    preview_png: str | None = None
+    exploded_view_png: str | None = None
     mechanical_bom_md: str
     mechanical_bom_csv: str
     mechanical_bom_rows: list[dict[str, Any]] = Field(default_factory=list)
@@ -1506,30 +1507,32 @@ def generate_multiboard_enclosure(
     )
     trimesh.util.concatenate([bot_mesh, top_mesh]).export(str(asm_stl))
 
-    # 渲染多板分层爆炸图（下壳 -> 各层 PCB -> 上壳）
-    explode_parts: list[tuple[str, trimesh.Trimesh, tuple[int, int, int], float]] = [
-        ("bottom_shell", bot_mesh, (100, 116, 139), -18.0)
-    ]
-    step_z = 16.0
-    for idx, (bid, bmesh, col) in enumerate(board_visual_entries):
-        explode_parts.append((bid, bmesh, col, idx * step_z))
-    explode_parts.append(("top_shell", top_mesh, (148, 163, 184), len(board_visual_entries) * step_z + 14.0))
+    exploded_png: str | None = None
+    preview_png: str | None = None
+    if p.render_static_pngs:
+        explode_parts: list[tuple[str, trimesh.Trimesh, tuple[int, int, int], float]] = [
+            ("bottom_shell", bot_mesh, (100, 116, 139), -18.0)
+        ]
+        step_z = 16.0
+        for idx, (bid, bmesh, col) in enumerate(board_visual_entries):
+            explode_parts.append((bid, bmesh, col, idx * step_z))
+        explode_parts.append(("top_shell", top_mesh, (148, 163, 184), len(board_visual_entries) * step_z + 14.0))
 
-    exploded_png = render_exploded_view_png(
-        explode_parts,
-        out_dir / "multiboard_exploded_view.png",
-        title=f"JigCraft 多板装配爆炸图 — {working_assembly.assembly_name} ({len(ordered_boards)} 层)",
-    )
-    preview_png = _render_multiboard_preview_png(
-        working_assembly.assembly_name,
-        p.style,
-        report,
-        bot_mesh,
-        top_mesh,
-        board_visual_entries,
-        total_int_vol,
-        out_dir / "multiboard_preview.png",
-    )
+        exploded_png = render_exploded_view_png(
+            explode_parts,
+            out_dir / "multiboard_exploded_view.png",
+            title=f"JigCraft 多板装配爆炸图 — {working_assembly.assembly_name} ({len(ordered_boards)} 层)",
+        )
+        preview_png = _render_multiboard_preview_png(
+            working_assembly.assembly_name,
+            p.style,
+            report,
+            bot_mesh,
+            top_mesh,
+            board_visual_entries,
+            total_int_vol,
+            out_dir / "multiboard_preview.png",
+        )
     bom_md, bom_csv, bom_rows = _write_multiboard_bom(
         working_assembly.assembly_name,
         report,

@@ -38,16 +38,13 @@ export function bootJigCraftPanel() {
       aiUploadMeshName: '',
       aiUploadImgB64: '',
       aiUploadImgName: '',
-      dxfView: 'cad',
+      dxfView: '3d',
       dxfAssets: { cad: '' },
       dxfViewerBundle: null,
       dxfUploadB64: '',
       dxfUploadName: '',
       dxfApplyArgs: null,
       aiMode: 'mesh',
-      cgAttempts: [],
-      cgSelectedIdx: -1,
-      cgCodeView: 'diff',
       lastOutputDir: '',
       lastCarrierPcbUuid: '',
       lastCarrierStem: '',
@@ -214,12 +211,17 @@ export function bootJigCraftPanel() {
       }, BRIDGE_RECONNECT_INTERVAL_MS);
     }
 
+    let lastBridgeOnline = false;
+    let lastBridgeError = '';
+
     async function checkBridge() {
       const dot = $('bridgeDot');
       const label = $('bridgeLabel');
       const offlineBanner = $('bridgeOfflineBanner');
       try {
         const h = await requestBridge('/health', 'GET');
+        lastBridgeOnline = true;
+        lastBridgeError = '';
         dot.className = 'dot online';
         label.textContent = `桥接在线 v${h.version || '?'}`;
         if (offlineBanner) offlineBanner.hidden = true;
@@ -231,13 +233,34 @@ export function bootJigCraftPanel() {
           }
         } catch {}
         return true;
-      } catch {
+      } catch (err) {
+        lastBridgeOnline = false;
+        lastBridgeError = err && err.message ? err.message : String(err || '连接失败');
         dot.className = 'dot offline';
         label.textContent = '桥接未连接';
         if (offlineBanner) offlineBanner.hidden = false;
         bridgeSeenOffline = true;
         scheduleOfflineHandshakePoll();
         return false;
+      }
+    }
+
+    async function manualReconnectBridge(triggerBtn) {
+      const run = async () => {
+        setStatus(`正在连接本地桥接 (${getBridgeBase()})...`);
+        await refreshTelemetry();
+        if (!lastBridgeOnline) {
+          const now = new Date();
+          const hhmmss = [now.getHours(), now.getMinutes(), now.getSeconds()]
+            .map(n => String(n).padStart(2, '0')).join(':');
+          const reason = lastBridgeError || '无响应';
+          setStatus(`[${hhmmss}] 重连失败（${reason}）。请确认已运行 jigcraft serve 且扩展管理器已勾选「允许外部交互」。`, 'err');
+        }
+      };
+      if (triggerBtn && typeof runWithBusy === 'function') {
+        await runWithBusy(triggerBtn, '重连中...', run);
+      } else {
+        await run();
       }
     }
 
@@ -1360,232 +1383,13 @@ export function bootJigCraftPanel() {
       $('aiEndpointField').hidden = p !== 'hunyuan_http';
     });
 
-    /* v0.7.0 AI Mode Switch & Codegen Self-Healing Workbench */
-    function switchAiMode(mode, syncHeader = true) {
-      state.aiMode = mode === 'codegen' ? 'codegen' : 'mesh';
-      document.querySelectorAll('[data-ai-mode]').forEach(b => {
-        b.setAttribute('aria-pressed', String(b.dataset.aiMode === state.aiMode));
-      });
-      const isCg = state.aiMode === 'codegen';
-      const subKey = isCg ? 'ai-codegen' : 'ai-mesh';
-      $('aiMeshControls').hidden = isCg;
-      $('aiMeshKpis').hidden = isCg;
-      $('aiCodegenControls').hidden = !isCg;
-      $('cgInspector').hidden = !isCg;
-      if (syncHeader && state.activeTab && (state.activeTab === 'ai-mesh' || state.activeTab === 'ai-codegen' || state.activeTab === 'ai')) {
-        state.activeTab = subKey;
-        if (state.groupLastTab) state.groupLastTab.enclosure = subKey;
-        subTabBtns.forEach(sb => {
-          if (sb.dataset.subGroup === 'enclosure') {
-            sb.setAttribute('aria-pressed', String(sb.dataset.subTab === subKey));
-          }
-        });
-      }
-      if (isCg && state.cgAttempts.length > 0 && state.cgSelectedIdx >= 0) {
-        renderCgAttempt(state.cgSelectedIdx);
-      } else if (!isCg) {
-        $('cgClashBadge').hidden = true;
+    /* AI Mode Switch (slimmed: AI Mesh only) */
+    function switchAiMode(_mode, syncHeader = true) {
+      state.aiMode = 'mesh';
+      if (syncHeader && state.activeTab && (state.activeTab === 'ai-mesh' || state.activeTab === 'ai')) {
+        state.activeTab = 'ai-mesh';
       }
     }
-
-    document.querySelectorAll('[data-ai-mode]').forEach(btn => {
-      btn.addEventListener('click', () => switchAiMode(btn.dataset.aiMode));
-    });
-
-    document.querySelectorAll('[data-cg-preset]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        $('cgPrompt').value = btn.dataset.cgPreset || '';
-      });
-    });
-
-    function renderCgCodeBox(att) {
-      const box = $('cgDiffBox');
-      box.innerHTML = '';
-      if (!att) {
-        box.innerHTML = '<div class="diff-line ctx">暂无代码输出。</div>';
-        return;
-      }
-      if (state.cgCodeView === 'diff' && Array.isArray(att.code_diff_lines) && att.code_diff_lines.length > 0) {
-        for (const ln of att.code_diff_lines) {
-          const div = document.createElement('div');
-          div.className = `diff-line ${ln.kind || 'ctx'}`;
-          div.textContent = ln.text || '';
-          box.appendChild(div);
-        }
-        return;
-      }
-      const lines = String(att.code || '').split('\n');
-      for (let i = 0; i < lines.length; i += 1) {
-        const div = document.createElement('div');
-        div.className = 'diff-line ctx';
-        div.textContent = `${String(i + 1).padStart(3, ' ')}  ${lines[i]}`;
-        box.appendChild(div);
-      }
-    }
-
-    function renderCgAttempt(idx) {
-      const att = state.cgAttempts[idx];
-      if (!att) return;
-      state.cgSelectedIdx = idx;
-      document.querySelectorAll('.attempt-pill').forEach((p, i) => {
-        p.setAttribute('aria-pressed', String(i === idx));
-      });
-      const okEl = $('kpiCgOk');
-      okEl.textContent = att.ok ? 'PASS' : (att.stage_failed || 'FAIL').toUpperCase();
-      okEl.className = 'kpi-val ' + (att.ok ? 'ok' : 'err');
-
-      const brepEl = $('kpiCgBrep');
-      brepEl.textContent = `${att.brep_valid ? '有效' : '无效'} / ${att.watertight ? '水密' : '开孔'}`;
-      brepEl.className = 'kpi-val ' + (att.brep_valid && att.watertight ? 'ok' : 'warn');
-
-      const iDelta = att.interference_delta_mm3 != null
-        ? `${att.interference_delta_mm3 > 0 ? '+' : ''}${Number(att.interference_delta_mm3).toFixed(2)} mm³`
-        : '';
-      const iEl = $('kpiCgInterf');
-      iEl.innerHTML = `${Number(att.interference_mm3 || 0).toFixed(2)} mm³`
-        + (iDelta ? `<div class="kpi-sub ${att.interference_delta_mm3 <= 0 ? 'ok' : 'err'}">Δ ${escapeHtml(iDelta)}</div>` : '');
-      iEl.className = 'kpi-val mono ' + (Number(att.interference_mm3 || 0) > 0 ? 'err' : 'ok');
-
-      const vDelta = att.volume_delta_mm3 != null
-        ? `${att.volume_delta_mm3 > 0 ? '+' : ''}${(Number(att.volume_delta_mm3) / 1000).toFixed(2)} cm³`
-        : '';
-      $('kpiCgVol').innerHTML = `${(Number(att.total_volume_mm3 || 0) / 1000).toFixed(2)} cm³`
-        + (vDelta ? `<div class="kpi-sub">Δ ${escapeHtml(vDelta)}</div>` : '');
-
-      $('cgClashBadge').hidden = !att.has_clash_overlay;
-
-      const list = $('cgDiagList');
-      list.innerHTML = '';
-      const clashes = Array.isArray(att.clashes) ? att.clashes : [];
-      const diags = Array.isArray(att.diagnostics) ? att.diagnostics : [];
-      if (clashes.length === 0 && diags.length === 0) {
-        const li = document.createElement('li');
-        li.className = 'issue-item';
-        li.innerHTML = '<div class="issue-main"><span class="badge info">通过</span><span class="issue-text">B-Rep 有效、网格水密且与真实 PCB/器件零干涉。</span></div>';
-        list.appendChild(li);
-      } else if (clashes.length > 0) {
-        for (const c of clashes.slice(0, 8)) {
-          const li = document.createElement('li');
-          li.className = 'issue-item';
-          const main = document.createElement('div');
-          main.className = 'issue-main';
-          const badge = document.createElement('span');
-          badge.className = 'badge error';
-          badge.textContent = '干涉';
-          const txt = document.createElement('span');
-          txt.className = 'issue-text';
-          txt.textContent = `${c.part} × ${c.target_designator}: ${Number(c.volume_mm3 || 0).toFixed(2)} mm³ · ${c.suggestion || ''}`;
-          main.appendChild(badge);
-          main.appendChild(txt);
-          li.appendChild(main);
-          if (c.target_designator && c.target_designator !== 'DUT_PCB') {
-            const loc = document.createElement('span');
-            loc.className = 'issue-loc mono';
-            loc.textContent = '点击定位';
-            loc.addEventListener('click', () => locateDesignator(c.target_designator));
-            li.appendChild(loc);
-          }
-          list.appendChild(li);
-        }
-      } else {
-        for (const d of diags.slice(0, 6)) {
-          const li = document.createElement('li');
-          li.className = 'issue-item';
-          const sev = att.ok ? 'info' : 'error';
-          li.innerHTML = `<div class="issue-main"><span class="badge ${sev}">${att.ok ? '提示' : '拦截'}</span><span class="issue-text">${escapeHtml(d)}</span></div>`;
-          list.appendChild(li);
-        }
-      }
-
-      if (att.code) $('cgCodeEditor').value = att.code;
-      renderCgCodeBox(att);
-
-      state.aiAssets.preview = att.preview_png_b64 ? `data:image/png;base64,${att.preview_png_b64}` : '';
-      state.aiAssets.draft = att.draft_heatmap_b64 ? `data:image/png;base64,${att.draft_heatmap_b64}` : '';
-      state.aiViewerBundle = att.viewer_bundle || null;
-      if (state.aiView === '3d' && state.aiViewerBundle) {
-        mountViewerBundle($('aiStage'), $('btnZoomAi'), state.aiViewerBundle, `第 ${att.attempt_index} 轮 3D 交互预览`, state.aiAssets.preview);
-      } else if (state.aiAssets.preview) {
-        renderStageImage($('aiStage'), $('btnZoomAi'), state.aiAssets[state.aiView] || state.aiAssets.preview, `第 ${att.attempt_index} 轮 4 视图预览`);
-      } else if (state.aiViewerBundle) {
-        mountViewerBundle($('aiStage'), $('btnZoomAi'), state.aiViewerBundle, `第 ${att.attempt_index} 轮 3D 交互预览`, '');
-      }
-    }
-
-    function renderCgTabs(attempts) {
-      const wrap = $('cgAttemptTabs');
-      wrap.innerHTML = '';
-      attempts.forEach((att, idx) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'attempt-pill';
-        btn.setAttribute('aria-pressed', 'false');
-        const label = att.ok
-          ? `第 ${att.attempt_index} 轮 · PASS 0.00mm³`
-          : (att.interference_mm3 > 0
-              ? `第 ${att.attempt_index} 轮 · 干涉 ${Number(att.interference_mm3).toFixed(1)}mm³`
-              : `第 ${att.attempt_index} 轮 · ${(att.stage_failed || 'FAIL').toUpperCase()}`);
-        btn.innerHTML = `<span class="attempt-dot ${att.ok ? 'ok' : 'err'}"></span><span>${escapeHtml(label)}</span>`;
-        btn.addEventListener('click', () => renderCgAttempt(idx));
-        wrap.appendChild(btn);
-      });
-    }
-
-    document.querySelectorAll('[data-cg-code-view]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.cgCodeView = btn.dataset.cgCodeView || 'diff';
-        document.querySelectorAll('[data-cg-code-view]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-        renderCgCodeBox(state.cgAttempts[state.cgSelectedIdx]);
-      });
-    });
-
-    function applyCodegenResult(data) {
-      updateTelemetry(data.board);
-      state.cgAttempts = Array.isArray(data.attempts) ? data.attempts : [];
-      renderCgTabs(state.cgAttempts);
-      if (state.cgAttempts.length > 0) {
-        const lastIdx = state.cgAttempts.length - 1;
-        state.cgCodeView = (state.cgAttempts[lastIdx].code_diff_lines || []).length > 0 ? 'diff' : 'full';
-        document.querySelectorAll('[data-cg-code-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cgCodeView === state.cgCodeView)));
-        renderCgAttempt(lastIdx);
-      }
-      setDeliverables(data.output_dir, data.files);
-      setStatus(
-        `代码沙箱闭环完成: ${data.ok ? 'PASS' : '未通过'}（共 ${state.cgAttempts.length} 轮 · 来源 ${data.source || 'sandbox'}）`,
-        data.ok ? 'ok' : 'err',
-      );
-    }
-
-    async function executeCodegen(mode) {
-      const isDirect = mode === 'code';
-      setStatus(isDirect ? '正在受限沙箱中执行当前 build123d 代码...' : '正在生成 build123d 代码并执行干涉自愈闭环...');
-      setStageLoading($('aiStage'));
-      const snapshot = await collectSnapshot({ include3DObj: 'auto' });
-      const payload = {
-        snapshot,
-        mode,
-        prompt: $('cgPrompt').value,
-        code: isDirect ? $('cgCodeEditor').value : null,
-        graft_outer: $('cgGraftOuter').checked,
-        mold: $('cgMold').checked,
-        simulate_clash: !isDirect && $('cgSimClash').checked,
-        max_attempts: Number($('cgMaxAttempts').value || 3),
-        timeout_sec: Number($('cgTimeout').value || 30),
-        wall_thickness_mm: Number($('cgWall').value || 2.2),
-        fastener_type: $('cgFastener').value,
-        preset: $('cgPreset') ? $('cgPreset').value : '',
-        enable_vision_reflection: $('cgVisionReflect') ? $('cgVisionReflect').checked : false,
-        component_overrides: state.componentOverrides || [],
-      };
-      if (!payload.simulate_clash && typeof runAsyncJob === 'function') {
-        await runAsyncJob('ai_codegen', payload, applyCodegenResult);
-      } else {
-        applyCodegenResult(await requestBridge('/api/ai-codegen', 'POST', payload));
-      }
-    }
-
-    $('btnRunCodegen').addEventListener('click', () => runWithBusy($('btnRunCodegen'), '自愈闭环中...', () => executeCodegen('prompt')));
-    $('btnRunCodeDirect').addEventListener('click', () => runWithBusy($('btnRunCodeDirect'), '沙箱运行中...', () => executeCodegen('code')));
 
     /* Actions */
     async function runWithBusy(btn, busyLabel, fn) {
@@ -1848,6 +1652,8 @@ export function bootJigCraftPanel() {
     /* Custom recipe & drag-drop upload helpers */
     function syncCustomRecipeVisibility() {
       $('customRecipeBox').hidden = $('shellStyle').value !== 'custom';
+      const hdrRow = $('shellHeaderCutoutsRow');
+      if (hdrRow) hdrRow.hidden = $('shellStyle').value === 'open_frame';
       $('recCutoutFields').hidden = !$('recCutoutOn').checked;
     }
     $('shellStyle').addEventListener('change', syncCustomRecipeVisibility);
@@ -1904,7 +1710,7 @@ export function bootJigCraftPanel() {
         $('recCutoutOn').checked = false;
       }
       if (data.fastener_type) $('shellFastener').value = data.fastener_type;
-      if (data.vent_grille === true) $('shellVent').checked = true;
+      if (data.vent_grille === true && $('shellVentMode')) $('shellVentMode').value = 'louver';
       if (data.generate_mold === true) $('shellMold').checked = true;
       syncCustomRecipeVisibility();
       if ($('customRecipeBox')) $('customRecipeBox').open = true;
@@ -1987,18 +1793,15 @@ export function bootJigCraftPanel() {
       updateTelemetry(data.board);
       state.shellAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
       state.shellAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';
+      const draftBtn = document.querySelector('[data-shell-view="draft"]');
+      if (draftBtn) draftBtn.hidden = !state.shellAssets.draft;
       state.shellViewerBundle = data.viewer_bundle || null;
       if (state.shellViewerBundle) {
         state.shellView = '3d';
         document.querySelectorAll('[data-shell-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.shellView === '3d')));
         mountViewerBundle($('shellStage'), $('btnZoomShell'), state.shellViewerBundle, '异形外壳 3D 交互预览', state.shellAssets.preview);
-      } else {
-        renderStageImage(
-          $('shellStage'),
-          $('btnZoomShell'),
-          state.shellAssets[state.shellView] || state.shellAssets.preview,
-          state.shellView === 'draft' ? '拔模角与倒扣热力图' : '外壳与装配 4 视图预览',
-        );
+      } else if (state.shellAssets.draft) {
+        renderStageImage($('shellStage'), $('btnZoomShell'), state.shellAssets.draft, '拔模角与倒扣热力图');
       }
       const okEl = $('kpiShellOk');
       okEl.textContent = data.ok ? 'PASS' : 'FAIL';
@@ -2016,6 +1819,9 @@ export function bootJigCraftPanel() {
       setStageLoading($('shellStage'));
       const snapshot = await collectSnapshot({ include3DObj: 'auto' });
       const style = $('shellStyle').value;
+      const ventMode = $('shellVentMode') ? $('shellVentMode').value : 'off';
+      const ledMode = $('shellLedMode') ? $('shellLedMode').value : 'window';
+      const wantMold = $('shellMold').checked;
       const body = {
         snapshot,
         style,
@@ -2024,18 +1830,23 @@ export function bootJigCraftPanel() {
         clearance_mm: Number($('shellClearance').value || 0.6),
         print_profile: $('shellPrintProfile') ? $('shellPrintProfile').value : 'custom',
         plug_overmold_recess: $('shellPlugOvermold') ? $('shellPlugOvermold').checked : true,
-        vent_grille: $('shellVent').checked,
-        led_windows: $('shellLed').checked,
+        header_top_cutouts: $('shellHeaderCutouts') ? $('shellHeaderCutouts').checked : true,
+        vent_grille: false,
+        vent_grille_pro: ventMode !== 'off',
+        vent_pattern: ventMode === 'hex' ? 'hex' : 'louver',
+        led_windows: ledMode !== 'off',
+        led_light_tubes: ledMode === 'tube',
         auto_parting_z: $('shellAutoParting').checked,
-        mold: $('shellMold').checked,
+        mold: wantMold,
         mold_mode: $('shellMoldMode').value,
         mold_type: $('shellMoldType').value,
-        vent_grille_pro: $('shellVentPro') ? $('shellVentPro').checked : false,
-        vent_pattern: $('shellVentPattern') ? $('shellVentPattern').value : 'louver',
-        led_light_tubes: $('shellLedTubes') ? $('shellLedTubes').checked : false,
         battery_door: $('shellBatteryDoor') ? $('shellBatteryDoor').checked : false,
         oring_seal_groove: $('shellOringGroove') ? $('shellOringGroove').checked : false,
         top_engrave_text: $('recEngrave') ? $('recEngrave').value.trim() : '',
+        draft_analysis: wantMold,
+        render_preview_png: false,
+        render_exploded_png: false,
+        optimize_print_orientation: false,
         component_overrides: state.componentOverrides || [],
       };
       if (style === 'custom') {
@@ -2071,18 +1882,15 @@ export function bootJigCraftPanel() {
       updateTelemetry(data.board);
       state.aiAssets.preview = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
       state.aiAssets.draft = data.draft_heatmap_b64 ? `data:image/png;base64,${data.draft_heatmap_b64}` : '';
+      const draftBtn = document.querySelector('[data-ai-view="draft"]');
+      if (draftBtn) draftBtn.hidden = !state.aiAssets.draft;
       state.aiViewerBundle = data.viewer_bundle || null;
       if (state.aiViewerBundle) {
         state.aiView = '3d';
         document.querySelectorAll('[data-ai-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.aiView === '3d')));
         mountViewerBundle($('aiStage'), $('btnZoomAi'), state.aiViewerBundle, 'AI 3D 塑壳交互预览', state.aiAssets.preview);
-      } else {
-        renderStageImage(
-          $('aiStage'),
-          $('btnZoomAi'),
-          state.aiAssets[state.aiView] || state.aiAssets.preview,
-          state.aiView === 'draft' ? 'AI 3D 塑壳拔模热力图' : 'AI 3D 塑壳 4 视图预览',
-        );
+      } else if (state.aiAssets.draft) {
+        renderStageImage($('aiStage'), $('btnZoomAi'), state.aiAssets.draft, 'AI 3D 塑壳拔模热力图');
       }
       $('kpiAiFaces').textContent = String(data.faces_raw ?? '--');
       const wtEl = $('kpiAiWatertight');
@@ -2111,6 +1919,10 @@ export function bootJigCraftPanel() {
         wall_thickness_mm: Number($('aiWall').value || 2.2),
         auto_repair_mesh: $('aiRepair').checked,
         auto_parting_z: $('aiAutoParting').checked,
+        draft_analysis: false,
+        render_preview_png: false,
+        render_exploded_png: false,
+        optimize_print_orientation: false,
         export_step: $('aiHybridStep').checked,
         export_hybrid_step: $('aiHybridStep').checked,
         component_overrides: state.componentOverrides || [],
@@ -2213,10 +2025,10 @@ export function bootJigCraftPanel() {
       $('btnApplyDxfClone').disabled = !state.dxfApplyArgs;
       state.dxfAssets.cad = data.preview_png_b64 ? `data:image/png;base64,${data.preview_png_b64}` : '';
       state.dxfViewerBundle = data.viewer_bundle || null;
-      if (state.dxfView === '3d' && state.dxfViewerBundle) {
+      if (state.dxfViewerBundle) {
         mountViewerBundle($('dxfStage'), $('btnZoomDxf'), state.dxfViewerBundle, 'DXF 改版 3D 夹具交互预览', state.dxfAssets.cad);
       } else if (state.dxfAssets.cad) {
-        renderStageImage($('dxfStage'), $('btnZoomDxf'), state.dxfAssets.cad, 'DXF 改版 4 视图预览');
+        renderStageImage($('dxfStage'), $('btnZoomDxf'), state.dxfAssets.cad, 'DXF 改版预览');
       }
       setDeliverables(data.output_dir, data.files);
     }
@@ -2312,7 +2124,7 @@ export function bootJigCraftPanel() {
       setStatus(`克隆 PCB 已新建: ${args.pcbName}`, drcOk ? 'ok' : 'err');
     }));
 
-    $('btnCheckBridge').addEventListener('click', refreshTelemetry);
+    $('btnCheckBridge').addEventListener('click', () => manualReconnectBridge($('btnCheckBridge')));
     $('btnRefreshBoard').addEventListener('click', refreshTelemetry);
     $('btnCopyDir').addEventListener('click', () => copyText(state.lastOutputDir, `已复制输出目录: ${state.lastOutputDir}`));
     if ($('btnOpenDir')) {
@@ -2330,7 +2142,7 @@ export function bootJigCraftPanel() {
       $('btnCopyServeCmd').addEventListener('click', () => copyText('jigcraft serve', '已复制启动命令: jigcraft serve'));
     }
     if ($('btnRetryBridge')) {
-      $('btnRetryBridge').addEventListener('click', refreshTelemetry);
+      $('btnRetryBridge').addEventListener('click', () => manualReconnectBridge($('btnRetryBridge')));
     }
     const PROFILE_DEFAULTS = {
       fdm_04: { wall: '2.4', clr: '0.6' },
@@ -2467,9 +2279,6 @@ export function bootJigCraftPanel() {
       applyTheme,
       syncCustomRecipeVisibility,
       switchAiMode,
-      renderCgTabs,
-      renderCgAttempt,
-      renderCgCodeBox,
     });
 
     async function fetchRemoteUiHtml() {
@@ -2715,9 +2524,8 @@ export function bootJigCraftPanel() {
           switchAiMode('mesh');
           applyAiMeshResult(res);
         } else if (kind === 'ai_codegen') {
-          activateTab('ai');
-          switchAiMode('codegen');
-          applyCodegenResult(res);
+          setStatus('该历史任务为旧版 AI 代码任务，已在精简面板中隐藏（可通过 CLI / API 查看）', 'warn');
+          return;
         } else if (kind === 'plan_jig') {
           activateTab('jig');
           applyJigResult(res);
@@ -2740,41 +2548,15 @@ export function bootJigCraftPanel() {
           card.className = 'history-card';
           card.title = j.status === 'completed' ? '点击将此历史任务结果恢复到工作台' : '';
           const thumbHtml = j.has_thumb ? `<img class="history-thumb" src="${getBridgeBase()}/api/jobs/${encodeURIComponent(j.job_id)}/thumb" alt="缩略图" />` : `<div class="history-thumb"></div>`;
-          const resumeBtn = (j.kind === 'ai_codegen' && j.attempts_summary && j.attempts_summary.length > 0)
-            ? `<button type="button" class="btn sm" data-resume-job="${escapeHtml(j.job_id)}" data-resume-att="${j.attempts_summary[j.attempts_summary.length - 1].attempt_index}">从此轮微调</button>`
-            : '';
           card.innerHTML = `
             ${thumbHtml}
             <div style="min-width:0;">
               <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(j.project_name || j.kind)} · ${escapeHtml(j.status)}</div>
               <div style="font-size:11px;opacity:.75;">${escapeHtml(j.kind)} · ${(Number(j.elapsed_ms || 0) / 1000).toFixed(1)}s</div>
-              <div style="display:flex;gap:6px;margin-top:4px;">${resumeBtn}</div>
             </div>
           `;
           if (j.status === 'completed') {
             card.addEventListener('click', () => restoreHistoryJob(j.job_id));
-          }
-          const rBtn = card.querySelector('[data-resume-job]');
-          if (rBtn) {
-            rBtn.addEventListener('click', async (e) => {
-              e.stopPropagation();
-              try {
-                const snap = await collectSnapshot({ include3DObj: 'auto' });
-                if (drawer) drawer.close();
-                if (openHistoryBtn) openHistoryBtn.setAttribute('aria-expanded', 'false');
-                activateTab('ai');
-                switchAiMode('codegen');
-                setStageLoading($('aiStage'));
-                setStatus('正在从历史轮次继续微调...');
-                await runAsyncJob('ai_codegen', {
-                  snapshot: snap,
-                  resume_from_job_id: rBtn.dataset.resumeJob,
-                  resume_attempt_index: Number(rBtn.dataset.resumeAtt || 1),
-                }, applyCodegenResult);
-              } catch (err) {
-                setStatus(`微调启动失败: ${err && err.message ? err.message : String(err)}`, 'err');
-              }
-            });
           }
           list.appendChild(card);
         }
@@ -2922,6 +2704,7 @@ export function bootJigCraftPanel() {
         fastener_type: ($('mbFastener') && $('mbFastener').value) || 'm2_insert',
         print_profile: ($('mbPrintProfile') && $('mbPrintProfile').value) || 'custom',
         auto_fix_standoff: $('mbAutoFixStandoff') ? $('mbAutoFixStandoff').checked : false,
+        render_static_pngs: false,
         boards: mbState.boards.map((b, idx) => ({
           board_id: b.board_id || `board_${idx}`,
           label: b.label || b.board_id || `board_${idx}`,
@@ -3187,7 +2970,7 @@ export function bootJigCraftPanel() {
       mbState.viewerBundle = data.viewer_bundle || null;
       mbState.bomRows = data.mechanical_bom_rows || res.mechanical_bom_rows || [];
       if (res.stackup_report) mbRenderReport(res.stackup_report, res.total_interference_volume_mm3);
-      mbState.view = mbState.viewerBundle ? '3d' : 'exploded';
+      mbState.view = '3d';
       mbRefreshStage();
       setDeliverables(data.output_dir, data.files);
       setStatus(`多板外壳生成完成: ${data.ok ? 'PASS' : 'FAIL'} | 干涉 ${Number(res.total_interference_volume_mm3 || 0).toFixed(4)} mm³`, data.ok ? 'ok' : 'err');

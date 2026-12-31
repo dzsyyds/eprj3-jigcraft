@@ -139,6 +139,7 @@ def _handle_jobs_and_utils_post(handler: Any, data: dict[str, Any]) -> bool:
                     top_engrave_text=str(job_data_mb.get("top_engrave_text") or ""),
                     safety_margin_mm=float(job_data_mb.get("safety_margin_mm", 1.0)),
                     auto_fix_standoff=bool(job_data_mb.get("auto_fix_standoff", False)),
+                    render_static_pngs=bool(job_data_mb.get("render_static_pngs", True)),
                     print_profile=str(job_data_mb.get("print_profile", "custom")).lower(),  # type: ignore[arg-type]
                 )
                 progress_cb("build", 60, "构建水密多板外壳、爆炸图与铜柱 BOM")
@@ -313,6 +314,7 @@ def _handle_multiboard_post(handler: Any, data: dict[str, Any]) -> bool:
             top_engrave_text=str((data or {}).get("top_engrave_text") or ""),
             safety_margin_mm=float((data or {}).get("safety_margin_mm", 1.0)),
             auto_fix_standoff=bool((data or {}).get("auto_fix_standoff", False)),
+            render_static_pngs=bool((data or {}).get("render_static_pngs", True)),
             print_profile=str((data or {}).get("print_profile", "custom")).lower(),  # type: ignore[arg-type]
         )
         stem = _safe_stem(assembly.assembly_name)

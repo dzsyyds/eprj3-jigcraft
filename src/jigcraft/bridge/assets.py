@@ -22,6 +22,7 @@ from jigcraft.ir.models import (
 
 _ALLOWED_UI_ASSETS = frozenset({"panel.css", "panel.bundle.js", "viewer3d.bundle.js"})
 _ARTIFACT_EXTS = {".stl", ".step", ".stp", ".epcb2", ".svg", ".png", ".json", ".py", ".html", ".3mf", ".csv", ".md", ".zip"}
+_INTERNAL_ARTIFACT_NAMES = frozenset({"outer_master.stl", "pcb_colored.glb", "form_result.json", "draft_report.json"})
 
 
 def _iframe_dir() -> Path:
@@ -130,14 +131,33 @@ def _file_kind(suffix: str) -> str:
     return "data"
 
 
+def _artifact_sort_key(p: Path) -> tuple[int, str]:
+    name = p.name.lower()
+    if name == "print_plate.3mf":
+        return (0, name)
+    if p.suffix.lower() in {".step", ".stp", ".epcb2"}:
+        return (1, name)
+    if name in {"bottom_shell.stl", "top_shell.stl"}:
+        return (2, name)
+    if p.suffix.lower() == ".svg":
+        return (3, name)
+    if name in {"mechanical_bom.md", "mechanical_bom.csv"}:
+        return (4, name)
+    return (5, name)
+
+
 def _collect_artifact_files(out_dir: Path, limit: int = 24) -> list[dict[str, Any]]:
     if not out_dir.exists():
         return []
     candidates: list[Path] = []
     for p in out_dir.rglob("*"):
-        if p.is_file() and p.suffix.lower() in _ARTIFACT_EXTS:
+        if (
+            p.is_file()
+            and p.suffix.lower() in _ARTIFACT_EXTS
+            and p.name.lower() not in _INTERNAL_ARTIFACT_NAMES
+        ):
             candidates.append(p)
-    candidates.sort(key=lambda item: (item.suffix.lower() not in {".step", ".epcb2", ".html", ".svg", ".png"}, item.name.lower()))
+    candidates.sort(key=_artifact_sort_key)
     items: list[dict[str, Any]] = []
     for p in candidates[:limit]:
         size_kb = round(p.stat().st_size / 1024.0, 1)
